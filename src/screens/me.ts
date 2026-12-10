@@ -22,7 +22,7 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
       h('div', { class: 'list' },
         row('Email', me.email), row('Phone', p?.phone), row('What you do', p?.roles?.join(', ')),
         row('Slack', p?.slack_handle), row('Shirt', p?.shirt), row('Emergency contact', p?.ec_name ? `${p.ec_name} · ${p.ec_phone ?? ''}` : null)),
-      h('button', { type: 'button', class: 'btn', style: 'margin-top:10px', onclick: editSetup as EventListener }, 'Edit my info')),
+      h('button', { type: 'button', class: 'btn mt10', onclick: editSetup as EventListener }, 'Edit my info')),
     h('div', { class: 'section' }, h('h2', {}, 'Ask Zuhayr'), h('div', { class: 'stack' }, kind, body, send)),
     needs.length ? h('div', { class: 'section' }, h('h3', {}, 'Your requests'),
       h('div', { class: 'list' }, ...needs.map((n) => h('div', { class: 'row' },

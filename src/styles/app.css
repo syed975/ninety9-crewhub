@@ -107,3 +107,8 @@ textarea { min-height: 80px; resize: vertical; }
 .bar i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
 .bar i.on { background: var(--accent); }
 .empty { color: var(--muted); font-size: 14px; padding: 8px 2px; }
+
+/* Small spacing helpers. The site's CSP blocks inline style attributes, so use these. */
+.mt8 { margin-top: 8px; }
+.mt10 { margin-top: 10px; }
+.tl { text-align: left; }

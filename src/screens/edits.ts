@@ -30,7 +30,7 @@ export async function editsScreen(me: Person, refresh: (msg?: string) => void): 
       h('div', { class: 'meta muted' }, [e.client_name, e.due ? when({ day: null, due: e.due, start_time: null, end_time: null }) : null].filter(Boolean).join(' · ')),
       e.note ? h('p', { class: 'muted' }, e.note) : null,
       t?.est_hours ? h('p', { class: 'muted' }, `About ${t.est_hours}h`) : null,
-      h('div', { class: 'grid2', style: 'margin-top:8px' }, sel, link),
+      h('div', { class: 'grid2 mt8' }, sel, link),
     );
   };
 

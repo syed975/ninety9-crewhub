@@ -15,3 +15,15 @@ verify_jwt = false
 
 [functions.calendar]
 verify_jwt = false
+
+# Called only by CrewHub's own server jobs with the service role key (checked again inside).
+[functions.push-send]
+verify_jwt = true
+
+[functions.dashboard-feed]
+verify_jwt = false # checks x-crewhub-key against DASHBOARD_KEY_OWNER / DASHBOARD_KEY_PARTNER
+
+# notion-sync is called by pg_cron, which can't send a user JWT. The function checks
+# x-cron-secret (Supabase Vault) or the service role key itself (isTrustedCaller).
+[functions.notion-sync]
+verify_jwt = false

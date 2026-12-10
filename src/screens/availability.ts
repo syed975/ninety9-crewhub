@@ -20,7 +20,7 @@ export async function availabilityScreen(me: Person, refresh: (msg?: string) => 
     ...days.map((day) => {
       const slots = { ...(saved[day] ?? {}) };
       return h('tr', {},
-        h('th', { style: 'text-align:left' }, new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' })),
+        h('th', { class: 'tl' }, new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' })),
         ...HOURS.map((x) => {
           const k = String(x);
           const b = h('button', { type: 'button', class: slots[k] ?? '', 'aria-label': `${day} ${label(x)} ${slots[k] || 'not set'}` }) as HTMLButtonElement;

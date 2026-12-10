@@ -1,0 +1,314 @@
+// The Notion ⇄ CrewHub sync, shared by notion-sync (every 5 min) and notion-webhook (instant).
+//
+//   Notion Shoots  → shoots + tickets (master booking rule; Notion wins for facts)
+//   CrewHub Inbox  → tickets / requests, then the inbox row is marked Done or Rejected
+//   CrewHub        → Notion Shoots "CrewHub" text (who has what, status, hours; never dollars)
+//   CrewHub        → Slack (#tickets posts with Grab buttons, #shoots, #edits, DMs)
+//
+// Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
+import { admin, logSync } from './db.ts';
+import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
+import { crewhubSummary, planTickets, shootFacts, SHOOT_PROPS, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
+
+type Person = PersonLite & { slack_id: string | null };
+const first = (name: string) => name.split(' ')[0];
+
+export async function loadPeople(): Promise<Person[]> {
+  const { data, error } = await admin().from('people').select('id, name, notion_user, active, slack_id');
+  if (error) throw error;
+  return data as Person[];
+}
+
+async function dmPerson(people: Person[], personId: string | null, text: string): Promise<void> {
+  const p = people.find((x) => x.id === personId);
+  if (p?.slack_id) await dm(p.slack_id, text);
+}
+
+/** Client NAME from Notion (we only ever read the title; prices are never read or stored). */
+async function clientId(notionIds: string[]): Promise<string | null> {
+  const nid = notionIds[0];
+  if (!nid) return null;
+  const db = admin();
+  const { data } = await db.from('clients').select('id').eq('notion_id', nid).maybeSingle();
+  if (data) return data.id;
+  const page = await getPage(nid);
+  const { data: ins, error } = await db.from('clients').upsert({ notion_id: nid, name: titleOf(page) || 'Client' }, { onConflict: 'notion_id' }).select('id').single();
+  if (error) throw error;
+  return ins.id;
+}
+
+// ---------------------------------------------------------------- one Shoot page
+
+export async function syncShootPage(page: NotionPage, people: Person[]): Promise<string> {
+  const db = admin();
+  const f = shootFacts(page);
+  const client_id = await clientId(f.clientNotionIds);
+
+  const { data: shoot, error: shootErr } = await db.from('shoots').upsert({
+    notion_id: f.notionId, client_id, title: f.title, kind: f.kind, day: f.day,
+    start_time: f.startTime, end_time: f.endTime, place: f.place,
+    status: f.cancelled ? 'cancelled' : f.done ? 'done' : 'scheduled',
+    last_synced: new Date().toISOString(), notion_edited_at: f.editedAt,
+  }, { onConflict: 'notion_id' }).select('id, slack_posted_at').single();
+  if (shootErr) throw shootErr;
+
+  const { data: existing, error: tErr } = await db.from('tickets')
+    .select('id, group_id, part, status, person_id, title, day, start_time, end_time, place, kind, est_hours')
+    .eq('shoot_id', shoot.id);
+  if (tErr) throw tErr;
+
+  const plan = planTickets(f, existing as ExistingTicket[], people);
+  const group_id = existing?.[0]?.group_id ?? crypto.randomUUID();
+
+  if (plan.create.length) {
+    const rows = plan.create.map((d) => ({
+      ...d, group_id, shoot_id: shoot.id, client_id,
+      grabbed_at: d.status === 'grabbed' ? new Date().toISOString() : null,
+      // Assigned straight from Notion: nothing to announce in #tickets.
+      grab_announced_at: d.status === 'grabbed' ? new Date().toISOString() : null,
+    }));
+    const { error } = await db.from('tickets').insert(rows);
+    if (error) throw error;
+  }
+  for (const u of plan.update) {
+    const { error } = await db.from('tickets').update(u.fields).eq('id', u.id);
+    if (error) throw error;
+    // Date/time/place changed on a ticket someone holds → tell them.
+    const t = existing!.find((x) => x.id === u.id);
+    if (t?.person_id && ['day', 'start_time', 'place'].some((k) => k in u.fields)) {
+      await dmPerson(people, t.person_id, `Shoot changed: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`);
+    }
+  }
+  if (plan.cancel.length) {
+    const { error } = await db.from('tickets').update({ status: 'cancelled' }).in('id', plan.cancel);
+    if (error) throw error;
+    for (const id of plan.cancel) {
+      const t = existing!.find((x) => x.id === id);
+      if (t?.person_id) await dmPerson(people, t.person_id, `Cancelled: ${f.title}${f.day ? ' · ' + f.day : ''}. Nothing to do on this one`);
+    }
+  }
+  for (const pid of plan.assignedPeople) {
+    await dmPerson(people, pid, `You're on: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}. It's on your CrewHub page`);
+  }
+
+  // "Booked" line in #shoots once a shoot has crew (no prices).
+  if (!f.cancelled && !shoot.slack_posted_at) {
+    const { data: held } = await db.from('tickets').select('person_id').eq('shoot_id', shoot.id).eq('part', 'shoot')
+      .in('status', ['grabbed', 'in_progress', 'done']).not('person_id', 'is', null);
+    const crew = people.filter((p) => (held ?? []).some((t) => t.person_id === p.id));
+    if (!crew.length) return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
+    await post(CHANNELS.shoots, `Booked: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''} · ${crew.map((p) => first(p.name)).join(', ')}`);
+    await db.from('shoots').update({ slack_posted_at: new Date().toISOString() }).eq('id', shoot.id);
+  }
+  return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
+}
+
+// ---------------------------------------------------------------- CrewHub Inbox
+
+const pageIdFromUrl = (url: string) => (url.replace(/-/g, '').match(/[0-9a-f]{32}(?=[^0-9a-f]*$)/i) ?? [null])[0];
+
+export async function processInbox(people: Person[]): Promise<number> {
+  const db = admin();
+  const rows = await queryAll(DS.inbox, { property: 'Status', status: { equals: 'New' } });
+  for (const row of rows) {
+    const p = row.properties;
+    const request = plain(p['Request']), type = plain(p['Type']), shootUrl = plain(p['Shoot']), details = plain(p['Details']);
+    let status: 'Done' | 'Rejected' = 'Done';
+    let note = '';
+    try {
+      await db.from('inbox').upsert({ notion_id: row.id, type, from_chat: plain(p['From chat']), request, details, status: 'Picked up' }, { onConflict: 'notion_id' });
+      await updatePage(row.id, { Status: { status: { name: 'Picked up' } } });
+      const shootId = shootUrl ? pageIdFromUrl(shootUrl) : null;
+
+      if (type === 'New ticket' || type === 'Change ticket') {
+        if (shootId) {
+          note = 'Synced from the Shoot page: ' + await syncShootPage(await getPage(shootId), people);
+        } else if (type === 'New ticket') {
+          const part = /design|graphic|flyer|logo/i.test(`${request} ${details}`) ? 'design' : /shoot|film|photo/i.test(`${request} ${details}`) ? 'shoot' : 'edit';
+          const { error } = await db.from('tickets').insert({ part, title: request || 'New ticket', note: details || null, status: 'open', kind: part === 'design' ? 'Graphic design' : part === 'edit' ? 'Editing' : null });
+          if (error) throw error;
+          note = `Open ${part} ticket posted`;
+        } else {
+          status = 'Rejected'; note = 'Add the Shoot link so CrewHub knows which job to change';
+        }
+      } else if (type === 'Cancel ticket') {
+        if (!shootId) { status = 'Rejected'; note = 'Add the Shoot link to cancel its tickets'; }
+        else {
+          const { data: s } = await db.from('shoots').select('id').eq('notion_id', shootId.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')).maybeSingle();
+          if (!s) { status = 'Rejected'; note = 'No CrewHub tickets for that shoot'; }
+          else {
+            const { data: ts } = await db.from('tickets').update({ status: 'cancelled' }).eq('shoot_id', s.id).not('status', 'in', '(done,cancelled)').select('person_id, title');
+            for (const t of ts ?? []) if (t.person_id) await dmPerson(people, t.person_id, `Cancelled: ${t.title}. Nothing to do on this one`);
+            note = `Cancelled ${ts?.length ?? 0} ticket(s)`;
+          }
+        }
+      } else if (type === 'Crew request') {
+        await post(CHANNELS.crewNeeds, `Request: ${request}${details ? '\n' + details : ''}`);
+        note = 'Posted in #crew-needs';
+      } else {
+        note = 'Noted';
+      }
+    } catch (e) {
+      status = 'Rejected'; note = `Error: ${(e as Error).message.slice(0, 200)}`;
+    }
+    await updatePage(row.id, { Status: { status: { name: status } }, 'App note': richText(note) });
+    await db.from('inbox').update({ status, app_note: note }).eq('notion_id', row.id);
+  }
+  return rows.length;
+}
+
+// ---------------------------------------------------------------- write back to Notion
+
+/** Writes the CrewHub line on Shoot pages whose tickets changed. Skipped if the property doesn't exist. */
+export async function writeBack(): Promise<number> {
+  const schema = await getDataSource(DS.shoots);
+  const prop = schema.properties?.[SHOOT_PROPS.crewhub];
+  if (!prop || prop.type !== 'rich_text') return 0; // needs Zuhayr's OK to add the property; see README
+
+  const db = admin();
+  const since = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10);
+  const { data: shoots } = await db.from('shoots').select('id, notion_id, crewhub_note').not('notion_id', 'is', null).or(`day.gte.${since},day.is.null`);
+  let n = 0;
+  for (const s of shoots ?? []) {
+    const { data: ts } = await db.from('tickets').select('id, part, status, people(name)').eq('shoot_id', s.id).neq('status', 'cancelled');
+    const ids = (ts ?? []).map((t) => t.id);
+    // Hours logged against this shoot or any of its tickets. Hours only: never rates or pay.
+    const hoursFilter = ids.length ? `shoot_id.eq.${s.id},ticket_id.in.(${ids.join(',')})` : `shoot_id.eq.${s.id}`;
+    const { data: hrs } = await db.from('hours').select('hours').or(hoursFilter);
+    const total = (hrs ?? []).reduce((a, h) => a + Number(h.hours), 0);
+    // deno-lint-ignore no-explicit-any
+    const line = crewhubSummary((ts ?? []).map((t: any) => ({ part: t.part, status: t.status, person: t.people?.name ? first(t.people.name) : null })), total);
+    if (line === s.crewhub_note) continue;
+    await updatePage(s.notion_id, { [SHOOT_PROPS.crewhub]: richText(line) });
+    await db.from('shoots').update({ crewhub_note: line }).eq('id', s.id);
+    n++;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- Slack: posts, grab notices, reminders
+
+async function ticketLites(ids: string[]): Promise<(TicketLite & { status: string; person: string | null; person_id: string | null; group_id: string })[]> {
+  const { data } = await admin().from('tickets')
+    .select('id, group_id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, person_id, clients(name), people(name)')
+    .in('id', ids);
+  // deno-lint-ignore no-explicit-any
+  return (data ?? []).map((t: any) => ({ ...t, client: t.clients?.name ?? null, person: t.people?.name ? first(t.people.name) : null }));
+}
+
+export async function slackSweep(people: Person[]): Promise<string> {
+  const db = admin();
+  let posted = 0, announced = 0, reminded = 0;
+
+  // 1. New open tickets → one #tickets post per job, with Grab buttons.
+  const { data: fresh } = await db.from('tickets').select('id, group_id').eq('status', 'open').eq('is_test', false).is('posted_at', null).limit(50);
+  const groups = [...new Set((fresh ?? []).map((t) => t.group_id))];
+  for (const g of groups) {
+    const { data: all } = await db.from('tickets').select('id').eq('group_id', g).neq('status', 'cancelled');
+    const parts = await ticketLites((all ?? []).map((t) => t.id));
+    const open = parts.filter((p) => p.status === 'open');
+    if (!open.length) continue;
+    const msg = ticketBlocks(open);
+    const res = await post(CHANNELS.tickets, msg.text, msg.blocks);
+    if (!res.ok) continue;
+    await db.from('tickets').update({ slack_channel: res.channel, slack_ts: res.ts, posted_at: new Date().toISOString() }).eq('group_id', g);
+    posted++;
+  }
+
+  // 2. Grabs made in the app (or Slack) → update the #tickets post, DM the person, note edits in #edits.
+  const { data: grabbed } = await db.from('tickets').select('id, group_id, slack_channel, slack_ts, part, title, person_id')
+    .in('status', ['grabbed', 'in_progress']).is('grab_announced_at', null).limit(50);
+  const seenGroups = new Set<string>();
+  for (const t of grabbed ?? []) {
+    if (t.slack_ts && !seenGroups.has(t.group_id)) {
+      seenGroups.add(t.group_id);
+      const { data: all } = await db.from('tickets').select('id').eq('group_id', t.group_id).neq('status', 'cancelled');
+      const msg = takenBlocks(await ticketLites((all ?? []).map((x) => x.id)));
+      await slack('chat.update', { channel: t.slack_channel, ts: t.slack_ts, text: msg.text, blocks: msg.blocks });
+    }
+    const who = people.find((p) => p.id === t.person_id);
+    if (who) {
+      await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your CrewHub page`);
+      if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${t.title}`);
+    }
+    await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('id', t.id);
+    announced++;
+  }
+
+  // 3. "Due tomorrow" DMs, sent between 9 AM and 9 PM Central only.
+  const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', hour12: false }).format(new Date()));
+  if (hour >= 9 && hour < 21) {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+    const tomorrow = new Date(today + 'T12:00:00Z'); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const tm = tomorrow.toISOString().slice(0, 10);
+    const { data: due } = await db.from('tickets').select('id, part, title, day, due, start_time, place, person_id')
+      .in('status', ['grabbed', 'in_progress']).is('reminded_at', null).not('person_id', 'is', null)
+      .or(`and(part.eq.shoot,day.eq.${tm}),and(part.neq.shoot,due.eq.${tm})`);
+    for (const t of due ?? []) {
+      const text = t.part === 'shoot'
+        ? `Tomorrow: ${t.title}${t.start_time ? ' at ' + t.start_time : ''}${t.place ? ' · ' + t.place : ''}`
+        : `Due tomorrow: ${t.title}`;
+      await dmPerson(people, t.person_id, text);
+      await db.from('tickets').update({ reminded_at: new Date().toISOString() }).eq('id', t.id);
+      reminded++;
+    }
+  }
+  return `slack posted ${posted}, announced ${announced}, reminded ${reminded}`;
+}
+
+// ---------------------------------------------------------------- full run
+
+/** Everything the 5-minute job does. Each step logs on its own so one failure doesn't stop the rest. */
+export async function runSync(): Promise<Record<string, string>> {
+  const db = admin();
+  const out: Record<string, string> = {};
+  const people = await loadPeople();
+
+  try {
+    const { data: st } = await db.from('sync_state').select('last_synced').eq('source', 'notion').maybeSingle();
+    // Overlap by 10 minutes so edits made during the last run aren't missed.
+    const since = st?.last_synced ? new Date(new Date(st.last_synced).getTime() - 10 * 60000).toISOString() : null;
+    const pages = await queryAll(DS.shoots, since ? { timestamp: 'last_edited_time', last_edited_time: { on_or_after: since } } : undefined);
+    const results: string[] = [];
+    for (const page of pages) {
+      try { results.push(await syncShootPage(page, people)); }
+      catch (e) { results.push(`${page.id}: ${(e as Error).message}`); await logSync('notion', false, `shoot ${page.id}: ${(e as Error).message}`); }
+    }
+    out.shoots = `${pages.length} page(s)${results.length ? ': ' + results.slice(0, 10).join('; ') : ''}`;
+    await logSync('notion', true, out.shoots, true);
+  } catch (e) { out.shoots = `error: ${(e as Error).message}`; await logSync('notion', false, out.shoots); }
+
+  try { out.inbox = `${await processInbox(people)} request(s)`; await logSync('inbox', true, out.inbox, true); }
+  catch (e) { out.inbox = `error: ${(e as Error).message}`; await logSync('inbox', false, out.inbox); }
+
+  try { out.writeBack = `${await writeBack()} page(s)`; }
+  catch (e) { out.writeBack = `error: ${(e as Error).message}`; await logSync('notion_writeback', false, out.writeBack); }
+
+  try { out.slack = await slackSweep(people); await logSync('slack', true, out.slack, true); }
+  catch (e) { out.slack = `error: ${(e as Error).message}`; await logSync('slack', false, out.slack); }
+
+  return out;
+}
+
+// ---------------------------------------------------------------- daily #ops post
+
+/** Daily status for #ops (private; the only channel money may go to). */
+export async function opsHealthPost(checks: Record<string, string>): Promise<void> {
+  const db = admin();
+  const { data: state } = await db.from('sync_state').select('source, last_synced, last_error');
+  const { count: open } = await db.from('tickets').select('id', { count: 'exact', head: true }).eq('status', 'open').eq('is_test', false);
+  const { data: owed } = await db.from('hours_pay').select('rate_at_time, hours(hours)').eq('status', 'approved');
+  // deno-lint-ignore no-explicit-any
+  const owedTotal = (owed ?? []).reduce((a: number, r: any) => a + Number(r.hours?.hours ?? 0) * Number(r.rate_at_time ?? 0), 0);
+  const problems = Object.entries(checks).filter(([, v]) => v !== 'ok' && v !== 'set').map(([k, v]) => `${k}: ${v}`);
+  const syncLines = (state ?? []).map((s) => `${s.source}: ${s.last_synced ? new Date(s.last_synced).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never'}${s.last_error ? ` (error: ${s.last_error.slice(0, 120)})` : ''}`);
+  const text = [
+    `CrewHub daily check: ${problems.length ? 'needs a look' : 'all good'}`,
+    ...problems,
+    `Open tickets: ${open ?? 0}`,
+    `Approved, unpaid: $${owedTotal.toFixed(2)}`,
+    ...syncLines,
+  ].join('\n');
+  await post(CHANNELS.ops, text);
+}

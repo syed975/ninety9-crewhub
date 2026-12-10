@@ -1,0 +1,88 @@
+// CrewHub service worker. Plain JS on purpose (no build step) so it's easy to read.
+//
+// What it does:
+//   - App files (index.html, /assets/*, icons): served from cache, refreshed in the background
+//     (stale-while-revalidate). Hashed /assets/* never change, so this is safe.
+//   - Page loads (navigation): network first, cached index.html when offline.
+//   - Supabase (API, auth, realtime): never cached here. Offline data comes from the app's own
+//     IndexedDB copy of the last successful reads (src/lib/offline.ts).
+//   - Push: shows the notification and opens the app on tap.
+//
+// Bump VERSION when this file changes so old caches are cleared.
+const VERSION = 'crewhub-v1';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return; // Supabase and fonts go straight to the network
+
+  // Page loads: try the network, fall back to the cached app when offline.
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(VERSION).then((c) => c.put('/index.html', copy));
+          return res;
+        })
+        .catch(() => caches.match('/index.html')),
+    );
+    return;
+  }
+
+  // App files: answer from cache right away, refresh the cache in the background.
+  event.respondWith(
+    caches.open(VERSION).then(async (cache) => {
+      const hit = await cache.match(req);
+      const refresh = fetch(req)
+        .then((res) => {
+          if (res.ok) cache.put(req, res.clone());
+          return res;
+        })
+        .catch(() => hit);
+      return hit || refresh;
+    }),
+  );
+});
+
+// Push from push-send: { title, body, url }.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data && event.data.text() }; }
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'CrewHub', {
+      body: data.body || '',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: data.url || '/' },
+    }),
+  );
+});
+
+// Tap on a notification: focus an open CrewHub window, or open one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+      for (const w of wins) {
+        if ('focus' in w) { w.navigate(target).catch(() => {}); return w.focus(); }
+      }
+      return self.clients.openWindow(target);
+    }),
+  );
+});

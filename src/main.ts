@@ -6,6 +6,7 @@ import { loginScreen } from './screens/login';
 import { notInvitedScreen, setupMissingScreen } from './screens/home';
 import { privacyScreen } from './screens/privacy';
 import { shell } from './screens/shell';
+import { registerServiceWorker } from './lib/push';
 
 const app = document.getElementById('app')!;
 
@@ -38,3 +39,5 @@ async function render(): Promise<void> {
 
 onAuthChange(() => { void render(); });
 void render();
+// Offline support + push. Registered after the first render so it never slows sign-in.
+void registerServiceWorker();

@@ -107,3 +107,26 @@ textarea { min-height: 80px; resize: vertical; }
 .bar i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
 .bar i.on { background: var(--accent); }
 .empty { color: var(--muted); font-size: 14px; padding: 8px 2px; }
+
+/* Small spacing helpers. The site's CSP blocks inline style attributes, so use these. */
+.mt8 { margin-top: 8px; }
+.mt10 { margin-top: 10px; }
+.tl { text-align: left; }
+
+/* M2b: people, pay, log, shoots extras */
+.row-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.job.off { opacity: .6; }
+.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
+select.small { width: auto; padding: 8px 10px; font-size: 13px; }
+.actions input { flex: 2 1 140px; width: auto; }
+.actions select { flex: 1 1 auto; width: auto; }
+.row input { width: 90px; }
+.cbx .btn.small { margin-left: auto; }
+button.chip { cursor: pointer; background: transparent; font: inherit; font-size: 13px; padding: 6px 10px; }
+a.btn { display: inline-block; text-decoration: none; }
+/* M3: first-run install guide and offline banner. */
+.install { margin-top: 8vh; }
+.install .steps { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 8px; color: var(--text); }
+.install-done { margin-top: 10px; }
+.offline { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
+.offline[hidden] { display: none; }

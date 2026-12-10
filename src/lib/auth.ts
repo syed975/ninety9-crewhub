@@ -3,6 +3,7 @@
 // "not invited" screen, and the database enforces the same rule with RLS.
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import { clearOffline, remember } from './offline';
 
 export type Role = 'owner' | 'partner' | 'crew';
 
@@ -40,6 +41,7 @@ export async function signInWithGoogle(): Promise<string | null> {
 }
 
 export async function signOut(): Promise<void> {
+  await clearOffline(); // don't leave this person's saved data on a shared phone
   await supabase.auth.signOut();
 }
 
@@ -50,11 +52,16 @@ export async function getSession(): Promise<Session | null> {
 
 // The signed-in person's own row. RLS only returns rows they're allowed to see,
 // so for crew this is exactly one row (their own) or none if they aren't invited.
+// Offline: returns the last saved copy, so the app opens without signal.
+// A real "not invited" answer (no error, no row) is never replaced by a saved copy.
 export async function loadMe(): Promise<Person | null> {
   const { data, error } = await supabase.rpc('current_person');
-  if (error || !data) return null;
-  const row = (Array.isArray(data) ? data[0] : data) as Person | undefined;
-  return row && row.active ? row : null;
+  if (!error) {
+    const row = (Array.isArray(data) ? data[0] : data) as Person | undefined;
+    const me = row && row.active ? row : null;
+    return remember<Person | null>('me', me, null);
+  }
+  return remember<Person | null>('me', null, null);
 }
 
 export function onAuthChange(cb: () => void): void {

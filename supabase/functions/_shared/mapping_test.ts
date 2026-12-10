@@ -1,0 +1,110 @@
+// deno test supabase/functions — Notion Shoot page → CrewHub tickets.
+import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
+import { centralParts, crewhubSummary, matchCrew, planTickets, shootFacts, type ExistingTicket, type PersonLite } from './mapping.ts';
+import type { NotionPage } from './notion.ts';
+
+const title = (t: string) => ({ type: 'title', title: [{ plain_text: t }] });
+const text = (t: string) => ({ type: 'rich_text', rich_text: [{ plain_text: t }] });
+const select = (n: string) => ({ type: 'select', select: { name: n } });
+const status = (n: string) => ({ type: 'status', status: { name: n } });
+
+function page(props: Record<string, unknown>, extra: Partial<NotionPage> = {}): NotionPage {
+  return {
+    id: 'page-1', archived: false, in_trash: false, last_edited_time: '2026-12-10T00:00:00.000Z',
+    properties: {
+      Shoot: title('Acme promo'),
+      Date: { type: 'date', date: { start: '2026-12-12T18:00:00.000-06:00', end: '2026-12-12T21:00:00.000-06:00' } },
+      Location: text('Dallas'),
+      Type: select('Video'),
+      Stage: status('Booked'),
+      Hours: { type: 'number', number: 3 },
+      Crew: { type: 'multi_select', multi_select: [] },
+      Client: { type: 'relation', relation: [{ id: 'client-1' }] },
+      ...props,
+    },
+    ...extra,
+  } as unknown as NotionPage;
+}
+
+const people: PersonLite[] = [
+  { id: 'p-julian', name: 'Julian Reyes', notion_user: null, active: true },
+  { id: 'p-maya', name: 'Maya Chen', notion_user: 'maya@x.test', active: true },
+  { id: 'p-old', name: 'Old Crew', notion_user: null, active: false },
+];
+
+Deno.test('centralParts converts to Central day and "6 PM"', () => {
+  assertEquals(centralParts('2026-12-13T00:30:00.000Z'), { day: '2026-12-12', time: '6:30 PM' });
+  assertEquals(centralParts(null), { day: null, time: null });
+});
+
+Deno.test('shootFacts reads the Shoot page', () => {
+  const f = shootFacts(page({}));
+  assertEquals([f.title, f.day, f.startTime, f.endTime, f.place, f.kind, f.hours], ['Acme promo', '2026-12-12', '6 PM', '9 PM', 'Dallas', 'Video', 3]);
+  assertEquals(f.clientNotionIds, ['client-1']);
+  assert(f.editing, 'video shoots get an edit part');
+  assert(!f.cancelled && !f.done);
+  assertEquals(shootFacts(page({ Type: select('Photo') })).editing, false);
+  assertEquals(shootFacts(page({ Editing: { type: 'checkbox', checkbox: true }, Type: select('Photo') })).editing, true);
+  assert(shootFacts(page({ Stage: status('Cancelled') })).cancelled);
+  assert(shootFacts(page({}, { archived: true })).cancelled);
+  assert(shootFacts(page({ Stage: status('Delivered') })).done);
+});
+
+Deno.test('no crew: one open shoot part + one open edit part', () => {
+  const plan = planTickets(shootFacts(page({})), [], people);
+  assertEquals(plan.create.map((t) => [t.part, t.status, t.person_id]), [['shoot', 'open', null], ['edit', 'open', null]]);
+  assertEquals(plan.create[1].title, 'Acme promo – edit');
+  assertEquals(plan.assignedPeople, []);
+});
+
+Deno.test('crew in Notion: shoot parts assigned to them (alias + first name), edit stays open', () => {
+  const crew = { type: 'multi_select', multi_select: [{ name: 'juvsionz' }, { name: 'Maya' }, { name: 'Old' }, { name: 'Nobody' }] };
+  const plan = planTickets(shootFacts(page({ Crew: crew })), [], people);
+  assertEquals(plan.create.filter((t) => t.part === 'shoot').map((t) => [t.status, t.person_id]), [['grabbed', 'p-julian'], ['grabbed', 'p-maya']]);
+  assertEquals(plan.create.find((t) => t.part === 'edit')?.status, 'open');
+  assertEquals(plan.assignedPeople, ['p-julian', 'p-maya']);
+});
+
+const existing = (o: Partial<ExistingTicket>): ExistingTicket => ({
+  id: 't-shoot', part: 'shoot', status: 'open', person_id: null, title: 'Acme promo', day: '2026-12-12',
+  start_time: '6 PM', end_time: '9 PM', place: 'Dallas', kind: 'Video', est_hours: 3, ...o,
+});
+
+Deno.test('runs twice without duplicates (dedup)', () => {
+  const f = shootFacts(page({}));
+  const plan = planTickets(f, [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit' })], people);
+  assertEquals(plan, { create: [], update: [], cancel: [], assignedPeople: [] });
+});
+
+Deno.test('Notion wins for facts; the app keeps grabs', () => {
+  const f = shootFacts(page({ Location: text('Fort Worth') }));
+  const plan = planTickets(f, [existing({ status: 'grabbed', person_id: 'p-maya' })], people);
+  assertEquals(plan.update, [{ id: 't-shoot', fields: { place: 'Fort Worth' } }]);
+  assertEquals(plan.cancel, []);
+});
+
+Deno.test('crew added in Notion reuses the open shoot part', () => {
+  const crew = { type: 'multi_select', multi_select: [{ name: 'Julian' }] };
+  const plan = planTickets(shootFacts(page({ Crew: crew })), [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit' })], people);
+  assertEquals(plan.create, []);
+  assertEquals(plan.update[0].id, 't-shoot');
+  assertEquals(plan.update[0].fields.person_id, 'p-julian');
+});
+
+Deno.test('cancelled in Notion cancels every ticket not done', () => {
+  const plan = planTickets(shootFacts(page({ Stage: status('Cancelled') })), [
+    existing({}), existing({ id: 't-done', part: 'edit', status: 'done' }), existing({ id: 't-x', status: 'cancelled' }),
+  ], people);
+  assertEquals(plan.cancel, ['t-shoot']);
+  assertEquals(plan.create, []);
+});
+
+Deno.test('matchCrew ignores inactive people', () => {
+  assertEquals(matchCrew(['Old Crew'], people), []);
+});
+
+Deno.test('crewhubSummary: who has what and hours, never dollars', () => {
+  const s = crewhubSummary([{ part: 'shoot', status: 'grabbed', person: 'Julian' }, { part: 'edit', status: 'open', person: null }], 4.5);
+  assertEquals(s, 'CrewHub · Shoot: Julian (taken) · Edit: open · 4.5h logged');
+  assert(!s.includes('$'));
+});

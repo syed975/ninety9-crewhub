@@ -1,6 +1,7 @@
-// People (owner only): who's on the list, invite someone, turn them off/on, change role,
-// open someone's team page.
-// Being on this list is what lets someone sign in (Google or an email link).
+// People (owner only): who's on the list, add someone, turn them off/on, change role,
+// set their Slack member ID, open someone's team page.
+// A row with an email links that login automatically. A name-only row is claimed on
+// "Who are you?" and approved in Crew hub (0012).
 import { h } from '../lib/dom';
 import type { Person } from '../lib/auth';
 import { invitePerson, listPeople, updatePerson, type PersonRow, type Role } from '../lib/admin';
@@ -11,12 +12,14 @@ export async function peopleScreen(me: Person, refresh: (msg?: string) => void, 
 
   // Invite form
   const name = h('input', { placeholder: 'Name', 'aria-label': 'Name' }) as HTMLInputElement;
-  const contact = h('input', { placeholder: 'Email or phone', 'aria-label': 'Email or phone' }) as HTMLInputElement;
+  const contact = h('input', { placeholder: 'Email or phone (optional)', 'aria-label': 'Email or phone (optional)' }) as HTMLInputElement;
   const role = h('select', { 'aria-label': 'Role' }, h('option', { value: 'crew' }, 'Crew'), h('option', { value: 'partner' }, 'Partner')) as HTMLSelectElement;
   const invite = h('button', { type: 'button', class: 'btn primary', onclick: (async () => {
-    if (!name.value.trim() || !contact.value.trim()) return refresh('Add a name and an email or phone.');
+    if (!name.value.trim()) return refresh('Add a name.');
     const err = await invitePerson(name.value, contact.value, role.value as 'crew' | 'partner');
-    refresh(err ?? `${name.value.trim()} added. They can now sign in at crewhub.ninety9studios.com with Google or an email link.`);
+    refresh(err ?? (contact.value.trim()
+      ? `${name.value.trim()} added. They can sign in at crewhub.ninety9studios.com with Google or an email link.`
+      : `${name.value.trim()} added. They sign up at crewhub.ninety9studios.com, pick their name, and you approve it in Crew hub.`));
   }) as EventListener }, 'Add');
 
   const row = (p: PersonRow) => {
@@ -36,17 +39,28 @@ export async function peopleScreen(me: Person, refresh: (msg?: string) => void, 
       refresh(err ?? `${p.name} ${p.active ? 'turned off. They can no longer sign in.' : 'turned back on.'}`);
     }) as EventListener }, p.active ? 'Turn off' : 'Turn on');
 
+    // Slack member ID (Slack profile → ⋮ → Copy member ID). Fallback when the code
+    // from the Grab button can't be used. Empty + Save clears it.
+    const slack = h('input', { class: 'small', placeholder: 'Slack member ID', value: p.slack_id ?? '', 'aria-label': 'Slack member ID for ' + p.name }) as HTMLInputElement;
+    const saveSlack = h('button', { type: 'button', class: 'btn small', onclick: (async () => {
+      const v = slack.value.trim().toUpperCase();
+      if (v && !/^[UW][A-Z0-9]{6,}$/.test(v)) return refresh('A Slack member ID looks like U012ABCDEF.');
+      const err = await updatePerson(p.id, { slack_id: v || null });
+      refresh(err ?? (v ? `${p.name} linked to Slack.` : `${p.name} unlinked from Slack.`));
+    }) as EventListener }, 'Save Slack');
+
     return h('div', { class: 'job' + (p.active ? '' : ' off') },
       h('div', { class: 'row-line' },
         h('b', {}, p.name),
         h('span', { class: p.active ? 'chip on' : 'chip' }, p.active ? 'Active' : 'Off')),
       h('div', { class: 'meta muted' }, [p.email, p.phone].filter(Boolean).join(' · ')),
       h('div', { class: 'meta muted' },
-        (p.last_seen_at ? 'Seen ' + shortDate(p.last_seen_at) : p.auth_user_id ? 'Signed in' : 'Not signed in yet') +
+        (p.last_seen_at ? 'Seen ' + shortDate(p.last_seen_at) : p.auth_user_id ? 'Signed in' : p.email || p.phone ? 'Not signed in yet' : 'Not claimed yet') +
         (p.role === 'owner' ? '' : p.setup_done ? ' · Setup done' : ' · Setup not done')),
       h('div', { class: 'actions mt8' }, roleSel, toggle,
         // Their team page, read only (what they see on their own tabs).
         !self && openPerson ? h('button', { type: 'button', class: 'btn small', onclick: (() => openPerson(p.id)) as EventListener }, 'Open page') : null),
+      h('div', { class: 'actions mt8' }, slack, saveSlack),
     );
   };
 

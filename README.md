@@ -37,8 +37,9 @@ netlify.toml         build command, SPA redirect, security headers
 
 ## Auth and row-level security
 
-1. **Invite-only.** Zuhayr adds a person (name + email or phone) to `people`. A database trigger on `auth.users` (`crewhub_gate_new_auth_user`) refuses to create a login for any email or phone that isn't an active person. That covers the email link and Google sign-in alike, so strangers can't even get an account.
-2. **Linking.** When an invited person signs in the first time, `crewhub_link_new_auth_user` links their login to their `people` row. `current_person()` returns the signed-in person's own row, and the app shows "not invited" if it comes back empty (for example, after a deactivation).
+1. **Open sign-in, claim your name (0012).** Anyone can create a login (Google or an email link). A login sees nothing until it's linked to an active row in `people`; every policy and function keys off `my_person_id()`, `is_owner()` or `is_partner()`, and `rls.sql` checks an unlinked login reads zero rows from every table.
+2. **Linking.** If the login's email (or phone) matches a person, it links on its own (`crewhub_link_new_auth_user`, `current_person()`). Otherwise the app shows **Who are you?** with the unclaimed crew names (`unclaimed_names()`: names and ids only). Tapping one makes a `name_claims` row (one pending per login, 3 tries total, never the owner, partner or a linked row). Zuhayr approves it in **Crew hub → Approvals** (`decide_claim()`, owner only, audited); the login is linked, the email filled in if empty, and they do the one-time setup. People rows can be a name only; email is optional and unique when set.
+   **Slack:** if a Slack user taps Grab and CrewHub doesn't know them (no `slack_id`, no matching email), the bot replies with a 6-character code (30 minutes). They enter it on **Me → Link Slack** (`link_slack()`, links only the caller; 10 wrong codes an hour max). Zuhayr can also type a Slack member ID on People.
 3. **Row-level security is on for every table.** The browser only has the public anon key. What it can read is decided by policies in `0001_core.sql`:
    - **Owner:** everything.
    - **Partner:** reads people and settings. Money (`pay_rates`) only if the owner turns on `settings.partner_money`.

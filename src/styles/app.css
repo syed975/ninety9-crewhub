@@ -150,3 +150,5 @@ input.num { width: 72px; padding: 8px 10px; font-size: 13px; }
 input.small { width: auto; padding: 8px 10px; font-size: 13px; }
 .row-line h2 { margin: 0; }
 @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+/* 0012: Who are you? name picker. */
+.names { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 6px 0 10px; }

@@ -68,7 +68,7 @@ export async function setupScreen(me: Person, done: () => void): Promise<HTMLEle
       const joined = h('input', { type: 'checkbox' }) as HTMLInputElement;
       const handle = h('input', { type: 'text', placeholder: '@yourname (optional)', value: p.slack_handle ?? '', 'aria-label': 'Slack display name' }) as HTMLInputElement;
       body.append(h('h2', {}, 'Join Slack'),
-        h('p', { class: 'muted' }, 'New shoots, open tickets and reminders get posted in Slack. Join with the same email you gave us.'),
+        h('p', { class: 'muted' }, 'New shoots, open tickets and reminders get posted in Slack. Any email works. To link it, tap Grab on a post in #tickets and enter the code on the Me tab.'),
         h('a', { class: 'btn', href: SLACK_INVITE, target: '_blank', rel: 'noopener' }, 'Open Ninety9 Slack'),
         h('label', { class: 'cbx' }, joined, 'I joined the Ninety9 Slack'), handle);
       collect = () => {

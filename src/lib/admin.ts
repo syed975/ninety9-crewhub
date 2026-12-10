@@ -8,6 +8,7 @@ export type PayStatus = 'pending' | 'approved' | 'paid' | 'footage';
 export interface PersonRow {
   id: string; name: string; email: string | null; phone: string | null; role: Role;
   active: boolean; setup_done: boolean; last_seen_at: string | null; auth_user_id: string | null;
+  slack_id: string | null;
 }
 export interface PayLine {
   id: string; person_id: string; date: string; hours: number; note: string | null;
@@ -25,22 +26,25 @@ const fail = (e: { message: string } | null) => (e ? e.message : null);
 
 export async function listPeople(): Promise<PersonRow[]> {
   const { data } = await supabase.from('people')
-    .select('id, name, email, phone, role, active, setup_done, last_seen_at, auth_user_id').order('name');
+    .select('id, name, email, phone, role, active, setup_done, last_seen_at, auth_user_id, slack_id').order('name');
   return (data as PersonRow[]) ?? [];
 }
 
-// Invite = add them to the people list (the sign-in gate only lets listed people in)
-// and record the invite. They sign in with Google or an email link; no password.
+// Add someone to the people list. With an email or phone they sign in and are linked
+// straight away (Google or an email link, no password). With a name only, they sign up,
+// pick their name on "Who are you?", and Zuhayr approves it in Crew hub (0012).
 export async function invitePerson(name: string, contact: string, role: Exclude<Role, 'owner'>): Promise<string | null> {
-  const isEmail = contact.includes('@');
-  const row = { name: name.trim(), role, email: isEmail ? contact.trim().toLowerCase() : null, phone: isEmail ? null : contact.trim() };
+  const c = contact.trim();
+  const isEmail = c.includes('@');
+  const row = { name: name.trim(), role, email: isEmail ? c.toLowerCase() : null, phone: c && !isEmail ? c : null };
   const { data, error } = await supabase.from('people').insert(row).select('id').single();
   if (error) return /duplicate|unique/i.test(error.message) ? 'That email or phone is already on the list.' : error.message;
+  if (!c) return null;
   const { error: e2 } = await supabase.from('invites').insert({ person_id: data.id, channel: isEmail ? 'email' : 'phone' });
   return fail(e2);
 }
 
-export async function updatePerson(id: string, patch: Partial<Pick<PersonRow, 'active' | 'role' | 'name'>>): Promise<string | null> {
+export async function updatePerson(id: string, patch: Partial<Pick<PersonRow, 'active' | 'role' | 'name' | 'slack_id'>>): Promise<string | null> {
   const { error } = await supabase.from('people').update(patch).eq('id', id);
   return fail(error);
 }

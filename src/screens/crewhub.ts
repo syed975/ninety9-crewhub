@@ -1,11 +1,12 @@
-// Crew hub: Zuhayr's owner view of the crew. Approvals (who hasn't signed in or finished
-// setup), everyone's pages, the Ask Zuhayr inbox with replies, shoot check-ins, hours and
+// Crew hub: Zuhayr's owner view of the crew. Approvals (name claims to approve, who
+// hasn't signed in or finished setup), everyone's pages, the Ask Zuhayr inbox with replies, shoot check-ins, hours and
 // pay waiting, feedback, edit queues, board and gear. It links to the People, Pay and
 // Shoots tabs for the full screens instead of copying them.
 import { h } from '../lib/dom';
 import { listTickets, today } from '../lib/data';
 import { listPeople, payLines } from '../lib/admin';
 import { reviews } from '../lib/crew';
+import { decideClaim, pendingClaims } from '../lib/claims';
 import { allNeeds, editQueue, pinPost, posts, replyNeed, rsvpsFor, type Need } from '../lib/hub';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
@@ -18,8 +19,8 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Crew hub is Zuhayr\'s page.');
   const from = new Date(Date.now() - 56 * 864e5).toISOString().slice(0, 10);
-  const [people, needs, tickets, lines, revs, queue, board] = await Promise.all([
-    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12),
+  const [people, needs, tickets, lines, revs, queue, board, claims] = await Promise.all([
+    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12), pendingClaims(),
   ]);
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
   const name = (id: string | null) => people.find((p) => p.id === id)?.name ?? 'Unknown';
@@ -28,6 +29,14 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
 
   // Approvals: invited people who haven't signed in or finished setup.
   const waiting = active.filter((p) => !p.auth_user_id || !p.setup_done);
+
+  // Name claims (0012): someone signed up and said "I'm this person". Approve links their
+  // login to that row; then they do the one-time setup.
+  const claimRow = (c: (typeof claims)[number]) => h('div', { class: 'row' },
+    h('div', { class: 'grow' }, h('b', {}, name(c.person_id)),
+      h('div', { class: 'meta' }, `${c.email ?? 'No email'} · ${shortDate(c.created_at)}`)),
+    h('button', { type: 'button', class: 'btn small primary', onclick: (() => act(() => decideClaim(c.id, true), `${name(c.person_id)} approved. They'll do setup next.`)) as EventListener }, 'Approve'),
+    h('button', { type: 'button', class: 'btn small', onclick: (() => act(() => decideClaim(c.id, false), 'Rejected.')) as EventListener }, 'Reject'));
 
   // Shoot check-ins: shoots today and the next 2 days with who's on them and their RSVP.
   const t0 = today();
@@ -67,8 +76,9 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
     h('h2', {}, 'Crew hub'),
 
     h('div', { class: 'section' }, h('h3', {}, 'Approvals'),
+      claims.length ? h('div', { class: 'list' }, ...claims.map(claimRow)) : null,
       waiting.length ? h('div', { class: 'list' }, ...waiting.map((p) => h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, !p.auth_user_id ? 'Invited, not signed in yet' : 'Signed in, setup not done')),
+        h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, !p.auth_user_id ? (p.email || p.phone ? 'Invited, not signed in yet' : 'Name not claimed yet') : 'Signed in, setup not done')),
         openBtn(p.id))))
         : h('p', { class: 'empty' }, 'Everyone is signed in and set up.'),
       h('button', { type: 'button', class: 'btn small mt8', onclick: (() => ctx.go('people')) as EventListener }, 'Add or turn off people')),

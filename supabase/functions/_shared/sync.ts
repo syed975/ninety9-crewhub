@@ -178,7 +178,7 @@ export async function writeBack(): Promise<number> {
   const { data: shoots } = await db.from('shoots').select('id, notion_id, crewhub_note').not('notion_id', 'is', null).or(`day.gte.${since},day.is.null`);
   let n = 0;
   for (const s of shoots ?? []) {
-    const { data: ts } = await db.from('tickets').select('id, part, status, people(name)').eq('shoot_id', s.id).neq('status', 'cancelled');
+    const { data: ts } = await db.from('tickets').select('id, part, status, people!person_id(name)').eq('shoot_id', s.id).neq('status', 'cancelled');
     const ids = (ts ?? []).map((t) => t.id);
     // Hours logged against this shoot or any of its tickets. Hours only: never rates or pay.
     const hoursFilter = ids.length ? `shoot_id.eq.${s.id},ticket_id.in.(${ids.join(',')})` : `shoot_id.eq.${s.id}`;
@@ -198,7 +198,7 @@ export async function writeBack(): Promise<number> {
 
 async function ticketLites(ids: string[]): Promise<(TicketLite & { status: string; person: string | null; person_id: string | null; group_id: string })[]> {
   const { data } = await admin().from('tickets')
-    .select('id, group_id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, person_id, clients(name, private), people(name)')
+    .select('id, group_id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, person_id, clients(name, private), people!person_id(name)')
     .in('id', ids);
   // Slack is seen by all crew: private clients go by job type, never by name.
   // deno-lint-ignore no-explicit-any

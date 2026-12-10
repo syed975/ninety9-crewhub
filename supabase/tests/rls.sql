@@ -6,6 +6,10 @@
 
 begin;
 
+-- Live test mode (settings.show_test_tickets) lets crew see is_test tickets; the checks
+-- below assume it's off. Turned off inside this rolled-back transaction only.
+update public.settings set show_test_tickets = false where id = 1;
+
 -- Test people (invited first, so the invite-only gate lets their auth accounts in).
 insert into public.people (id, name, email, role) values
   ('00000000-0000-0000-0000-0000000000a1', 'Test Owner',   'rls-owner@example.test',   'owner'),

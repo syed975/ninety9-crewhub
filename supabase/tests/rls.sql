@@ -117,7 +117,9 @@ begin
   if (select count(*) from public.hours) <> 2 then raise exception 'FAIL: crew sees other people''s hours'; end if;
   if (select count(*) from public.availability) <> 0 then raise exception 'FAIL: crew sees other people''s availability'; end if;
   if (select count(*) from public.edits) <> 0 then raise exception 'FAIL: crew sees other people''s edits'; end if;
-  if (select count(*) from public.tickets) <> 3 then raise exception 'FAIL: crew should see exactly the 3 open non-test tickets, saw %', (select count(*) from public.tickets); end if;
+  -- Count only this test's tickets: prod also holds real open tickets crew may see.
+  if (select count(*) from public.tickets where id::text like '00000000-0000-0000-0000-%') <> 3 then raise exception 'FAIL: crew should see exactly the 3 open non-test test tickets'; end if;
+  if exists (select 1 from public.tickets where is_test or (status <> 'open' and person_id is distinct from public.my_person_id())) then raise exception 'FAIL: crew sees test tickets or tickets someone else holds'; end if;
   if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000000f4') then raise exception 'FAIL: crew sees a ticket someone else grabbed'; end if;
   update public.tickets set title = 'hacked' where id = '00000000-0000-0000-0000-0000000000f3';
   if exists (select 1 from public.tickets where title = 'hacked') then raise exception 'FAIL: crew edited a ticket directly'; end if;

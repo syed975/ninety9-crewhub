@@ -22,6 +22,29 @@ insert into public.pay_rates (person_id, hourly_rate) values
   ('00000000-0000-0000-0000-0000000000c1', 25),
   ('00000000-0000-0000-0000-0000000000c2', 30);
 
+-- M2 test data (0005): a client, a shoot, tickets, hours, pay status, availability, edits.
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-0000-0000-00000000dddd', 'rls-crew-b@example.test', 'authenticated', 'authenticated');
+insert into public.clients (id, name) values ('00000000-0000-0000-0000-00000000c11e', 'RLS Test Client');
+insert into public.shoots (id, client_id, title, day) values
+  ('00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-00000000c11e', 'RLS shoot', current_date + 3);
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, status, person_id, is_test) values
+  ('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-00000000aa01', '00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Job 1', 'open', null, false),
+  ('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-00000000aa01', '00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-00000000c11e', 'edit', 'Job 1 – edit', 'open', null, false),
+  ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-00000000aa03', null, '00000000-0000-0000-0000-00000000c11e', 'design', 'Job 3', 'open', null, false),
+  ('00000000-0000-0000-0000-0000000000f4', '00000000-0000-0000-0000-00000000aa04', null, '00000000-0000-0000-0000-00000000c11e', 'edit', 'Job 4 (B has it)', 'grabbed', '00000000-0000-0000-0000-0000000000c2', false),
+  ('00000000-0000-0000-0000-0000000000f5', '00000000-0000-0000-0000-00000000aa05', null, '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Test ticket', 'open', null, true);
+insert into public.hours (id, person_id, date, hours) values
+  ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000c1', current_date, 2),
+  ('00000000-0000-0000-0000-0000000000e2', '00000000-0000-0000-0000-0000000000c1', current_date, 1),
+  ('00000000-0000-0000-0000-0000000000e3', '00000000-0000-0000-0000-0000000000c2', current_date, 5);
+insert into public.hours_pay (hours_id, status, rate_at_time) values
+  ('00000000-0000-0000-0000-0000000000e1', 'approved', 25),
+  ('00000000-0000-0000-0000-0000000000e3', 'paid', 30);
+insert into public.availability (person_id, day, slots) values
+  ('00000000-0000-0000-0000-0000000000c2', current_date, '{"9":"free"}');
+insert into public.edits (person_id, project) values ('00000000-0000-0000-0000-0000000000c2', 'B edit');
+
 -- 1. A stranger cannot get an auth account.
 do $$
 begin
@@ -59,6 +82,45 @@ begin
   end;
 end $$;
 
+
+-- 2b. Crew A and the M2 tables: no money, no one else's rows, grabs only via grab_ticket().
+do $$
+declare n int; s record;
+begin
+  if (select count(*) from public.hours_pay) <> 0 then raise exception 'FAIL: crew can read hours_pay'; end if;
+  if (select count(*) from public.hours) <> 2 then raise exception 'FAIL: crew sees other people''s hours'; end if;
+  if (select count(*) from public.availability) <> 0 then raise exception 'FAIL: crew sees other people''s availability'; end if;
+  if (select count(*) from public.edits) <> 0 then raise exception 'FAIL: crew sees other people''s edits'; end if;
+  if (select count(*) from public.tickets) <> 3 then raise exception 'FAIL: crew should see exactly the 3 open non-test tickets, saw %', (select count(*) from public.tickets); end if;
+  if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000000f4') then raise exception 'FAIL: crew sees a ticket someone else grabbed'; end if;
+  update public.tickets set title = 'hacked' where id = '00000000-0000-0000-0000-0000000000f3';
+  if exists (select 1 from public.tickets where title = 'hacked') then raise exception 'FAIL: crew edited a ticket directly'; end if;
+  -- hours already approved can't be changed by crew
+  update public.hours set hours = 9 where id = '00000000-0000-0000-0000-0000000000e1';
+  if (select hours from public.hours where id = '00000000-0000-0000-0000-0000000000e1') <> 2 then raise exception 'FAIL: crew changed approved hours'; end if;
+  -- grab shoot + edit together
+  n := public.grab_ticket('00000000-0000-0000-0000-0000000000f1', true);
+  if n <> 2 then raise exception 'FAIL: grab_ticket(shoot, with_edit) claimed % parts, expected 2', n; end if;
+  if (select count(*) from public.edits) <> 1 then raise exception 'FAIL: grabbing the edit part did not create my edit'; end if;
+  if (select count(*) from public.shoots) <> 1 then raise exception 'FAIL: crew cannot see the shoot they grabbed'; end if;
+  -- already grabbed (by me or by someone else) -> TICKET_TAKEN
+  begin
+    perform public.grab_ticket('00000000-0000-0000-0000-0000000000f4', false);
+    raise exception 'FAIL: grabbed a ticket someone else holds';
+  exception when others then if sqlerrm not like '%TICKET_TAKEN%' then raise; end if;
+  end;
+  begin
+    perform public.grab_ticket('00000000-0000-0000-0000-0000000000f1', false);
+    raise exception 'FAIL: grabbed the same ticket twice';
+  exception when others then if sqlerrm not like '%TICKET_TAKEN%' then raise; end if;
+  end;
+  -- my_pay_summary: only crew A's 3 hours at $25
+  select * into s from public.my_pay_summary();
+  if s.hours_total <> 3 or s.est_pay <> 75 or s.approved <> 50 then
+    raise exception 'FAIL: my_pay_summary wrong or not own-only (hours %, pay %, approved %)', s.hours_total, s.est_pay, s.approved;
+  end if;
+end $$;
+
 -- 3. Partner: reads people, no money while partner_money is off.
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
@@ -67,6 +129,14 @@ begin
   if (select count(*) from public.people) < 4 then raise exception 'FAIL: partner cannot read people'; end if;
   if (select count(*) from public.pay_rates) <> 0 then raise exception 'FAIL: partner reads pay_rates with partner_money off'; end if;
   if (select count(*) from public.audit_log) <> 0 then raise exception 'FAIL: partner can read audit_log'; end if;
+end $$;
+
+
+-- 3b. Partner and money: no hours_pay while partner_money is off; reads crew hours (no dollars).
+do $$
+begin
+  if (select count(*) from public.hours_pay) <> 0 then raise exception 'FAIL: partner reads hours_pay with partner_money off'; end if;
+  if (select count(*) from public.hours) < 3 then raise exception 'FAIL: partner cannot read crew hours'; end if;
 end $$;
 
 -- 4. Owner: reads everything, and the audit log recorded the pay rates.
@@ -87,6 +157,16 @@ begin
   begin
     perform 1 from public.people limit 1;
     raise exception 'FAIL: anon can query people';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.tickets limit 1;
+    raise exception 'FAIL: anon can query tickets';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.hours_pay limit 1;
+    raise exception 'FAIL: anon can query hours_pay';
   exception when insufficient_privilege then null;
   end;
 end $$;

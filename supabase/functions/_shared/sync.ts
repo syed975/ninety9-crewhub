@@ -357,6 +357,28 @@ export async function slackWipeOnce(): Promise<string> {
   return `wipe: removed ${removed}`;
 }
 
+/**
+ * Two bot posts in #tickets the wipe couldn't see (no stored post id, and the bot can't read
+ * channel history): the old TEST post and one "Elevation event (Sun)" post. Covered by the
+ * same OK. Deleted once by message ts.
+ */
+const STRAGGLERS = ['1796917514.356849', '1796911240.537429'];
+export async function slackStragglersOnce(): Promise<string> {
+  const db = admin();
+  const { data: done } = await db.from('app_config').select('value').eq('key', 'slack_stragglers').maybeSingle();
+  if (done?.value === 'done') return 'stragglers: already done';
+  let removed = 0;
+  for (const ts of STRAGGLERS) {
+    const r = await slack('chat.delete', { channel: CHANNELS.tickets, ts });
+    if (r.ok || r.error === 'message_not_found') removed++;
+  }
+  await db.from('tickets').update({ slack_channel: null, slack_ts: null }).in('slack_ts', STRAGGLERS);
+  if (removed === STRAGGLERS.length) {
+    await db.from('app_config').upsert({ key: 'slack_stragglers', value: 'done', updated_at: new Date().toISOString() });
+  }
+  return `stragglers: removed ${removed}`;
+}
+
 // ---------------------------------------------------------------- full run
 
 /** Everything the 5-minute job does. Each step logs on its own so one failure doesn't stop the rest. */
@@ -391,6 +413,9 @@ export async function runSync(): Promise<Record<string, string>> {
 
   try { out.wipe = await slackWipeOnce(); }
   catch (e) { out.wipe = `error: ${(e as Error).message}`; await logSync('slack', false, out.wipe); }
+
+  try { out.stragglers = await slackStragglersOnce(); }
+  catch (e) { out.stragglers = `error: ${(e as Error).message}`; await logSync('slack', false, out.stragglers); }
 
   try { out.tidy = await slackTidy(); }
   catch (e) { out.tidy = `error: ${(e as Error).message}`; await logSync('slack', false, out.tidy); }

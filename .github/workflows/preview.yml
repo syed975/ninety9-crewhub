@@ -22,17 +22,18 @@ jobs:
       NETLIFY_SITE_ID: 05d5336d-cfcb-44fe-8fd7-a54cbc7787d7   # ninety9-crewhub only. Never the main website.
       URL: https://preview--ninety9-crewhub.netlify.app
       SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx --yes netlify-cli@latest build --context deploy-preview
-      - run: npx --yes netlify-cli@latest deploy --dir dist --alias preview --message "PR #${{ github.event.pull_request.number }} @ ${SHA::7}"
+      # (No "#" in a plain YAML line: it starts a comment. The PR number comes in as $PR.)
+      - run: npx --yes netlify-cli@latest deploy --dir dist --alias preview --message "PR $PR, commit ${SHA::7}"
       - name: Comment the preview link on the PR
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           body="Preview: $URL (this PR, commit ${SHA::7}). Uses staging data. The preview address is shared: the latest PR push is what it shows."
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --body "$body" 2>/dev/null \

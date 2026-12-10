@@ -11,3 +11,19 @@ export function h(tag: string, attrs: Attrs = {}, ...children: (Node | string | 
   for (const c of children) if (c != null) el.append(c);
   return el;
 }
+
+// A small color dot for a person. Uses an SVG fill attribute (not a style attribute),
+// which the site's CSP allows. Anything that isn't a plain color name or hex is ignored.
+export function dot(color: string | null | undefined): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 10 10');
+  svg.setAttribute('class', 'dot');
+  svg.setAttribute('aria-hidden', 'true');
+  const c = document.createElementNS(ns, 'circle');
+  c.setAttribute('cx', '5'); c.setAttribute('cy', '5'); c.setAttribute('r', '5');
+  const ok = color && /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i.test(color.trim());
+  c.setAttribute('fill', ok ? color!.trim() : '#9a9aa0');
+  svg.append(c);
+  return svg;
+}

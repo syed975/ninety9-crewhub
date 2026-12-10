@@ -200,16 +200,10 @@ export async function addNeed(personId: string, kind: string, body: string): Pro
   return fail(error);
 }
 
-export async function myNeeds(personId: string): Promise<{ id: string; kind: string; body: string; status: string; created_at: string }[]> {
-  const { data, error } = await supabase.from('needs').select('id, kind, body, status, created_at').eq('person_id', personId)
+export async function myNeeds(personId: string): Promise<{ id: string; kind: string; body: string; status: string; reply: string | null; created_at: string }[]> {
+  const { data, error } = await supabase.from('needs').select('id, kind, body, status, reply, created_at').eq('person_id', personId)
     .order('created_at', { ascending: false }).limit(10);
   return remember(`needs:${personId}`, error ? null : data ?? [], []);
-}
-
-export async function boardPosts(): Promise<{ id: string; body: string; created_at: string }[]> {
-  const { data, error } = await supabase.from('board').select('id, body, created_at')
-    .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(5);
-  return remember('board', error ? null : data ?? [], []);
 }
 
 export async function postBoard(personId: string, body: string): Promise<string | null> {

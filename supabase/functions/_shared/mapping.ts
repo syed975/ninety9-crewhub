@@ -9,18 +9,18 @@ export const SHOOT_PROPS = {
   title: 'Shoot',       // title
   date: 'Date',         // date (with or without time; end time optional)
   crew: 'Crew',         // people, multi-select or text: who is on it
-  stage: 'Stage',       // select/status: Scheduled, Done, Cancelled...
+  stage: 'Stage',       // status: Tentative, Scheduled, Filmed, Editing, Delivered, Cancelled
   location: 'Location', // text
   hours: 'Hours',       // number: shoot length
   type: 'Type',         // select: Video, Photo, Photo + video, Editing only, Design...
   client: 'Client',     // relation to Clients (we read client NAMES only)
   notes: 'Notes',       // text (not copied to crew: Notion notes can hold prices)
   editing: 'Editing',   // optional checkbox: overrides the "has editing" guess from Type
-  crewhub: 'CrewHub',   // optional text: CrewHub writes its status line here (only if it exists)
+  crewhub: 'CrewHub',   // text (added 12/10): CrewHub writes its status line here
 } as const;
 
 /** Notion crew tags that differ from the person's CrewHub name. */
-export const CREW_ALIASES: Record<string, string> = { juvsionz: 'julian' };
+export const CREW_ALIASES: Record<string, string> = { juvsionz: 'julian', syed: 'zuhayr' };
 
 export const TZ = 'America/Chicago';
 

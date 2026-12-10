@@ -213,8 +213,8 @@ export async function postBoard(personId: string, body: string): Promise<string 
 
 // ---------------------------------------------------------------- owner
 
-export async function settings(): Promise<{ show_test_tickets: boolean; partner_money: boolean } | null> {
-  const { data } = await supabase.from('settings').select('show_test_tickets, partner_money').eq('id', 1).maybeSingle();
+export async function settings(): Promise<{ show_test_tickets: boolean; partner_money: boolean; slack_invite_url: string | null } | null> {
+  const { data } = await supabase.from('settings').select('show_test_tickets, partner_money, slack_invite_url').eq('id', 1).maybeSingle();
   return data ?? null;
 }
 

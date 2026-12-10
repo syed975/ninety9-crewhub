@@ -1,6 +1,6 @@
 // deno test supabase/functions — Slack signature check and ticket post layout.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { safeEqual, ticketBlocks, verifySlack } from './slack.ts';
+import { linkPrompt, safeEqual, ticketBlocks, verifySlack } from './slack.ts';
 
 const secret = '8f742231b10e8888abcd99yyyzzz85a5';
 const body = 'payload=%7B%22type%22%3A%22block_actions%22%7D';
@@ -55,4 +55,14 @@ Deno.test('ticketBlocks: three grab buttons with ticket ids, no money', () => {
   const byId = Object.fromEntries(actions.map((e: any) => [e.action_id, e.value]));
   assertEquals(byId, { grab_shoot_edit: 'shoot-1', grab_shoot: 'shoot-1', grab_edit: 'edit-1' });
   assert(!JSON.stringify(msg).includes('$'), 'ticket posts must not show prices');
+});
+
+Deno.test('linkPrompt: one-tap button to /link-slack with the code, code shown as fallback', () => {
+  const msg = linkPrompt('AB2C3D');
+  // deno-lint-ignore no-explicit-any
+  const btn = (msg.blocks as any[]).find((b) => b.type === 'actions').elements[0];
+  assertEquals(btn.url, 'https://crewhub.ninety9studios.com/link-slack?code=AB2C3D');
+  assertEquals(btn.text.text, 'Link my Slack');
+  assert(msg.text.includes('AB2C3D'));
+  assert(JSON.stringify(msg.blocks).includes('AB2C3D'));
 });

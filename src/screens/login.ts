@@ -1,7 +1,8 @@
 import { h } from '../lib/dom';
 import { sendEmailLink, signInWithGoogle } from '../lib/auth';
 
-export function loginScreen(): HTMLElement {
+/** slackCode: they came from "Link my Slack"; say so, the link happens after sign-in. */
+export function loginScreen(slackCode = false): HTMLElement {
   const msg = h('p', { class: 'msg', role: 'status' });
   const email = h('input', {
     type: 'email', id: 'email', name: 'email', autocomplete: 'email', required: true,
@@ -36,6 +37,7 @@ export function loginScreen(): HTMLElement {
   return h('section', { class: 'card login' },
     h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, 'Ninety9 Studios')),
     h('h1', {}, 'Sign in to CrewHub'),
+    slackCode ? h('p', { class: 'muted' }, 'Sign in to link your Slack.') : null,
     google,
     h('div', { class: 'or' }, h('span', {}, 'or')),
     form,

@@ -20,3 +20,16 @@ jobs:
         run: bash scripts/test.sh
       - name: Check scripts parse
         run: for f in scripts/*.mjs; do node --check "$f"; done
+  functions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      # Edge Function unit tests (Slack signatures, Notion→ticket mapping, calendar feed).
+      # --node-modules-dir=none: the repo's package.json is the web app, not the functions.
+      - name: Typecheck Edge Functions
+        run: cd supabase/functions && deno check --node-modules-dir=none */index.ts _shared/*.ts
+      - name: Test Edge Functions
+        run: cd supabase/functions && deno test --node-modules-dir=none _shared/

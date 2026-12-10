@@ -1,0 +1,198 @@
+// Notion Shoots page → shoot facts → the tickets CrewHub should have for it.
+// Pure functions (no network), so they're unit-tested in mapping_test.ts.
+//
+// SHOOT_PROPS is the one place to fix if a property in the Notion Shoots database is
+// named differently. Missing properties are simply treated as empty.
+import { dateRange, names, numberOf, plain, relationIds, type NotionPage } from './notion.ts';
+
+export const SHOOT_PROPS = {
+  title: 'Shoot',       // title
+  date: 'Date',         // date (with or without time; end time optional)
+  crew: 'Crew',         // people, multi-select or text: who is on it
+  stage: 'Stage',       // select/status: Scheduled, Done, Cancelled...
+  location: 'Location', // text
+  hours: 'Hours',       // number: shoot length
+  type: 'Type',         // select: Video, Photo, Photo + video, Editing only, Design...
+  client: 'Client',     // relation to Clients (we read client NAMES only)
+  notes: 'Notes',       // text (not copied to crew: Notion notes can hold prices)
+  editing: 'Editing',   // optional checkbox: overrides the "has editing" guess from Type
+  crewhub: 'CrewHub',   // optional text: CrewHub writes its status line here (only if it exists)
+} as const;
+
+/** Notion crew tags that differ from the person's CrewHub name. */
+export const CREW_ALIASES: Record<string, string> = { juvsionz: 'julian' };
+
+export const TZ = 'America/Chicago';
+
+export type ShootFacts = {
+  notionId: string;
+  title: string;
+  day: string | null;       // YYYY-MM-DD in Central time
+  startTime: string | null; // "2 PM", like v1
+  endTime: string | null;
+  place: string | null;
+  kind: string | null;
+  hours: number;
+  crewNames: string[];
+  clientNotionIds: string[];
+  editing: boolean;
+  cancelled: boolean;
+  done: boolean;
+  editedAt: string;
+};
+
+/** "2026-12-12T18:00:00.000-06:00" → { day: "2026-12-12", time: "6 PM" } in Central. */
+export function centralParts(iso: string | null): { day: string | null; time: string | null } {
+  if (!iso) return { day: null, time: null };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return { day: iso, time: null }; // date only
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return { day: null, time: null };
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit', hour12: true })
+      .formatToParts(d).map((p) => [p.type, p.value]),
+  );
+  const minutes = parts.minute === '00' ? '' : `:${parts.minute}`;
+  return { day: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}${minutes} ${parts.dayPeriod}` };
+}
+
+export function shootFacts(page: NotionPage, P = SHOOT_PROPS): ShootFacts {
+  const p = page.properties;
+  const { start, end } = dateRange(p[P.date]);
+  const s = centralParts(start);
+  const e = centralParts(end);
+  const type = plain(p[P.type]) || null;
+  const stage = plain(p[P.stage]);
+  const editingProp = p[P.editing];
+  const editing = editingProp?.type === 'checkbox'
+    ? Boolean(editingProp.checkbox)
+    : /video|edit|reel|design/i.test(type ?? '') && !/^photo$/i.test(type ?? '');
+  return {
+    notionId: page.id,
+    title: plain(p[P.title]) || 'Untitled shoot',
+    day: s.day,
+    startTime: s.time,
+    endTime: e.time,
+    place: plain(p[P.location]) || null,
+    kind: type,
+    hours: numberOf(p[P.hours]) ?? 0,
+    crewNames: names(p[P.crew]),
+    clientNotionIds: relationIds(p[P.client]),
+    editing,
+    cancelled: Boolean(page.archived || page.in_trash) || /cancel|lost/i.test(stage),
+    done: /done|deliver|complete|wrapped/i.test(stage),
+    editedAt: page.last_edited_time,
+  };
+}
+
+// ---------------------------------------------------------------- tickets plan
+
+export type PersonLite = { id: string; name: string; notion_user: string | null; active: boolean };
+export type ExistingTicket = {
+  id: string; part: 'shoot' | 'edit' | 'design'; status: string; person_id: string | null;
+  title: string; day: string | null; start_time: string | null; end_time: string | null; place: string | null;
+  kind: string | null; est_hours: number;
+};
+export type TicketDraft = {
+  part: 'shoot' | 'edit'; title: string; kind: string | null; day: string | null; due: string | null;
+  start_time: string | null; end_time: string | null; place: string | null; est_hours: number;
+  status: 'open' | 'grabbed'; person_id: string | null;
+};
+export type TicketPlan = {
+  create: TicketDraft[];
+  update: { id: string; fields: Record<string, unknown> }[];
+  cancel: string[];        // ticket ids to mark cancelled (Notion said the shoot is off)
+  assignedPeople: string[]; // people newly put on this shoot from Notion (for DMs)
+};
+
+/** Match Notion crew names to CrewHub people (first name, full name, notion_user, alias). */
+export function matchCrew(crewNames: string[], people: PersonLite[]): PersonLite[] {
+  const out: PersonLite[] = [];
+  for (const raw of crewNames) {
+    const n = (CREW_ALIASES[raw.trim().toLowerCase()] ?? raw).trim().toLowerCase();
+    const hit = people.find((p) => p.active && (
+      p.name.toLowerCase() === n ||
+      p.name.split(' ')[0].toLowerCase() === n.split(' ')[0] ||
+      (p.notion_user ?? '').toLowerCase() === n
+    ));
+    if (hit && !out.includes(hit)) out.push(hit);
+  }
+  return out;
+}
+
+/**
+ * What tickets should exist for this shoot. Rules (Rules.md "One master calendar"):
+ *  - no crew in Notion → one OPEN shoot part (+ one open edit part if it has editing)
+ *  - crew in Notion    → one shoot part per crew member, already theirs; the edit part
+ *                        (if any) stays open for anyone to grab
+ *  - Notion wins for facts (date, time, place, title); the app wins for grabs and status:
+ *    we never take a ticket away from someone who grabbed it in the app.
+ *  - cancelled in Notion → cancel every ticket that isn't done.
+ */
+export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: PersonLite[]): TicketPlan {
+  const plan: TicketPlan = { create: [], update: [], cancel: [], assignedPeople: [] };
+  const live = existing.filter((t) => t.status !== 'cancelled');
+
+  if (f.cancelled) {
+    plan.cancel = live.filter((t) => t.status !== 'done').map((t) => t.id);
+    return plan;
+  }
+
+  const facts = { title: f.title, day: f.day, start_time: f.startTime, end_time: f.endTime, place: f.place, kind: f.kind };
+  const editTitle = `${f.title} – edit`;
+
+  // Shoot parts
+  const crew = matchCrew(f.crewNames, people);
+  const shootParts = live.filter((t) => t.part === 'shoot');
+  const openShoot = shootParts.filter((t) => t.status === 'open' && !t.person_id);
+  if (crew.length) {
+    for (const person of crew) {
+      if (shootParts.some((t) => t.person_id === person.id)) continue; // already theirs
+      const reuse = openShoot.shift();
+      if (reuse) {
+        plan.update.push({ id: reuse.id, fields: { status: 'grabbed', person_id: person.id, grabbed_at: new Date().toISOString() } });
+      } else {
+        plan.create.push({ part: 'shoot', ...facts, due: null, est_hours: f.hours, status: 'grabbed', person_id: person.id });
+      }
+      plan.assignedPeople.push(person.id);
+    }
+  } else if (!shootParts.length) {
+    plan.create.push({ part: 'shoot', ...facts, due: null, est_hours: f.hours, status: 'open', person_id: null });
+  }
+
+  // Edit part
+  const editParts = live.filter((t) => t.part === 'edit' || t.part === 'design');
+  if (f.editing && !editParts.length) {
+    plan.create.push({ part: 'edit', ...facts, title: editTitle, kind: f.kind ? `${f.kind} editing` : 'Editing', due: null, est_hours: 0, status: 'open', person_id: null });
+  }
+
+  // Keep facts in sync on every ticket we already have (Notion wins for facts).
+  for (const t of live) {
+    const want: Record<string, unknown> = {
+      title: t.part === 'shoot' ? f.title : editTitle,
+      day: f.day, start_time: f.startTime, end_time: f.endTime, place: f.place,
+    };
+    if (t.part === 'shoot') want.est_hours = f.hours;
+    const fields: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(want)) {
+      // deno-lint-ignore no-explicit-any
+      if ((t as any)[k] !== v && !(k === 'est_hours' && Number((t as any)[k]) === Number(v))) fields[k] = v;
+    }
+    if (Object.keys(fields).length) {
+      const existingUpdate = plan.update.find((u) => u.id === t.id);
+      if (existingUpdate) Object.assign(existingUpdate.fields, fields);
+      else plan.update.push({ id: t.id, fields });
+    }
+  }
+  return plan;
+}
+
+/** The line written back to the Shoot page in Notion. Never contains dollars. */
+export function crewhubSummary(
+  tickets: { part: string; status: string; person: string | null }[],
+  hoursLogged: number,
+): string {
+  if (!tickets.length) return 'CrewHub: no tickets';
+  const label: Record<string, string> = { open: 'open', grabbed: 'taken', in_progress: 'in progress', done: 'done', cancelled: 'cancelled' };
+  const parts = tickets.map((t) => `${t.part === 'shoot' ? 'Shoot' : t.part === 'design' ? 'Design' : 'Edit'}: ${t.person ? `${t.person} (${label[t.status] ?? t.status})` : label[t.status] ?? t.status}`);
+  return `CrewHub · ${parts.join(' · ')}${hoursLogged ? ` · ${hoursLogged}h logged` : ''}`;
+}

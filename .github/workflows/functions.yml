@@ -18,8 +18,9 @@ jobs:
         with:
           version: latest
       # Deploy only the function folders that exist (config.toml may list ones not built yet).
+      # Folders starting with _ (like _shared) are code shared by the functions, not functions.
       # --yes: CI can't answer the CLI's confirmation prompt.
       - name: Deploy to staging
-        run: for f in supabase/functions/*/; do supabase functions deploy "$(basename "$f")" --project-ref jvwzybnmdsnmrefdjaaj --use-api --yes; done
+        run: for f in supabase/functions/*/; do case "$(basename "$f")" in _*) continue;; esac; supabase functions deploy "$(basename "$f")" --project-ref jvwzybnmdsnmrefdjaaj --use-api --yes; done
       - name: Deploy to prod
-        run: for f in supabase/functions/*/; do supabase functions deploy "$(basename "$f")" --project-ref oghbznqrrsslqutkgsaz --use-api --yes; done
+        run: for f in supabase/functions/*/; do case "$(basename "$f")" in _*) continue;; esac; supabase functions deploy "$(basename "$f")" --project-ref oghbznqrrsslqutkgsaz --use-api --yes; done

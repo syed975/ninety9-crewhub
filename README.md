@@ -68,17 +68,17 @@ Add `http://localhost:5173` to the Supabase project's Auth → URL Configuration
 ## Database changes
 
 1. Add the next numbered file in `supabase/migrations/` (e.g. `0005_shoots.sql`). Write it so running it twice is harmless. Add RLS checks for any new private or money table to `supabase/tests/rls.sql`.
-2. Merge to `main`. The `migrate` workflow applies it to **staging**, runs `rls.sql` (must print `RLS OK`), then does the same on **production**. If staging or the RLS test fails, production is not touched.
+2. Merge to `main`. The `migrate` workflow applies it to **staging**, runs `rls.sql` (must print `RLS OK`), then runs `scripts/api-smoke.mjs` on staging (every `.from().select()` and `.rpc()` the app and functions make, through the real API), then does the same migrations + RLS test on **production**. If staging, the RLS test or the API smoke fails, production is not touched.
 3. Applied files are recorded in `public._crewhub_migrations`.
 
-Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply-migrations.mjs --dry-run` to see what's pending, then without `--dry-run` (or `--only staging`).
+Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply-migrations.mjs --dry-run` to see what's pending, then without `--dry-run` (or `--only staging`). API smoke by hand: `SUPABASE_ACCESS_TOKEN=... node scripts/api-smoke.mjs` (staging), or `node scripts/api-smoke.mjs --list` offline to see what it checks.
 
 ## Automation (GitHub Actions, free)
 
 | Workflow | When | What | Secrets |
 |---|---|---|---|
-| `ci` | every push / PR | typecheck + build, check scripts parse | none |
-| `migrate` | push to `main` touching migrations | staging → RLS test → prod → RLS test | `SUPABASE_ACCESS_TOKEN` |
+| `ci` | every push / PR | typecheck + build, check scripts parse, API smoke scanner (`--list`) | none |
+| `migrate` | push to `main` touching migrations | staging → RLS test → API smoke → prod → RLS test | `SUPABASE_ACCESS_TOKEN` |
 | `functions` | push to `main` touching `supabase/functions` | deploy Edge Functions to staging, then prod (`supabase/config.toml` sets which skip JWT) | `SUPABASE_ACCESS_TOKEN` |
 | `backup` | nightly 3:17 AM Central | dump prod (schema + data) to `syed975/ninety9-crewhub-backups`, keep 30 | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `BRAIN_TOKEN` |
 | `brain-digest` | nightly 10:37 PM Central | counts (tickets, inactive crew, sync errors) to the brain's `Logs/crewhub/<date>.md`. No pay, no prices | `SUPABASE_ACCESS_TOKEN`, `BRAIN_TOKEN` |

@@ -20,6 +20,10 @@ jobs:
         run: bash scripts/test.sh
       - name: Check scripts parse
         run: for f in scripts/*.mjs; do node --check "$f"; done
+      # Offline only (no keys, safe on forks): the API smoke scanner still finds the queries.
+      # The live check against staging runs in migrate.yml.
+      - name: API smoke scanner
+        run: node scripts/api-smoke.mjs --list > /dev/null
   functions:
     runs-on: ubuntu-latest
     steps:

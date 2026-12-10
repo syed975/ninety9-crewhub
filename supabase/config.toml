@@ -15,3 +15,7 @@ verify_jwt = false
 
 [functions.calendar]
 verify_jwt = false
+
+# Called only by CrewHub's own server jobs with the service role key (checked again inside).
+[functions.push-send]
+verify_jwt = true

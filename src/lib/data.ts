@@ -2,6 +2,7 @@
 // the database decides what each person may see or change, these helpers just ask.
 // Crew never touch tickets directly; they grab/release/finish through RPC functions.
 import { supabase } from './supabase';
+import { remember } from './offline';
 
 export type Part = 'shoot' | 'edit' | 'design';
 export type TicketStatus = 'open' | 'grabbed' | 'in_progress' | 'done' | 'cancelled';
@@ -41,12 +42,12 @@ export const monthStart = () => today().slice(0, 8) + '01';
 
 // Crew get open tickets + their own (RLS); owner/partner get everything.
 export async function listTickets(): Promise<Ticket[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('tickets')
     .select('*, clients(name)')
     .neq('status', 'cancelled')
     .order('day', { ascending: true, nullsFirst: false });
-  return (data as Ticket[]) ?? [];
+  return remember('tickets', error ? null : (data as Ticket[]) ?? [], []);
 }
 
 export async function grabTicket(id: string, withEdit: boolean): Promise<string | null> {
@@ -65,8 +66,8 @@ export async function setTicketStatus(id: string, status: 'in_progress' | 'done'
 }
 
 export async function teamBoard(): Promise<TeamRow[]> {
-  const { data } = await supabase.rpc('team_board');
-  return (data as TeamRow[]) ?? [];
+  const { data, error } = await supabase.rpc('team_board');
+  return remember('team_board', error ? null : (data as TeamRow[]) ?? [], []);
 }
 
 // Owner ticket form: one job becomes one row per part (shoot, and edit/design if any).
@@ -114,15 +115,15 @@ async function clientIdFor(name: string): Promise<string | null> {
 }
 
 export async function clientNames(): Promise<string[]> {
-  const { data } = await supabase.from('clients').select('name').order('name');
-  return (data ?? []).map((c) => c.name as string);
+  const { data, error } = await supabase.from('clients').select('name').order('name');
+  return remember('clients', error ? null : (data ?? []).map((c) => c.name as string), []);
 }
 
 // ---------------------------------------------------------------- edits
 
 export async function myEdits(personId: string): Promise<Edit[]> {
-  const { data } = await supabase.from('edits').select('*').eq('person_id', personId).order('priority');
-  return (data as Edit[]) ?? [];
+  const { data, error } = await supabase.from('edits').select('*').eq('person_id', personId).order('priority');
+  return remember(`edits:${personId}`, error ? null : (data as Edit[]) ?? [], []);
 }
 
 export async function updateEdit(id: string, patch: Partial<Edit>): Promise<string | null> {
@@ -133,10 +134,10 @@ export async function updateEdit(id: string, patch: Partial<Edit>): Promise<stri
 // ---------------------------------------------------------------- availability
 
 export async function myAvailability(personId: string, from: string): Promise<Record<string, Record<string, string>>> {
-  const { data } = await supabase.from('availability').select('day, slots').eq('person_id', personId).gte('day', from);
+  const { data, error } = await supabase.from('availability').select('day, slots').eq('person_id', personId).gte('day', from);
   const out: Record<string, Record<string, string>> = {};
   for (const r of data ?? []) out[r.day as string] = (r.slots as Record<string, string>) ?? {};
-  return out;
+  return remember(`avail:${personId}:${from}`, error ? null : out, {});
 }
 
 export async function saveAvailability(personId: string, days: Record<string, Record<string, string>>): Promise<string | null> {
@@ -149,9 +150,9 @@ export async function saveAvailability(personId: string, days: Record<string, Re
 // ---------------------------------------------------------------- hours and pay
 
 export async function myHours(personId: string, from: string): Promise<HoursRow[]> {
-  const { data } = await supabase.from('hours').select('id, date, hours, note, ticket_id')
+  const { data, error } = await supabase.from('hours').select('id, date, hours, note, ticket_id')
     .eq('person_id', personId).gte('date', from).order('date', { ascending: false });
-  return (data as HoursRow[]) ?? [];
+  return remember(`hours:${personId}:${from}`, error ? null : (data as HoursRow[]) ?? [], []);
 }
 
 export async function logHours(personId: string, date: string, hours: number, note: string, ticketId: string | null): Promise<string | null> {
@@ -166,16 +167,16 @@ export async function deleteHours(id: string): Promise<string | null> {
 
 // Only ever the caller's own totals (security definer function, see 0005).
 export async function myPay(month = monthStart()): Promise<PaySummary | null> {
-  const { data } = await supabase.rpc('my_pay_summary', { month });
+  const { data, error } = await supabase.rpc('my_pay_summary', { month });
   const row = Array.isArray(data) ? data[0] : data;
-  return (row as PaySummary) ?? null;
+  return remember<PaySummary | null>(`pay:${month}`, error ? null : (row as PaySummary) ?? null, null);
 }
 
 // ---------------------------------------------------------------- profile, requests, board
 
 export async function myProfile(personId: string): Promise<Profile | null> {
-  const { data } = await supabase.from('profiles').select('*').eq('person_id', personId).maybeSingle();
-  return (data as Profile) ?? null;
+  const { data, error } = await supabase.from('profiles').select('*').eq('person_id', personId).maybeSingle();
+  return remember<Profile | null>(`profile:${personId}`, error ? null : (data as Profile) ?? null, null);
 }
 
 export async function saveProfile(personId: string, patch: Partial<Profile>): Promise<string | null> {
@@ -189,8 +190,9 @@ export async function finishSetup(): Promise<string | null> {
 }
 
 export async function setupDone(personId: string): Promise<boolean> {
-  const { data } = await supabase.from('people').select('setup_done').eq('id', personId).maybeSingle();
-  return Boolean(data?.setup_done);
+  const { data, error } = await supabase.from('people').select('setup_done').eq('id', personId).maybeSingle();
+  // Offline: assume the saved answer (default true) so nobody gets sent back to setup without signal.
+  return remember(`setup:${personId}`, error ? null : Boolean(data?.setup_done), true);
 }
 
 export async function addNeed(personId: string, kind: string, body: string): Promise<string | null> {
@@ -199,15 +201,15 @@ export async function addNeed(personId: string, kind: string, body: string): Pro
 }
 
 export async function myNeeds(personId: string): Promise<{ id: string; kind: string; body: string; status: string; created_at: string }[]> {
-  const { data } = await supabase.from('needs').select('id, kind, body, status, created_at').eq('person_id', personId)
+  const { data, error } = await supabase.from('needs').select('id, kind, body, status, created_at').eq('person_id', personId)
     .order('created_at', { ascending: false }).limit(10);
-  return data ?? [];
+  return remember(`needs:${personId}`, error ? null : data ?? [], []);
 }
 
 export async function boardPosts(): Promise<{ id: string; body: string; created_at: string }[]> {
-  const { data } = await supabase.from('board').select('id, body, created_at')
+  const { data, error } = await supabase.from('board').select('id, body, created_at')
     .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(5);
-  return data ?? [];
+  return remember('board', error ? null : data ?? [], []);
 }
 
 export async function postBoard(personId: string, body: string): Promise<string | null> {

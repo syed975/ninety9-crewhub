@@ -6,7 +6,7 @@ import { reviews } from '../lib/crew';
 
 const KINDS = ['Gear', 'Shoot details', 'Edit help', 'Pay or hours', 'Time off', 'Other'];
 
-export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void): Promise<HTMLElement> {
+export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void, openInstall: () => void): Promise<HTMLElement> {
   const [p, needs, revs] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([])]);
   const row = (k: string, v: string | null | undefined) => v ? h('div', { class: 'row' }, h('span', { class: 'meta' }, k), h('span', {}, v)) : null;
 
@@ -33,6 +33,8 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
       h('div', { class: 'list' }, ...revs.map((r) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, r.shoots?.title ?? 'Shoot'), r.note ? h('div', { class: 'meta' }, r.note) : null),
         h('span', { class: 'chip on' }, `${r.stars ?? '–'} / 5`))))) : null,
+    h('div', { class: 'section' }, h('h2', {}, 'This phone'),
+      h('button', { type: 'button', class: 'btn', onclick: openInstall as EventListener }, 'Install and notifications')),
     h('button', { type: 'button', class: 'btn', onclick: (() => { void signOut(); }) as EventListener }, 'Sign out'),
   );
 }

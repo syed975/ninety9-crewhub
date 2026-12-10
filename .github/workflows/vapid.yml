@@ -1,0 +1,78 @@
+# One-time setup for Web Push: makes a VAPID key pair and stores it where it's needed.
+#   - VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT → Supabase secrets (staging + prod),
+#     read by the push-send Edge Function.
+#   - VITE_VAPID_PUBLIC_KEY → Netlify env var on the CrewHub site only (public by design; baked
+#     into the app at build time, so the next deploy picks it up).
+# The private key is masked and never printed, written to the repo, or stored anywhere else.
+# Run it by hand (Actions → vapid → Run workflow). It refuses to replace existing keys unless
+# "force" is ticked, because new keys break every phone's current notification subscription.
+# Needs repo secrets SUPABASE_ACCESS_TOKEN and NETLIFY_AUTH_TOKEN.
+name: vapid
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Replace existing VAPID keys (phones must turn notifications on again)'
+        type: boolean
+        default: false
+      redeploy:
+        description: 'Run deploy.yml afterwards so the app gets the public key (uses Netlify credits)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: write
+jobs:
+  keys:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: 05d5336d-cfcb-44fe-8fd7-a54cbc7787d7   # ninety9-crewhub only. Never the main website.
+      STAGING: jvwzybnmdsnmrefdjaaj
+      PROD: oghbznqrrsslqutkgsaz
+    steps:
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Stop if keys already exist (unless force)
+        if: ${{ !inputs.force }}
+        run: |
+          if supabase secrets list --project-ref "$PROD" | grep -q VAPID_PRIVATE_KEY; then
+            echo "VAPID keys already set on prod. Re-run with force to replace them."; exit 1
+          fi
+
+      - name: Make the key pair
+        id: gen
+        run: |
+          keys=$(npx --yes web-push@3.6.7 generate-vapid-keys --json)
+          pub=$(echo "$keys" | jq -r .publicKey)
+          priv=$(echo "$keys" | jq -r .privateKey)
+          echo "::add-mask::$priv"
+          echo "pub=$pub" >> "$GITHUB_OUTPUT"
+          # Private key goes to the next steps through a file in the runner's temp dir only.
+          umask 077; printf '%s' "$priv" > "$RUNNER_TEMP/vapid_priv"
+
+      - name: Save to Supabase (staging, then prod)
+        env:
+          PUB: ${{ steps.gen.outputs.pub }}
+        run: |
+          priv=$(cat "$RUNNER_TEMP/vapid_priv"); echo "::add-mask::$priv"
+          for ref in "$STAGING" "$PROD"; do
+            supabase secrets set --project-ref "$ref" \
+              VAPID_PUBLIC_KEY="$PUB" VAPID_PRIVATE_KEY="$priv" VAPID_SUBJECT="mailto:syed@ninety9studios.com" > /dev/null
+            echo "saved on $ref"
+          done
+          rm -f "$RUNNER_TEMP/vapid_priv"
+
+      - name: Save the public key to Netlify (CrewHub site)
+        run: npx --yes netlify-cli@latest env:set VITE_VAPID_PUBLIC_KEY "${{ steps.gen.outputs.pub }}" --force
+
+      - name: Redeploy the app
+        if: ${{ inputs.redeploy }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --repo "${{ github.repository }}" --ref main

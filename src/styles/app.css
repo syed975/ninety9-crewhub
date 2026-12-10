@@ -124,3 +124,9 @@ select.small { width: auto; padding: 8px 10px; font-size: 13px; }
 .cbx .btn.small { margin-left: auto; }
 button.chip { cursor: pointer; background: transparent; font: inherit; font-size: 13px; padding: 6px 10px; }
 a.btn { display: inline-block; text-decoration: none; }
+/* M3: first-run install guide and offline banner. */
+.install { margin-top: 8vh; }
+.install .steps { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 8px; color: var(--text); }
+.install-done { margin-top: 10px; }
+.offline { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
+.offline[hidden] { display: none; }

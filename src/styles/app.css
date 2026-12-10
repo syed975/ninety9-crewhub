@@ -107,3 +107,10 @@ textarea { min-height: 80px; resize: vertical; }
 .bar i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
 .bar i.on { background: var(--accent); }
 .empty { color: var(--muted); font-size: 14px; padding: 8px 2px; }
+
+/* M3: first-run install guide and offline banner. */
+.install { margin-top: 8vh; }
+.install .steps { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 8px; color: var(--text); }
+.install-done { margin-top: 10px; }
+.offline { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
+.offline[hidden] { display: none; }

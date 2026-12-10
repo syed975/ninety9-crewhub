@@ -5,7 +5,7 @@ import { addNeed, myNeeds, myProfile } from '../lib/data';
 
 const KINDS = ['Gear', 'Shoot details', 'Edit help', 'Pay or hours', 'Time off', 'Other'];
 
-export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void): Promise<HTMLElement> {
+export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void, openInstall: () => void): Promise<HTMLElement> {
   const [p, needs] = await Promise.all([myProfile(me.id), myNeeds(me.id)]);
   const row = (k: string, v: string | null | undefined) => v ? h('div', { class: 'row' }, h('span', { class: 'meta' }, k), h('span', {}, v)) : null;
 
@@ -27,6 +27,8 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
     needs.length ? h('div', { class: 'section' }, h('h3', {}, 'Your requests'),
       h('div', { class: 'list' }, ...needs.map((n) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body), h('span', { class: n.status === 'done' ? 'chip' : 'chip on' }, n.status === 'done' ? 'Done' : 'Open'))))) : null,
+    h('div', { class: 'section' }, h('h2', {}, 'This phone'),
+      h('button', { type: 'button', class: 'btn', onclick: openInstall as EventListener }, 'Install and notifications')),
     h('button', { type: 'button', class: 'btn', onclick: (() => { void signOut(); }) as EventListener }, 'Sign out'),
   );
 }

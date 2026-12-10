@@ -10,6 +10,8 @@ import { hoursScreen } from './hours';
 import { hubScreen } from './hub';
 import { meScreen } from './me';
 import { setupScreen } from './setup';
+import { installGuideSeen, installScreen } from './install';
+import { resetSavedFlag, showingSavedSince } from '../lib/offline';
 import { shootsScreen } from './shoots';
 
 type Tab = 'dash' | 'hub' | 'shoots' | 'avail' | 'edits' | 'hours' | 'me';
@@ -27,6 +29,11 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     mount.replaceChildren(await setupScreen(me, () => { void shell(me, mount); }));
     return;
   }
+  // First time on this device: show how to add CrewHub to the Home Screen + turn on notifications.
+  if (!installGuideSeen()) {
+    mount.replaceChildren(installScreen(me, () => { void shell(me, mount); }));
+    return;
+  }
 
   // Editors (editing/design only) get Edits first and no Availability, like v1.
   const roles = (await myProfile(me.id))?.roles ?? [];
@@ -40,6 +47,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const bar = h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Sections' });
   const pane = h('div', { role: 'tabpanel' });
   const flash = h('p', { class: 'msg', role: 'status' });
+  const offline = h('p', { class: 'offline', role: 'status', hidden: true });
   const header = h('header', { class: 'top' },
     h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, 'CrewHub')),
     h('span', { class: 'meta muted' }, me.name.split(' ')[0]));
@@ -53,6 +61,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     }, LABEL[t])));
     if (msg !== undefined) flash.textContent = msg;
     const refresh = (m?: string) => { void draw(m); };
+    resetSavedFlag();
     const el = await ({
       dash: () => dashboardScreen(me, refresh),
       hub: () => hubScreen(me, refresh),
@@ -60,9 +69,16 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       avail: () => availabilityScreen(me, refresh),
       edits: () => editsScreen(me, refresh),
       hours: () => hoursScreen(me, refresh),
-      me: () => meScreen(me, refresh, () => { void editSetup(); }),
+      me: () => meScreen(me, refresh, () => { void editSetup(); }, () => { mount.replaceChildren(installScreen(me, () => { void shell(me, mount); })); }),
     } as Record<Tab, () => Promise<HTMLElement>>)[current]();
-    if (n === drawing) pane.replaceChildren(el); // ignore stale draws
+    if (n !== drawing) return; // ignore stale draws
+    pane.replaceChildren(el);
+    // No signal: the screen is showing the last saved copy. Say so, with the time.
+    offline.hidden = showingSavedSince === null;
+    if (showingSavedSince !== null) {
+      offline.textContent = 'Offline. Showing what was saved at ' +
+        new Date(showingSavedSince).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.';
+    }
   };
 
   // "Edit my info" on Me reopens the setup steps, then comes back to the app.
@@ -71,7 +87,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     mount.replaceChildren(await setupScreen(me, () => { void shell(me, mount); }));
   };
 
-  mount.replaceChildren(header, bar, flash, pane);
+  mount.replaceChildren(header, offline, bar, flash, pane);
+  redrawCurrent = () => { void draw(); };
   await draw();
 
   // Live updates. Availability isn't redrawn live so an unsaved grid isn't wiped.
@@ -81,3 +98,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     clearTimeout(t); t = window.setTimeout(() => { void draw(); }, 400);
   });
 }
+
+// Back online: redraw the open tab so the saved copy is replaced by fresh data.
+// One listener for the whole app; it calls whichever shell is current.
+let redrawCurrent: (() => void) | null = null;
+window.addEventListener('online', () => redrawCurrent?.());

@@ -1,11 +1,12 @@
-// People (owner only): who's on the list, invite someone, turn them off/on, change role.
+// People (owner only): who's on the list, invite someone, turn them off/on, change role,
+// open someone's team page.
 // Being on this list is what lets someone sign in (Google or an email link).
 import { h } from '../lib/dom';
 import type { Person } from '../lib/auth';
 import { invitePerson, listPeople, updatePerson, type PersonRow, type Role } from '../lib/admin';
 import { shortDate } from './fmt';
 
-export async function peopleScreen(me: Person, refresh: (msg?: string) => void): Promise<HTMLElement> {
+export async function peopleScreen(me: Person, refresh: (msg?: string) => void, openPerson?: (id: string) => void): Promise<HTMLElement> {
   const people = await listPeople();
 
   // Invite form
@@ -43,7 +44,9 @@ export async function peopleScreen(me: Person, refresh: (msg?: string) => void):
       h('div', { class: 'meta muted' },
         (p.last_seen_at ? 'Seen ' + shortDate(p.last_seen_at) : p.auth_user_id ? 'Signed in' : 'Not signed in yet') +
         (p.role === 'owner' ? '' : p.setup_done ? ' · Setup done' : ' · Setup not done')),
-      h('div', { class: 'actions mt8' }, roleSel, toggle),
+      h('div', { class: 'actions mt8' }, roleSel, toggle,
+        // Their team page, read only (what they see on their own tabs).
+        !self && openPerson ? h('button', { type: 'button', class: 'btn small', onclick: (() => openPerson(p.id)) as EventListener }, 'Open page') : null),
     );
   };
 

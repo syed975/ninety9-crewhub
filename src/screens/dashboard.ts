@@ -1,35 +1,94 @@
-// Dashboard: owner (Zuhayr) and partner (Huzaifa). Counts, crew requests, who's active,
-// and for the owner the ticket form and the test-ticket switch. No pay here.
+// Command: Zuhayr's dashboard inside the app (the Command Center essentials, from CrewHub
+// data). Today and the next 7 days of shoots, open tickets, crew requests, hours waiting for
+// approval, pay owed, edits due, sync status, then the ticket form and the test switch.
+// Sales and pipeline stay in the Command Center artifact for now (module "sales" is a stub).
+// Owner only: pay owed is money, and RLS returns nothing to anyone else anyway.
 import { h } from '../lib/dom';
-import type { Person } from '../lib/auth';
 import { clientNames, closeNeed, crewList, listTickets, openNeeds, postJob, setShowTests, settings, today, type NewJob } from '../lib/data';
+import { payLines, rateOn, rates } from '../lib/admin';
+import { editQueue, shootsBetween, syncStatus } from '../lib/hub';
+import type { Ctx } from '../modules/types';
+import { dateTime, money, shortDate } from './fmt';
+import { when } from './tickets';
+
+const COMMAND_CENTER = 'https://claude.ai/artifact/BCvK8WB89UtpNvqJ9xCytZ';
 
 const SERVICES: [NewJob['service'], string][] = [
   ['video', 'Video shoot'], ['photo', 'Photo shoot'], ['both', 'Photo + video shoot'], ['design', 'Graphic design'], ['edit', 'Editing only'],
 ];
 
-export async function dashboardScreen(me: Person, refresh: (msg?: string) => void): Promise<HTMLElement> {
-  const owner = me.role === 'owner';
-  const [tickets, needs, crew, s, clients] = await Promise.all([
-    listTickets(), openNeeds(), crewList(), owner ? settings() : Promise.resolve(null), owner ? clientNames() : Promise.resolve([]),
+export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
+  const { me, refresh } = ctx;
+  if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Command is Zuhayr\'s page.');
+  const t0 = today(), t7 = addDays(t0, 7);
+  const from = addDays(t0, -56); // pay lines: last 8 weeks, same as Pay
+  const [tickets, needs, crew, s, clients, shoots, sync, lines, allRates, edits] = await Promise.all([
+    listTickets(), openNeeds(), crewList(), settings(), clientNames(), shootsBetween(t0, t7), syncStatus(),
+    payLines(from), rates(), editQueue(),
   ]);
   const real = tickets.filter((t) => !t.is_test);
   const open = real.filter((t) => t.status === 'open');
-  const soon = open.filter((t) => t.part === 'shoot' && t.day && t.day <= addDays(today(), 3));
-  const lateEdits = real.filter((t) => t.part !== 'shoot' && t.status !== 'done' && t.due && t.due < today());
+  const soon = open.filter((t) => t.part === 'shoot' && t.day && t.day <= addDays(t0, 3));
+  const pending = lines.filter((l) => l.status === 'pending');
+  const owed = lines.filter((l) => l.status === 'approved').reduce((sum, l) => sum + l.hours * (l.rate_at_time ?? rateOn(allRates, l.person_id, l.date) ?? 0), 0);
+  const due = edits.filter((e) => e.due && e.due <= t7);
+  const late = due.filter((e) => e.due! < t0);
+  const nameOf = (id: string | null) => crew.find((c) => c.id === id)?.name.split(' ')[0] ?? null;
 
   const root = h('div', {},
-    h('h2', {}, owner ? 'Dashboard' : 'Creative dashboard'),
+    h('div', { class: 'row-line' }, h('h2', {}, 'Command'),
+      h('a', { class: 'btn small', href: COMMAND_CENTER, target: '_blank', rel: 'noopener' }, 'Command Center')),
     h('div', { class: 'stats' },
-      stat(open.length, 'open tickets'), stat(soon.length, 'shoots in 3 days, no crew'), stat(lateEdits.length, 'edits past due')),
+      stat(shoots.filter((x) => x.day === t0 && x.status === 'scheduled').length, 'shoots today'),
+      stat(shoots.filter((x) => x.status === 'scheduled').length, 'shoots, next 7 days'),
+      stat(open.length, 'open tickets'),
+      stat(needs.length, 'crew requests'),
+      stat(pending.length, `hours entries to approve (${pending.reduce((a, l) => a + l.hours, 0)}h)`),
+      h('div', { class: 'stat' }, h('b', {}, money(owed)), h('span', {}, 'pay owed (approved, not paid)')),
+      stat(due.length, `edits due in 7 days${late.length ? `, ${late.length} late` : ''}`),
+      stat(soon.length, 'shoots in 3 days, no crew'),
+    ),
   );
 
-  // Crew requests
+  // Today and the next 7 days. Quoted = Tentative in Notion (crew don't see these).
+  root.append(h('div', { class: 'section' }, h('h3', {}, 'Next 7 days'),
+    shoots.length ? h('div', { class: 'list' }, ...shoots.map((x) => {
+      const held = real.filter((t) => t.shoot_id === x.id && t.part === 'shoot' && t.person_id).map((t) => nameOf(t.person_id)).filter(Boolean);
+      return h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('b', {}, x.title),
+          h('div', { class: 'meta' }, [when({ day: x.day, due: null, start_time: x.start_time, end_time: null }), x.place, x.clients?.name].filter(Boolean).join(' · '))),
+        h('span', { class: x.status === 'tentative' ? 'chip' : 'chip on' }, x.status === 'tentative' ? 'Quoted' : held.length ? held.join(', ') : 'Needs crew'));
+    })) : h('p', { class: 'empty' }, 'No shoots in the next 7 days.')));
+
+  // Hours and pay: approve on the Pay tab.
+  root.append(h('div', { class: 'section' }, h('h3', {}, 'Hours and pay'),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, `${pending.length} ${pending.length === 1 ? 'entry' : 'entries'} waiting · ${money(owed)} approved, not paid`),
+      h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.go('pay')) as EventListener }, 'Open Pay'))));
+
+  // Edits due
+  if (due.length) {
+    root.append(h('div', { class: 'section' }, h('h3', {}, 'Edits due'),
+      h('div', { class: 'list' }, ...due.map((e) => h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('b', {}, e.project), h('div', { class: 'meta' }, [e.people?.name, e.status].filter(Boolean).join(' · '))),
+        h('span', { class: e.due! < t0 ? 'chip on' : 'chip' }, (e.due! < t0 ? 'Late · ' : 'Due ') + shortDate(e.due!)))))));
+  }
+
+  // Crew requests (reply from Crew hub; Done here closes it)
   root.append(h('div', { class: 'section' }, h('h3', {}, 'Crew requests'),
     needs.length ? h('div', { class: 'list' }, ...needs.map((n) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body, h('div', { class: 'meta' }, n.people?.name ?? '')),
       h('button', { type: 'button', class: 'btn small', onclick: (async () => { const err = await closeNeed(n.id); refresh(err ?? 'Closed.'); }) as EventListener }, 'Done'),
     ))) : h('p', { class: 'empty' }, 'No open requests.')));
+
+  // Sync status: Notion, inbox, Slack (sync_state), and the latest errors (sync_log).
+  root.append(h('div', { class: 'section' }, h('h3', {}, 'Sync'),
+    sync.state.length ? h('div', { class: 'list' }, ...sync.state.map((x) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('b', {}, x.source), x.last_error ? h('div', { class: 'meta' }, 'Error: ' + x.last_error.slice(0, 160)) : null),
+      h('span', { class: x.last_error ? 'chip on' : 'chip' }, x.last_synced ? dateTime(x.last_synced) : 'Never'))))
+      : h('p', { class: 'empty' }, 'No sync has run yet.'),
+    sync.errors.length ? h('div', { class: 'list mt8' }, ...sync.errors.map((e) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('b', {}, e.source), h('div', { class: 'meta' }, (e.message ?? '').slice(0, 200))),
+      h('span', { class: 'meta' }, dateTime(e.at))))) : null));
 
   // Who's active (last sign-in)
   root.append(h('div', { class: 'section' }, h('h3', {}, 'Crew'),
@@ -37,14 +96,13 @@ export async function dashboardScreen(me: Person, refresh: (msg?: string) => voi
       h('div', { class: 'grow' }, h('b', {}, c.name), h('div', { class: 'meta' }, c.role)),
       h('span', { class: 'meta' }, c.last_seen_at ? 'Seen ' + new Date(c.last_seen_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Not signed in yet'))))));
 
-  if (owner) {
-    root.append(ticketForm(clients, refresh));
-    const tog = h('input', { type: 'checkbox' }) as HTMLInputElement;
-    tog.checked = Boolean(s?.show_test_tickets);
-    tog.onchange = async () => { const err = await setShowTests(tog.checked); refresh(err ?? (tog.checked ? 'Test tickets visible to crew.' : 'Test tickets hidden.')); };
-    root.append(h('div', { class: 'section' }, h('h3', {}, 'Testing'),
-      h('label', { class: 'cbx' }, tog, 'Show test tickets to crew')));
-  }
+  root.append(ticketForm(clients, refresh));
+  const tog = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  tog.checked = Boolean(s?.show_test_tickets);
+  tog.onchange = async () => { const err = await setShowTests(tog.checked); refresh(err ?? (tog.checked ? 'Test tickets visible to crew.' : 'Test tickets hidden.')); };
+  root.append(h('div', { class: 'section' }, h('h3', {}, 'Testing'),
+    h('label', { class: 'cbx' }, tog, 'Show test tickets to crew')));
+  root.append(h('p', { class: 'meta muted' }, 'Sales and pipeline are in the Command Center for now.'));
   return root;
 }
 

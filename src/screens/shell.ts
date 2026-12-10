@@ -1,28 +1,16 @@
-// Signed-in app: tab bar + the current tab. Redraws the open tab live when tickets,
+// Signed-in app: tab bar + the current tab. The tabs come from the modules registry
+// (src/modules/index.ts + the `modules` table, 0010). Redraws the open tab live when tickets,
 // edits, hours or the board change (Supabase Realtime), so a grab shows up for everyone.
+// Owner/partner can open anyone's team page from a roster; it replaces the tab until "Back".
 import { h } from '../lib/dom';
 import type { Person } from '../lib/auth';
 import { myProfile, onChanges, settings, setupDone } from '../lib/data';
-import { auditScreen } from './audit';
-import { deliveriesScreen } from './deliveries';
-import { payScreen } from './pay';
-import { peopleScreen } from './people';
-import { availabilityScreen } from './availability';
-import { dashboardScreen } from './dashboard';
-import { editsScreen } from './edits';
-import { hoursScreen } from './hours';
-import { hubScreen } from './hub';
-import { meScreen } from './me';
+import { moduleRows } from '../lib/hub';
+import { MODULES, tabsFor, type Ctx, type Tab } from '../modules';
+import { personScreen } from './person';
 import { setupScreen } from './setup';
 import { installGuideSeen, installScreen } from './install';
 import { resetSavedFlag, showingSavedSince } from '../lib/offline';
-import { shootsScreen } from './shoots';
-
-type Tab = 'dash' | 'hub' | 'shoots' | 'avail' | 'edits' | 'deliv' | 'hours' | 'people' | 'pay' | 'log' | 'me';
-const LABEL: Record<Tab, string> = {
-  dash: 'Dashboard', hub: 'Hub', shoots: 'Shoots', avail: 'Availability', edits: 'Edits', deliv: 'Deliveries',
-  hours: 'Hours', people: 'People', pay: 'Pay', log: 'Log', me: 'Me',
-};
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -40,19 +28,36 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     return;
   }
 
-  // Editors (editing/design only) get Edits first and no Availability, like v1.
-  const roles = (await myProfile(me.id))?.roles ?? [];
-  const editor = me.role === 'crew' && roles.length > 0 && roles.every((r) => r === 'Editing' || r === 'Graphic design');
-  const tabs: Tab[] = editor ? ['edits', 'deliv', 'hub', 'shoots', 'hours', 'me'] : ['hub', 'shoots', 'avail', 'edits', 'deliv', 'hours', 'me'];
-  if (me.role !== 'crew') tabs.unshift('dash');
-  // Owner-only pages. Partner sees Pay (read only) only when Zuhayr turns partner_money on.
-  // These are just tabs; RLS blocks the data for anyone else regardless.
-  const partnerMoney = me.role === 'partner' && !!(await settings())?.partner_money;
-  if (me.role === 'owner') tabs.splice(tabs.indexOf('me'), 0, 'people', 'pay', 'log');
-  else if (partnerMoney) tabs.splice(tabs.indexOf('me'), 0, 'pay');
+  const [profile, s, rows] = await Promise.all([myProfile(me.id), me.role === 'partner' ? settings() : Promise.resolve(null), moduleRows()]);
+  let current = sessionStorage.getItem('crewhub-tab') || '';
+  let viewing: string | null = null; // person id of an open team page
 
-  let current: Tab = (sessionStorage.getItem('crewhub-tab') as Tab) || tabs[0];
-  if (!tabs.includes(current)) current = tabs[0];
+  // "Edit my info" on Me reopens the setup steps, then comes back to the app.
+  const editSetup = async () => {
+    unsubscribe?.(); unsubscribe = null;
+    mount.replaceChildren(await setupScreen(me, () => { void shell(me, mount); }));
+  };
+  const ctx: Ctx = {
+    me,
+    partnerMoney: !!s?.partner_money,
+    refresh: (m) => { void draw(m); },
+    go: (key) => { viewing = null; current = key; save(); void draw(); },
+    openPerson: (id) => { viewing = id; void draw(); },
+    editSetup: () => { void editSetup(); },
+    openInstall: () => { mount.replaceChildren(installScreen(me, () => { void shell(me, mount); })); },
+  };
+
+  let tabs: Tab[] = tabsFor(rows, ctx);
+  // Editors (editing/design only) get Edits first and no Availability, like v1.
+  const roles = profile?.roles ?? [];
+  const editor = me.role === 'crew' && roles.length > 0 && roles.every((r) => r === 'Editing' || r === 'Graphic design');
+  if (editor) {
+    const first = ['edits', 'deliv'];
+    tabs = [...tabs.filter((t) => first.includes(t.key)), ...tabs.filter((t) => !first.includes(t.key) && t.key !== 'avail')];
+  }
+  if (!tabs.length) tabs = [{ key: 'me', label: 'Me', def: MODULES.me }]; // never leave someone with no tabs
+  if (!tabs.some((t) => t.key === current)) current = tabs[0].key;
+  const save = () => { try { sessionStorage.setItem('crewhub-tab', current); } catch { /* private mode */ } };
 
   const bar = h('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'Sections' });
   const pane = h('div', { role: 'tabpanel' });
@@ -63,28 +68,16 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     h('span', { class: 'meta muted' }, me.name.split(' ')[0]));
 
   let drawing = 0;
-  const draw = async (msg?: string) => {
+  async function draw(msg?: string): Promise<void> {
     const n = ++drawing;
     bar.replaceChildren(...tabs.map((t) => h('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(t === current),
-      onclick: (() => { current = t; try { sessionStorage.setItem('crewhub-tab', t); } catch { /* private mode */ } void draw(); }) as EventListener,
-    }, LABEL[t])));
+      type: 'button', role: 'tab', 'aria-selected': String(!viewing && t.key === current),
+      onclick: (() => ctx.go(t.key)) as EventListener,
+    }, t.label)));
     if (msg !== undefined) flash.textContent = msg;
-    const refresh = (m?: string) => { void draw(m); };
     resetSavedFlag();
-    const el = await ({
-      dash: () => dashboardScreen(me, refresh),
-      hub: () => hubScreen(me, refresh),
-      shoots: () => shootsScreen(me, refresh),
-      avail: () => availabilityScreen(me, refresh),
-      edits: () => editsScreen(me, refresh),
-      deliv: () => deliveriesScreen(me, refresh),
-      people: () => peopleScreen(me, refresh),
-      pay: () => payScreen(me, refresh),
-      log: () => auditScreen(me),
-      hours: () => hoursScreen(me, refresh),
-      me: () => meScreen(me, refresh, () => { void editSetup(); }, () => { mount.replaceChildren(installScreen(me, () => { void shell(me, mount); })); }),
-    } as Record<Tab, () => Promise<HTMLElement>>)[current]();
+    const tab = tabs.find((t) => t.key === current)!;
+    const el = viewing ? await personScreen(ctx, viewing) : await tab.def.load({ ...ctx, row: tab.row });
     if (n !== drawing) return; // ignore stale draws
     pane.replaceChildren(el);
     // No signal: the screen is showing the last saved copy. Say so, with the time.
@@ -93,23 +86,19 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       offline.textContent = 'Offline. Showing what was saved at ' +
         new Date(showingSavedSince).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.';
     }
-  };
-
-  // "Edit my info" on Me reopens the setup steps, then comes back to the app.
-  const editSetup = async () => {
-    unsubscribe?.(); unsubscribe = null;
-    mount.replaceChildren(await setupScreen(me, () => { void shell(me, mount); }));
-  };
+  }
 
   mount.replaceChildren(header, offline, bar, flash, pane);
   redrawCurrent = () => { void draw(); };
   await draw();
 
-  // Live updates. Availability isn't redrawn live so an unsaved grid isn't wiped.
+  // Live updates. Tabs with forms (noLiveRedraw) aren't redrawn so nothing half-typed is wiped.
   let t: number | undefined;
-  unsubscribe = onChanges(['tickets', 'edits', 'hours', 'board', 'rsvps', 'shot_list', 'gear'], () => {
-    // Don't redraw screens with forms people may be halfway through.
-    if (current === 'avail' || current === 'people' || current === 'pay') return;
+  unsubscribe = onChanges(['tickets', 'edits', 'hours', 'board', 'rsvps', 'shot_list', 'gear', 'needs', 'deliverables', 'hub_blocks'], () => {
+    if (viewing || tabs.find((x) => x.key === current)?.def.noLiveRedraw) return;
+    // Someone is typing in this tab: don't wipe it. The next change or tab switch redraws.
+    const typing = document.activeElement;
+    if (typing && pane.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
     clearTimeout(t); t = window.setTimeout(() => { void draw(); }, 400);
   });
 }

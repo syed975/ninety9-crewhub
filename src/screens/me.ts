@@ -27,7 +27,7 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
     h('div', { class: 'section' }, h('h2', {}, 'Ask Zuhayr'), h('div', { class: 'stack' }, kind, body, send)),
     needs.length ? h('div', { class: 'section' }, h('h3', {}, 'Your requests'),
       h('div', { class: 'list' }, ...needs.map((n) => h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body), h('span', { class: n.status === 'done' ? 'chip' : 'chip on' }, n.status === 'done' ? 'Done' : 'Open'))))) : null,
+        h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body, n.reply ? h('div', { class: 'meta' }, 'Reply: ' + n.reply) : null), h('span', { class: n.status === 'done' ? 'chip' : 'chip on' }, n.status === 'done' ? 'Done' : 'Open'))))) : null,
     // Reviews Zuhayr wrote about your shoots (RLS: only your own).
     revs.length ? h('div', { class: 'section' }, h('h3', {}, 'Reviews'),
       h('div', { class: 'list' }, ...revs.map((r) => h('div', { class: 'row' },

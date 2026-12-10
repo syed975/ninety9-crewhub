@@ -61,8 +61,8 @@ Deno.serve(async (req) => {
     .eq('active', true).or(`last_seen_at.is.null,last_seen_at.lt.${weekAgo}`);
 
   const { data: sync } = await db.from('sync_state').select('source, last_synced, last_error, updated_at');
-  const { data: errors } = await db.from('sync_log').select('source, message, created_at').eq('ok', false)
-    .order('created_at', { ascending: false }).limit(10);
+  const { data: errors } = await db.from('sync_log').select('source, message, created_at:at').eq('ok', false)
+    .order('at', { ascending: false }).limit(10); // sync_log's time column is "at"
 
   const out: Record<string, unknown> = {
     role: who,

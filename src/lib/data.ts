@@ -13,6 +13,8 @@ export interface Ticket {
   day: string | null; due: string | null; start_time: string | null; end_time: string | null;
   place: string | null; est_hours: number; status: TicketStatus; person_id: string | null;
   is_test: boolean; clients?: { name: string } | null;
+  /** 0016: false for an open job that's past or undated (same rule as Slack's postable()). */
+  is_current?: boolean;
 }
 export interface Edit {
   id: string; ticket_id: string | null; project: string; client_name: string | null;
@@ -44,10 +46,19 @@ export const monthStart = () => today().slice(0, 8) + '01';
 export async function listTickets(): Promise<Ticket[]> {
   const { data, error } = await supabase
     .from('tickets')
-    .select('*, clients(name)')
+    .select('*, clients(name), is_current')
     .neq('status', 'cancelled')
     .order('day', { ascending: true, nullsFirst: false });
   return remember('tickets', error ? null : (data as Ticket[]) ?? [], []);
+}
+
+// Open and current: what crew can grab. Missing is_current (old offline copy) counts as current.
+export const isOpenNow = (t: Ticket) => t.status === 'open' && t.is_current !== false;
+
+// Owner: cancel a job's open parts (same as Notion "Cancel ticket": status, never a delete).
+export async function cancelJob(groupId: string): Promise<string | null> {
+  const { error } = await supabase.from('tickets').update({ status: 'cancelled' }).eq('group_id', groupId).eq('status', 'open');
+  return fail(error);
 }
 
 export async function grabTicket(id: string, withEdit: boolean): Promise<string | null> {

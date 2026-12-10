@@ -1,7 +1,7 @@
 // Open tickets, grouped into jobs (shoot + edit parts share a group) and then by client,
 // the same way v1 showed them. Grab buttons: "Grab shoot + edit", "Shoot only", "Edit only".
 import { h } from '../lib/dom';
-import { grabTicket, type Ticket } from '../lib/data';
+import { grabTicket, isOpenNow, type Ticket } from '../lib/data';
 
 const PART_ORDER = { shoot: 0, edit: 1, design: 2 } as const;
 
@@ -21,7 +21,7 @@ export function when(t: Pick<Ticket, 'day' | 'due' | 'start_time' | 'end_time'>)
 
 interface Job { parts: Ticket[]; lead: Ticket; client: string; title: string; sortKey: string }
 
-function jobs(list: Ticket[]): Job[] {
+export function jobs(list: Ticket[]): Job[] {
   const by = new Map<string, Ticket[]>();
   for (const t of list) by.set(t.group_id, [...(by.get(t.group_id) ?? []), t]);
   return [...by.values()].map((parts) => {
@@ -37,8 +37,9 @@ function jobs(list: Ticket[]): Job[] {
 }
 
 // Renders the open-ticket board. onDone is called after a grab so the caller can refresh.
+// Past and undated jobs are left out (is_current, 0016); Zuhayr sees those on Command.
 export function openTicketsView(all: Ticket[], onDone: (msg: string) => void): HTMLElement {
-  const open = all.filter((t) => t.status === 'open');
+  const open = all.filter(isOpenNow);
   const wrap = h('div', { class: 'list' });
   if (!open.length) {
     wrap.append(h('p', { class: 'empty' }, 'No open tickets right now.'));

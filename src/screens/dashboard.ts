@@ -4,12 +4,12 @@
 // Sales and pipeline stay in the Command Center artifact for now (module "sales" is a stub).
 // Owner only: pay owed is money, and RLS returns nothing to anyone else anyway.
 import { h } from '../lib/dom';
-import { clientNames, closeNeed, crewList, listTickets, openNeeds, postJob, setShowTests, settings, today, type NewJob } from '../lib/data';
+import { cancelJob, clientNames, closeNeed, crewList, isOpenNow, listTickets, openNeeds, postJob, setShowTests, settings, today, type NewJob } from '../lib/data';
 import { payLines, rateOn, rates } from '../lib/admin';
 import { editQueue, shootsBetween, syncStatus } from '../lib/hub';
 import type { Ctx } from '../modules/types';
 import { dateTime, money, shortDate } from './fmt';
-import { when } from './tickets';
+import { jobs, when } from './tickets';
 
 const COMMAND_CENTER = 'https://claude.ai/artifact/BCvK8WB89UtpNvqJ9xCytZ';
 
@@ -27,7 +27,10 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
     payLines(from), rates(), editQueue(),
   ]);
   const real = tickets.filter((t) => !t.is_test);
-  const open = real.filter((t) => t.status === 'open');
+  // Counts use current jobs only (0016 is_current, same rule as Slack). Past or undated open
+  // jobs go in their own folded list below so Zuhayr can cancel them.
+  const open = real.filter(isOpenNow);
+  const past = jobs(real.filter((t) => t.status === 'open' && !isOpenNow(t)));
   const soon = open.filter((t) => t.part === 'shoot' && t.day && t.day <= addDays(t0, 3));
   const pending = lines.filter((l) => l.status === 'pending');
   const owed = lines.filter((l) => l.status === 'approved').reduce((sum, l) => sum + l.hours * (l.rate_at_time ?? rateOn(allRates, l.person_id, l.date) ?? 0), 0);
@@ -59,6 +62,19 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
           h('div', { class: 'meta' }, [when({ day: x.day, due: null, start_time: x.start_time, end_time: null }), x.place, x.clients?.name].filter(Boolean).join(' · '))),
         h('span', { class: x.status === 'tentative' ? 'chip' : 'chip on' }, x.status === 'tentative' ? 'Quoted' : held.length ? held.join(', ') : 'Needs crew'));
     })) : h('p', { class: 'empty' }, 'No shoots in the next 7 days.')));
+
+  // Past or undated open jobs: hidden from the Hub and the counts. Cancel marks the open parts
+  // cancelled (never deletes); parts someone holds are left alone.
+  if (past.length) {
+    root.append(h('div', { class: 'section' },
+      h('details', { class: 'fold' }, h('summary', {}, `Past or undated (${past.length})`),
+        h('div', { class: 'list mt8' }, ...past.map((j) => h('div', { class: 'row' },
+          h('div', { class: 'grow' }, h('b', {}, j.title), h('div', { class: 'meta' }, `${j.client} · ${when(j.lead)}`)),
+          h('button', { type: 'button', class: 'btn small', onclick: (async () => {
+            if (!confirm(`Cancel ${j.title}?`)) return;
+            refresh((await cancelJob(j.lead.group_id)) ?? `Cancelled: ${j.title}`);
+          }) as EventListener }, 'Cancel')))))));
+  }
 
   // Hours and pay: approve on the Pay tab.
   root.append(h('div', { class: 'section' }, h('h3', {}, 'Hours and pay'),

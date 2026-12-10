@@ -68,6 +68,19 @@ export async function rates(): Promise<RateRow[]> {
   return (data as RateRow[]) ?? [];
 }
 
+// Default rate for new crew (0016, pay_settings). Money: owner (partner with partner_money).
+// Null when not set or not allowed. Approving a crew name claim adds a rate at this amount.
+export async function defaultRate(): Promise<number | null> {
+  const { data } = await supabase.from('pay_settings').select('default_rate').eq('id', 1).maybeSingle();
+  return data?.default_rate == null ? null : Number(data.default_rate);
+}
+
+// Owner only (RLS). null clears it.
+export async function setDefaultRate(rate: number | null): Promise<string | null> {
+  const { error } = await supabase.from('pay_settings').update({ default_rate: rate }).eq('id', 1);
+  return error ? error.message : null;
+}
+
 // The rate that applied on a date: newest rate starting on or before it.
 export function rateOn(all: RateRow[], personId: string, date: string): number | null {
   const r = all.find((x) => x.person_id === personId && x.from_date <= date);

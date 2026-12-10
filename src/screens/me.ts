@@ -43,8 +43,9 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
         row('Slack', p?.slack_handle), row('Shirt', p?.shirt), row('Emergency contact', p?.ec_name ? `${p.ec_name} · ${p.ec_phone ?? ''}` : null)),
       h('button', { type: 'button', class: 'btn mt10', onclick: editSetup as EventListener }, 'Edit my info')),
     slackSection,
-    h('div', { class: 'section' }, h('h2', {}, 'Ask Zuhayr'), h('div', { class: 'stack' }, kind, body, send)),
-    needs.length ? h('div', { class: 'section' }, h('h3', {}, 'Your requests'),
+    // Zuhayr doesn't ask himself.
+    me.role === 'owner' ? null : h('div', { class: 'section' }, h('h2', {}, 'Ask Zuhayr'), h('div', { class: 'stack' }, kind, body, send)),
+    needs.length && me.role !== 'owner' ? h('div', { class: 'section' }, h('h3', {}, 'Your requests'),
       h('div', { class: 'list' }, ...needs.map((n) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body, n.reply ? h('div', { class: 'meta' }, 'Reply: ' + n.reply) : null), h('span', { class: n.status === 'done' ? 'chip' : 'chip on' }, n.status === 'done' ? 'Done' : 'Open'))))) : null,
     // Reviews Zuhayr wrote about your shoots (RLS: only your own).

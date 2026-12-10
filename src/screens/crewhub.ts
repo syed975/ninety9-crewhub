@@ -1,5 +1,5 @@
-// Crew hub: Zuhayr's owner view of the crew. Approvals (name claims to approve, who
-// hasn't signed in or finished setup), everyone's pages, the Ask Zuhayr inbox with replies, shoot check-ins, hours and
+// Crew hub: Zuhayr's owner view of the crew. Approvals (name claims to approve; who
+// hasn't signed up or finished setup, folded), everyone's pages, the Ask Zuhayr inbox with replies, shoot check-ins, hours and
 // pay waiting, feedback, edit queues, board and gear. It links to the People, Pay and
 // Shoots tabs for the full screens instead of copying them.
 import { h } from '../lib/dom';
@@ -27,8 +27,16 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const openBtn = (id: string) => h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.openPerson(id)) as EventListener }, 'Open page');
   const active = people.filter((p) => p.active && p.role !== 'owner');
 
-  // Approvals: invited people who haven't signed in or finished setup.
-  const waiting = active.filter((p) => !p.auth_user_id || !p.setup_done);
+  // Approvals are pending name claims only. Everyone else who hasn't signed up (no login, no
+  // pending claim) or hasn't finished setup goes in folded lists so they don't bury claims.
+  const claimed = new Set(claims.map((c) => c.person_id));
+  const notSignedUp = active.filter((p) => !p.auth_user_id && !claimed.has(p.id));
+  const noSetup = active.filter((p) => p.auth_user_id && !p.setup_done);
+  const fold = (title: string, list: typeof active, why: (p: (typeof active)[number]) => string) => list.length
+    ? h('details', { class: 'fold mt8' }, h('summary', {}, `${title} (${list.length})`),
+      h('div', { class: 'list mt8' }, ...list.map((p) => h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, why(p))), openBtn(p.id)))))
+    : null;
 
   // Name claims (0012): someone signed up and said "I'm this person". Approve links their
   // login to that row; then they do the one-time setup.
@@ -75,12 +83,10 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   return h('div', {},
     h('h2', {}, 'Crew hub'),
 
-    h('div', { class: 'section' }, h('h3', {}, 'Approvals'),
-      claims.length ? h('div', { class: 'list' }, ...claims.map(claimRow)) : null,
-      waiting.length ? h('div', { class: 'list' }, ...waiting.map((p) => h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, !p.auth_user_id ? (p.email || p.phone ? 'Invited, not signed in yet' : 'Name not claimed yet') : 'Signed in, setup not done')),
-        openBtn(p.id))))
-        : h('p', { class: 'empty' }, 'Everyone is signed in and set up.'),
+    h('div', { class: 'section' }, h('h3', {}, `Approvals (${claims.length})`),
+      claims.length ? h('div', { class: 'list' }, ...claims.map(claimRow)) : h('p', { class: 'empty' }, 'No name claims waiting.'),
+      fold('Not signed up yet', notSignedUp, (p) => (p.email || p.phone ? 'Invited, not signed in yet' : 'Name not claimed yet')),
+      fold('Signed in, setup not done', noSetup, () => 'Setup not done'),
       h('button', { type: 'button', class: 'btn small mt8', onclick: (() => ctx.go('people')) as EventListener }, 'Add or turn off people')),
 
     h('div', { class: 'section' }, h('h3', {}, "Everyone's pages"),

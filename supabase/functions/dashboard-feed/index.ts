@@ -43,13 +43,16 @@ Deno.serve(async (req) => {
   const now = Date.now();
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
 
-  const { data: open } = await db.from('tickets').select('id, part, title, day, due, start_time, shoot_id')
+  // is_current (0016): same rule as Slack's postable(). Past or undated open jobs are only counted.
+  const { data: allOpen } = await db.from('tickets').select('id, group_id, part, title, day, due, start_time, shoot_id, is_current')
     .eq('status', 'open').eq('is_test', false);
+  const open = (allOpen ?? []).filter((t) => t.is_current !== false);
+  const pastJobs = new Set((allOpen ?? []).filter((t) => t.is_current === false).map((t) => t.group_id)).size;
   const openByPart: Record<string, number> = {};
-  for (const t of open ?? []) openByPart[t.part] = (openByPart[t.part] ?? 0) + 1;
+  for (const t of open) openByPart[t.part] = (openByPart[t.part] ?? 0) + 1;
 
   // Unclaimed shoots: open shoot parts, with hours until the shoot day (noon Central if no time).
-  const unclaimedShoots = (open ?? []).filter((t) => t.part === 'shoot' && t.day && t.day >= today)
+  const unclaimedShoots = open.filter((t) => t.part === 'shoot' && t.day && t.day >= today)
     .map((t) => ({ id: t.id, title: t.title, day: t.day, start_time: t.start_time, hours_until: Math.round((Date.parse(`${t.day}T12:00:00-06:00`) - now) / 3600000) }))
     .sort((a, b) => a.hours_until - b.hours_until);
 
@@ -68,6 +71,7 @@ Deno.serve(async (req) => {
     role: who,
     generated_at: new Date().toISOString(),
     open_tickets_by_part: openByPart,
+    past_or_undated_open_jobs: pastJobs,
     unclaimed_shoots: unclaimedShoots,
     // deno-lint-ignore no-explicit-any
     overdue_edits: (overdue ?? []).map((t: any) => ({ id: t.id, title: t.title, due: t.due, person: t.people?.name ?? null })),

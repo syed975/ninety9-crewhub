@@ -1,5 +1,6 @@
 // People (owner only): who's on the list, add someone, turn them off/on, change role,
-// set their Slack member ID, open someone's team page.
+// set their Slack member ID, link them to the brain (crew.json `person`) and list the
+// Notion crew tags that mean them (0018), open someone's team page.
 // A row with an email links that login automatically. A name-only row is claimed on
 // "Who are you?" and approved in Crew hub (0012).
 import { h } from '../lib/dom';
@@ -49,6 +50,16 @@ export async function peopleScreen(me: Person, refresh: (msg?: string) => void, 
       refresh(err ?? (v ? `${p.name} linked to Slack.` : `${p.name} unlinked from Slack.`));
     }) as EventListener }, 'Save Slack');
 
+    // Notion crew tags (comma list) and brain key (the `person` in the brain's crew.json).
+    // Both empty + Save clears them. matchCrew() reads the tags on the next sync.
+    const tags = h('input', { class: 'small', placeholder: 'Notion tags, comma separated', value: p.notion_aliases.join(', '), 'aria-label': 'Notion tags for ' + p.name }) as HTMLInputElement;
+    const brain = h('input', { class: 'small', placeholder: 'Brain name', value: p.brain_key ?? '', 'aria-label': 'Brain name for ' + p.name }) as HTMLInputElement;
+    const saveLinks = h('button', { type: 'button', class: 'btn small', onclick: (async () => {
+      const list = [...new Set(tags.value.split(',').map((t) => t.trim()).filter(Boolean))];
+      const err = await updatePerson(p.id, { notion_aliases: list, brain_key: brain.value.trim() || null });
+      refresh(err ? (/duplicate|unique/i.test(err) ? 'Someone else already has that brain name.' : err) : `${p.name}: tags and brain name saved.`);
+    }) as EventListener }, 'Save tags');
+
     return h('div', { class: 'job' + (p.active ? '' : ' off') },
       h('div', { class: 'row-line' },
         h('b', {}, p.name),
@@ -59,10 +70,14 @@ export async function peopleScreen(me: Person, refresh: (msg?: string) => void, 
       h('div', { class: 'meta muted' },
         (p.last_seen_at ? 'Seen ' + shortDate(p.last_seen_at) : p.auth_user_id ? 'Signed in' : p.email || p.phone ? 'Not signed in yet' : 'Not claimed yet') +
         (p.role === 'owner' ? '' : p.setup_done ? ' · Setup done' : ' · Setup not done')),
+      h('div', { class: 'meta muted' },
+        'Notion tags: ' + (p.notion_aliases.length ? p.notion_aliases.join(', ') : 'none') +
+        ' · Brain: ' + (p.brain_key ?? 'not in brain')),
       h('div', { class: 'actions mt8' }, roleSel, toggle,
         // Their team page, read only (what they see on their own tabs).
         !self && openPerson ? h('button', { type: 'button', class: 'btn small', onclick: (() => openPerson(p.id)) as EventListener }, 'Open page') : null),
       h('div', { class: 'actions mt8' }, slack, saveSlack),
+      h('div', { class: 'actions mt8' }, tags, brain, saveLinks),
     );
   };
 

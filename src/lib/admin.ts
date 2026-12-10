@@ -9,6 +9,8 @@ export interface PersonRow {
   id: string; name: string; email: string | null; phone: string | null; role: Role;
   active: boolean; setup_done: boolean; last_seen_at: string | null; auth_user_id: string | null;
   slack_id: string | null;
+  // 0018: link to the brain's crew.json row and the Notion crew tags that mean this person.
+  brain_key: string | null; notion_aliases: string[];
 }
 export interface PayLine {
   id: string; person_id: string; date: string; hours: number; note: string | null;
@@ -25,9 +27,14 @@ const fail = (e: { message: string } | null) => (e ? e.message : null);
 // ---------------------------------------------------------------- people
 
 export async function listPeople(): Promise<PersonRow[]> {
-  const { data } = await supabase.from('people')
+  const { data, error } = await supabase.from('people')
+    .select('id, name, email, phone, role, active, setup_done, last_seen_at, auth_user_id, slack_id, brain_key, notion_aliases').order('name');
+  if (!error) return (data as PersonRow[]) ?? [];
+  // Before 0018 has run (preview on staging, or the minutes after a merge) the new columns
+  // don't exist yet: read without them so every screen keeps working.
+  const { data: old } = await supabase.from('people')
     .select('id, name, email, phone, role, active, setup_done, last_seen_at, auth_user_id, slack_id').order('name');
-  return (data as PersonRow[]) ?? [];
+  return ((old as Omit<PersonRow, 'brain_key' | 'notion_aliases'>[]) ?? []).map((p) => ({ ...p, brain_key: null, notion_aliases: [] }));
 }
 
 // Add someone to the people list. With an email or phone they sign in and are linked
@@ -44,7 +51,7 @@ export async function invitePerson(name: string, contact: string, role: Exclude<
   return fail(e2);
 }
 
-export async function updatePerson(id: string, patch: Partial<Pick<PersonRow, 'active' | 'role' | 'name' | 'slack_id'>>): Promise<string | null> {
+export async function updatePerson(id: string, patch: Partial<Pick<PersonRow, 'active' | 'role' | 'name' | 'slack_id' | 'brain_key' | 'notion_aliases'>>): Promise<string | null> {
   const { error } = await supabase.from('people').update(patch).eq('id', id);
   return fail(error);
 }

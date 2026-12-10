@@ -154,3 +154,6 @@ input.small { width: auto; padding: 8px 10px; font-size: 13px; }
 @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, 1fr); } }
 /* 0012: Who are you? name picker. */
 .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 6px 0 10px; }
+/* Folded lists (Command: past or undated jobs; Crew hub: not signed up yet). */
+.fold > summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+.fold[open] > summary { color: var(--text); }

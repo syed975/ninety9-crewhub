@@ -230,7 +230,11 @@ export function publicTitle(title: string, isPrivate: boolean, kind: string | nu
   return kind ? `${kind} job` : 'Private job';
 }
 
-/** Only jobs crew can act on go to #tickets: shoots dated today or later; edits with no due date or due today or later. */
+/**
+ * Only jobs crew can act on go to #tickets: shoots dated today or later; edits with no due date or due today or later.
+ * The app uses the same date rule in SQL: public.is_current(tickets) (0016), judged on a job's
+ * open parts like slackSweep does. Change both together.
+ */
 export function postable(parts: { part: string; day: string | null; due: string | null }[], today: string): boolean {
   const shoot = parts.find((p) => p.part === 'shoot');
   if (shoot) return !!shoot.day && shoot.day >= today;

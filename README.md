@@ -149,6 +149,10 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 
 **Quoted shoots.** Notion Stage *Tentative* syncs as `shoots.status = 'tentative'`: no crew tickets, no #shoots post, invisible to crew (RLS on `shoots`, `tickets`, `team_board()`, `team_schedule()`), shown as "Quoted" to owner and partner. Hours for named crew count as quoted hours on Creative.
 
+**Past and undated jobs (0016).** The app uses the same rule as Slack's `postable()`: an open job with a shoot part is current only if the shoot day is today or later (Central); an edit/design-only job is current if no open part's due date has passed. `is_current(tickets)` does this in SQL (a computed column: `select('*, is_current')`, runs under the caller's RLS). The Hub, Command counts and `dashboard-feed` only use current jobs; `team_board()` drops past work. Zuhayr sees the rest on Command under **Past or undated**, with Cancel (marks the open parts cancelled, never deletes).
+
+**Default rate for new crew (0016).** `pay_settings.default_rate`, set in **Settings → Pay**. Money: owner reads/writes, partner reads only with `partner_money`, crew never. Empty by default. When set, approving a crew name claim adds a `pay_rates` row at that rate from that day, if the person has no rate yet.
+
 **Private clients.** `clients.private = true` (set it in the SQL editor for now): crew see the job type only (no client name, no address) on the Hub.
 
 ## How to add a module

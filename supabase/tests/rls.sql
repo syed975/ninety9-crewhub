@@ -787,6 +787,142 @@ begin
     raise exception 'FAIL: slack_person_by_email did not save slack_id'; end if;
 end $$;
 
+-- 8. Past and undated jobs (0016 is_current, team_board) and the default rate for new crew.
+-- Test rows are checked by id only, so real prod tickets don't change the answers.
+reset role;
+update public.settings set partner_money = false where id = 1;
+update public.pay_settings set default_rate = null where id = 1;
+insert into public.tickets (id, group_id, client_id, part, title, day, due, status, person_id) values
+  -- past shoot + its edit: not current
+  ('00000000-0000-0000-0000-000000000f10', '00000000-0000-0000-0000-00000000aa10', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Past job', public.central_today() - 3, null, 'open', null),
+  ('00000000-0000-0000-0000-000000000f11', '00000000-0000-0000-0000-00000000aa10', '00000000-0000-0000-0000-00000000c11e', 'edit', 'Past job – edit', public.central_today() - 3, null, 'open', null),
+  -- future shoot: current (the shoot day decides, not the edit's due)
+  ('00000000-0000-0000-0000-000000000f12', '00000000-0000-0000-0000-00000000aa12', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Next job', public.central_today() + 1, null, 'open', null),
+  ('00000000-0000-0000-0000-000000000f13', '00000000-0000-0000-0000-00000000aa12', '00000000-0000-0000-0000-00000000c11e', 'edit', 'Next job – edit', public.central_today() + 1, public.central_today() - 1, 'open', null),
+  -- edit only, due passed: not current; edit only, no due: current
+  ('00000000-0000-0000-0000-000000000f14', '00000000-0000-0000-0000-00000000aa14', '00000000-0000-0000-0000-00000000c11e', 'edit', 'Late edit', null, public.central_today() - 1, 'open', null),
+  ('00000000-0000-0000-0000-000000000f15', '00000000-0000-0000-0000-00000000aa15', '00000000-0000-0000-0000-00000000c11e', 'design', 'Flyer', null, null, 'open', null),
+  -- undated shoot: not current
+  ('00000000-0000-0000-0000-000000000f16', '00000000-0000-0000-0000-00000000aa16', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'No date shoot', null, null, 'open', null),
+  -- B held a shoot two days ago: not on the team board
+  ('00000000-0000-0000-0000-000000000f17', '00000000-0000-0000-0000-00000000aa17', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Old held shoot', public.central_today() - 2, null, 'grabbed', '00000000-0000-0000-0000-0000000000c2'),
+  -- shoot yesterday (B shot it), edit still open and due soon: the edit is current
+  ('00000000-0000-0000-0000-000000000f18', '00000000-0000-0000-0000-00000000aa18', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Shot job', public.central_today() - 1, null, 'grabbed', '00000000-0000-0000-0000-0000000000c2'),
+  ('00000000-0000-0000-0000-000000000f19', '00000000-0000-0000-0000-00000000aa18', '00000000-0000-0000-0000-00000000c11e', 'edit', 'Shot job – edit', public.central_today() - 1, public.central_today() + 3, 'open', null);
+-- Two name-only crew rows and two new logins for the default-rate claim checks.
+insert into public.people (id, name, role) values
+  ('00000000-0000-0000-0000-0000000000c5', 'Test Nameonly5', 'crew'),
+  ('00000000-0000-0000-0000-0000000000c6', 'Test Nameonly6', 'crew');
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-0000-0000-000000007777', 'rls-stranger7@example.test', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-000000008888', 'rls-stranger8@example.test', 'authenticated', 'authenticated');
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare cur boolean;
+begin
+  for cur in select t.is_current from public.tickets t where t.id in (
+      '00000000-0000-0000-0000-000000000f10', '00000000-0000-0000-0000-000000000f11',
+      '00000000-0000-0000-0000-000000000f14', '00000000-0000-0000-0000-000000000f16') loop
+    if cur then raise exception 'FAIL: a past or undated open job counts as current'; end if;
+  end loop;
+  if (select count(*) from public.tickets t where t.is_current and t.id in (
+      '00000000-0000-0000-0000-000000000f12', '00000000-0000-0000-0000-000000000f13',
+      '00000000-0000-0000-0000-000000000f15', '00000000-0000-0000-0000-000000000f19')) <> 4 then
+    raise exception 'FAIL: a current open job is hidden (is_current)'; end if;
+  if exists (select 1 from public.team_board() where ticket_id in
+      ('00000000-0000-0000-0000-000000000f17', '00000000-0000-0000-0000-000000000f18')) then
+    raise exception 'FAIL: team_board shows past work'; end if;
+  if not exists (select 1 from public.team_board() where ticket_id = '00000000-0000-0000-0000-0000000000f8') then
+    raise exception 'FAIL: team_board misses upcoming work'; end if;
+  -- crew still don't see tickets someone else holds (RLS unchanged)
+  if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-000000000f17') then
+    raise exception 'FAIL: crew sees a ticket someone else holds'; end if;
+  -- default rate is money: crew read nothing and can't change it
+  if (select count(*) from public.pay_settings) <> 0 then raise exception 'FAIL: crew can read the default rate'; end if;
+  update public.pay_settings set default_rate = 99 where id = 1;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_settings) <> 0 then raise exception 'FAIL: partner reads the default rate with partner_money off'; end if;
+  update public.pay_settings set default_rate = 98 where id = 1;
+end $$;
+reset role;
+do $$
+begin
+  if (select default_rate from public.pay_settings where id = 1) is not null then
+    raise exception 'FAIL: crew or partner changed the default rate'; end if;
+end $$;
+
+-- Claim approved with no default: no rate added. Then Zuhayr sets 40: the next one gets 40.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000007777","email":"rls-stranger7@example.test","role":"authenticated"}', true);
+select public.claim_name('00000000-0000-0000-0000-0000000000c5');
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000008888","email":"rls-stranger8@example.test","role":"authenticated"}', true);
+select public.claim_name('00000000-0000-0000-0000-0000000000c6');
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_settings) <> 1 then raise exception 'FAIL: owner cannot read the default rate'; end if;
+  perform public.decide_claim((select id from public.name_claims
+    where person_id = '00000000-0000-0000-0000-0000000000c5' and status = 'pending'), true);
+  if exists (select 1 from public.pay_rates where person_id = '00000000-0000-0000-0000-0000000000c5') then
+    raise exception 'FAIL: approval added a rate with no default set'; end if;
+  update public.pay_settings set default_rate = 40 where id = 1;
+  perform public.decide_claim((select id from public.name_claims
+    where person_id = '00000000-0000-0000-0000-0000000000c6' and status = 'pending'), true);
+  if not exists (select 1 from public.pay_rates where person_id = '00000000-0000-0000-0000-0000000000c6'
+                  and hourly_rate = 40 and from_date = public.central_today()) then
+    raise exception 'FAIL: approval did not add the default rate'; end if;
+  if not exists (select 1 from public.audit_log where table_name = 'pay_settings' and action = 'UPDATE') then
+    raise exception 'FAIL: default rate change not audited'; end if;
+  -- Cancel a past job: open parts only, nothing deleted.
+  update public.tickets set status = 'cancelled' where group_id = '00000000-0000-0000-0000-00000000aa10' and status = 'open';
+  if (select count(*) from public.tickets where group_id = '00000000-0000-0000-0000-00000000aa10' and status = 'cancelled') <> 2 then
+    raise exception 'FAIL: owner cannot cancel a past job'; end if;
+end $$;
+-- With a default set: crew (including the one who just got it) and partner (money off) still read nothing.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000008888","email":"rls-stranger8@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.my_person_id() is distinct from '00000000-0000-0000-0000-0000000000c6' then raise exception 'FAIL: claim 8 not linked'; end if;
+  if (select count(*) from public.pay_settings) <> 0 then raise exception 'FAIL: crew can read the default rate'; end if;
+  if (select count(*) from public.pay_rates) <> 0 then raise exception 'FAIL: crew can read their own pay_rates row'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_settings) <> 0 then raise exception 'FAIL: partner reads the default rate with partner_money off'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+do $$
+begin
+  if (select default_rate from public.pay_settings where id = 1) is distinct from 40 then
+    raise exception 'FAIL: partner cannot read the default rate with partner_money on'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.pay_settings limit 1;
+    raise exception 'FAIL: anon can query pay_settings';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

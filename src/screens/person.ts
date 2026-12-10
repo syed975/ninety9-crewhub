@@ -52,7 +52,7 @@ export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElem
 
   return h('div', {},
     h('div', { class: 'row-line' }, h('h2', {}, p.name), back),
-    h('p', { class: 'muted' }, `Viewing ${p.name.split(' ')[0]}'s page. Read only.`),
+    h('p', { class: 'muted' }, `Viewing ${p.name}'s page. Read only.`),
 
     h('div', { class: 'section' }, h('h3', {}, 'Info'),
       h('div', { class: 'list' },

@@ -1,11 +1,14 @@
 // Settings (owner): which tabs exist and who sees them (the modules table, 0010), and
-// whether Huzaifa can see pay (settings.partner_money), and the Slack invite link (0013).
+// whether Huzaifa can see pay (settings.partner_money), the default rate for new crew
+// (pay_settings, 0016) and the Slack invite link (0013).
 //
 // The tab switches are UI only. What anyone can READ is decided by row-level security in
 // the database: turning a money tab on for crew shows them an empty page, not money.
 import { h } from '../lib/dom';
 import type { Role } from '../lib/auth';
 import { settings } from '../lib/data';
+import { defaultRate, setDefaultRate } from '../lib/admin';
+import { money as usd } from './fmt';
 import { moduleRows, saveModule, setPartnerMoney, setSlackInvite, type ModuleRow } from '../lib/hub';
 import { MODULES } from '../modules';
 import type { Ctx } from '../modules/types';
@@ -15,7 +18,7 @@ const ROLES: [Role, string][] = [['owner', 'Zuhayr'], ['partner', 'Partner'], ['
 export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Settings are Zuhayr\'s.');
-  const [rows, s] = await Promise.all([moduleRows(), settings()]);
+  const [rows, s, dflt] = await Promise.all([moduleRows(), settings(), defaultRate()]);
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
 
   // Registry entries with no row yet (e.g. a module whose migration hasn't run) show as "not in the table".
@@ -50,6 +53,15 @@ export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
   money.checked = !!s?.partner_money;
   money.onchange = () => act(() => setPartnerMoney(money.checked), money.checked ? 'Huzaifa can now see pay (read only).' : 'Pay hidden from Huzaifa.');
 
+  // Default rate for new crew (owner only, 0016). Empty = no rate is added on approval.
+  const rate = h('input', { type: 'number', min: '0', step: '0.5', placeholder: '$/h', value: dflt == null ? '' : String(dflt), 'aria-label': 'Default rate for new crew' }) as HTMLInputElement;
+  const saveRate = h('button', { type: 'button', class: 'btn small primary', onclick: (() => {
+    const v = rate.value.trim();
+    const n = v ? Number(v) : null;
+    if (n != null && !(n >= 0)) return refresh('Enter a rate, or leave it empty.');
+    void act(() => setDefaultRate(n), n == null ? 'Default rate removed.' : `Default rate: ${usd(n)}/h.`);
+  }) as EventListener }, 'Save');
+
   // Slack invite link: shown in setup and on Me as "Join our Slack". Empty hides both.
   const invite = h('input', { type: 'url', placeholder: 'https://join.slack.com/...', value: s?.slack_invite_url ?? '', 'aria-label': 'Slack invite link' }) as HTMLInputElement;
   const saveInvite = h('button', { type: 'button', class: 'btn small primary', onclick: (() =>
@@ -61,7 +73,9 @@ export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
       h('p', { class: 'muted' }, 'In Slack: Add people → Copy invite link. Paste it here. Crew see it in setup and on Me.'),
       h('div', { class: 'actions' }, invite, saveInvite)),
     h('div', { class: 'section' }, h('h3', {}, 'Pay'),
-      h('label', { class: 'cbx' }, money, 'Let Huzaifa see pay (read only)')),
+      h('label', { class: 'cbx' }, money, 'Let Huzaifa see pay (read only)'),
+      h('p', { class: 'muted mt10' }, 'Default rate for new crew. When you approve a crew name claim and they have no rate, they get this one from that day. Leave empty to set rates by hand on Pay.'),
+      h('div', { class: 'actions' }, rate, saveRate)),
     h('div', { class: 'section' }, h('h3', {}, 'Tabs'),
       h('p', { class: 'muted' }, 'Turn tabs on or off and pick who sees each one. Lower numbers come first. This only changes the tabs: who can read pay and private info is set in the database and stays the same.'),
       rows === null ? h('p', { class: 'empty' }, 'Could not load the tab list. Showing the default tabs.') : null,

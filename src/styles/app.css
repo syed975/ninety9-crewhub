@@ -61,3 +61,8 @@ input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-colo
 .msg.err { color: var(--err); }
 
 .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+
+/* Small footer link under the sign-in card, and the privacy page's back button. */
+.foot { margin: 18px 0 0; font-size: 13px; }
+.foot a { color: var(--muted); }
+a.btn { display: block; text-align: center; text-decoration: none; color: inherit; box-sizing: border-box; }

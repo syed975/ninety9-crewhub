@@ -22,6 +22,14 @@ export async function saveModule(key: string, patch: Partial<Omit<ModuleRow, 'ke
   return fail(error);
 }
 
+// Slack workspace invite link (0013). Owner only (settings RLS). Empty clears it.
+export async function setSlackInvite(url: string): Promise<string | null> {
+  const v = url.trim();
+  if (v && !/^https:\/\/\S+$/.test(v)) return 'Paste the full link, starting with https://';
+  const { error } = await supabase.from('settings').update({ slack_invite_url: v || null }).eq('id', 1);
+  return fail(error);
+}
+
 export async function setPartnerMoney(on: boolean): Promise<string | null> {
   const { error } = await supabase.from('settings').update({ partner_money: on }).eq('id', 1);
   return fail(error);

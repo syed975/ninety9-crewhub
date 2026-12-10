@@ -1,9 +1,11 @@
 // First-run setup. Crew: contact info → what you do → Slack → crew rules (4 steps).
 // Huzaifa (partner): contact info → Slack (2 steps). Zuhayr (owner) skips setup.
+// The Slack step only shows when Zuhayr has set the Slack invite link in Settings (0013).
 // Answers go to `profiles` (only you and the leads can read them).
 import { h } from '../lib/dom';
 import type { Person } from '../lib/auth';
 import { finishSetup, myProfile, saveProfile, type Profile } from '../lib/data';
+import { slackInviteLink } from '../lib/claims';
 
 const ROLES = ['Photo', 'Video', 'Editing', 'Graphic design'];
 const SIZES = ['S', 'M', 'L', 'XL', '2XL', '3XL'];
@@ -14,15 +16,16 @@ const RULES = [
   'I upload footage to MEGA the same night, named Client_Shoot_Date.',
   "Client footage and files stay private: no posting without Zuhayr's OK.",
 ];
-const SLACK_INVITE = 'https://ninety9-studios.slack.com';
 const PHONE = /^[+()\-.\s\d]{10,}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Step = 'contact' | 'work' | 'slack' | 'rules';
 
 export async function setupScreen(me: Person, done: () => void): Promise<HTMLElement> {
-  const p: Partial<Profile> = (await myProfile(me.id)) ?? {};
-  const steps: Step[] = me.role === 'partner' ? ['contact', 'slack'] : ['contact', 'work', 'slack', 'rules'];
+  const [saved, invite] = await Promise.all([myProfile(me.id), slackInviteLink()]);
+  const p: Partial<Profile> = saved ?? {};
+  const all: Step[] = me.role === 'partner' ? ['contact', 'slack'] : ['contact', 'work', 'slack', 'rules'];
+  const steps = invite ? all : all.filter((s) => s !== 'slack'); // no invite link yet: skip Slack
   let i = Math.min(p.step ?? 0, steps.length - 1);
   const card = h('section', { class: 'card' });
 
@@ -68,8 +71,8 @@ export async function setupScreen(me: Person, done: () => void): Promise<HTMLEle
       const joined = h('input', { type: 'checkbox' }) as HTMLInputElement;
       const handle = h('input', { type: 'text', placeholder: '@yourname (optional)', value: p.slack_handle ?? '', 'aria-label': 'Slack display name' }) as HTMLInputElement;
       body.append(h('h2', {}, 'Join Slack'),
-        h('p', { class: 'muted' }, 'New shoots, open tickets and reminders get posted in Slack. Any email works. To link it, tap Grab on a post in #tickets and enter the code on the Me tab.'),
-        h('a', { class: 'btn', href: SLACK_INVITE, target: '_blank', rel: 'noopener' }, 'Open Ninety9 Slack'),
+        h('p', { class: 'muted' }, 'New shoots, open tickets and reminders get posted in Slack. Use the same email as CrewHub and it links on its own. Otherwise tap Grab on a post in #tickets, then Link my Slack.'),
+        h('a', { class: 'btn', href: invite!, target: '_blank', rel: 'noopener' }, 'Join our Slack'),
         h('label', { class: 'cbx' }, joined, 'I joined the Ninety9 Slack'), handle);
       collect = () => {
         if (!joined.checked) { err.textContent = 'Join Slack, then tick the box.'; return null; }

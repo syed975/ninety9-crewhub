@@ -656,6 +656,122 @@ begin
     raise exception 'FAIL: link_slack touched someone other than the caller'; end if;
 end $$;
 
+-- 7. Easy join (0013).
+-- 7a. A name-only partner row (like Huzaifa before he signs in) is on "Who are you?";
+-- a new login claims it, Zuhayr approves, it stays partner and keeps its stored email.
+reset role;
+insert into public.people (id, name, email, role) values
+  ('00000000-0000-0000-0000-0000000000b2', 'Test Partner2', 'rls-partner2@example.test', 'partner');
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-0000-0000-000000009999', 'rls-stranger3@example.test', 'authenticated', 'authenticated');
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000009999","email":"rls-stranger3@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.unclaimed_names() where id = '00000000-0000-0000-0000-0000000000b2') then
+    raise exception 'FAIL: unclaimed_names misses an unlinked partner row'; end if;
+  if exists (select 1 from public.unclaimed_names() u join public.people p on p.id = u.id where p.role = 'owner') then
+    raise exception 'FAIL: unclaimed_names lists an owner'; end if;
+  begin
+    perform public.claim_name('00000000-0000-0000-0000-0000000000a1');
+    raise exception 'FAIL: claimed the owner row';
+  exception when others then if sqlerrm not like '%NAME_TAKEN%' then raise; end if;
+  end;
+  perform public.claim_name('00000000-0000-0000-0000-0000000000b2');
+  if public.is_partner() or public.my_person_id() is not null then raise exception 'FAIL: partner claim linked before approval'; end if;
+  if public.slack_invite_link() is not null then raise exception 'FAIL: unlinked login reads the Slack invite link'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    perform public.decide_claim((select id from public.name_claims where person_id = '00000000-0000-0000-0000-0000000000b2' limit 1), true);
+    raise exception 'FAIL: partner approved a partner claim';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.decide_claim((select id from public.name_claims
+    where person_id = '00000000-0000-0000-0000-0000000000b2' and status = 'pending'), true);
+  if not exists (select 1 from public.people where id = '00000000-0000-0000-0000-0000000000b2'
+                  and auth_user_id = '00000000-0000-0000-0000-000000009999' and role = 'partner'
+                  and email = 'rls-partner2@example.test') then
+    raise exception 'FAIL: partner claim approval changed role/email or did not link'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-000000009999","email":"rls-stranger3@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not public.is_partner() then raise exception 'FAIL: approved partner claim is not partner'; end if;
+end $$;
+
+-- 7b. Slack invite link: only the owner writes it; crew read that one value, not settings.
+do $$
+begin
+  update public.settings set slack_invite_url = 'https://partner.example.test/x' where id = 1;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  update public.settings set slack_invite_url = 'https://crew.example.test/x' where id = 1;
+  if (select count(*) from public.settings) <> 0 then raise exception 'FAIL: crew can read settings'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if exists (select 1 from public.settings where slack_invite_url like '%.example.test/x') then
+    raise exception 'FAIL: crew or partner wrote the Slack invite link'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  update public.settings set slack_invite_url = 'https://join.slack.com/t/rls-test/shared_invite/abc' where id = 1;
+  begin
+    update public.settings set slack_invite_url = 'javascript:alert(1)' where id = 1;
+    raise exception 'FAIL: a non-https Slack invite link was saved';
+  exception when check_violation then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.slack_invite_link() is distinct from 'https://join.slack.com/t/rls-test/shared_invite/abc' then
+    raise exception 'FAIL: crew cannot read the Slack invite link'; end if;
+  begin
+    perform * from public.slack_person_by_email('URLSTEST3', 'rls-stranger3@example.test');
+    raise exception 'FAIL: crew can call slack_person_by_email';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 7c. Slack auto-link by the CrewHub login email (auth.users), not only people.email.
+reset role;
+set local role service_role;
+do $$
+declare r record;
+begin
+  select * into r from public.slack_person_by_email('URLSTEST3', ' RLS-Stranger3@example.test ');
+  if r.id is distinct from '00000000-0000-0000-0000-0000000000b2' then
+    raise exception 'FAIL: Slack email did not match the login email'; end if;
+  if exists (select 1 from public.slack_person_by_email('URLSTEST4', 'nobody-rls@example.test')) then
+    raise exception 'FAIL: Slack email matched nobody but returned a person'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select slack_id from public.people where id = '00000000-0000-0000-0000-0000000000b2') is distinct from 'URLSTEST3' then
+    raise exception 'FAIL: slack_person_by_email did not save slack_id'; end if;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

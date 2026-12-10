@@ -3,12 +3,12 @@ import { h } from '../lib/dom';
 import { signOut, type Person } from '../lib/auth';
 import { addNeed, myNeeds, myProfile } from '../lib/data';
 import { reviews } from '../lib/crew';
-import { linkSlack, mySlackId } from '../lib/claims';
+import { linkSlack, mySlackId, slackInviteLink } from '../lib/claims';
 
 const KINDS = ['Gear', 'Shoot details', 'Edit help', 'Pay or hours', 'Time off', 'Other'];
 
 export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void, openInstall: () => void): Promise<HTMLElement> {
-  const [p, needs, revs, slackId] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id)]);
+  const [p, needs, revs, slackId, invite] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id), slackInviteLink()]);
   const row = (k: string, v: string | null | undefined) => v ? h('div', { class: 'row' }, h('span', { class: 'meta' }, k), h('span', {}, v)) : null;
 
   const kind = h('select', { 'aria-label': 'Type' }, ...KINDS.map((k) => h('option', { value: k }, k))) as HTMLSelectElement;
@@ -19,18 +19,21 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
     refresh(err ?? 'Sent to Zuhayr.');
   }) as EventListener }, 'Send');
 
-  // Link Slack: the Grab button in Slack gives a 6-character code to anyone it doesn't know.
+  // Link Slack. Usually automatic: same email as CrewHub, or the "Link my Slack" button the
+  // Grab button sends. Typing the 6-character code here is the fallback.
   const code = h('input', { class: 'small', placeholder: 'Code from Slack', maxlength: '6', autocomplete: 'off', 'aria-label': 'Code from Slack' }) as HTMLInputElement;
   const link = h('button', { type: 'button', class: 'btn small primary', onclick: (async () => {
     if (!code.value.trim()) return;
     const err = await linkSlack(code.value);
     refresh(err ?? 'Slack linked.');
   }) as EventListener }, 'Link');
-  const slackSection = h('div', { class: 'section' }, h('h2', {}, 'Link Slack'),
+  const slackSection = h('div', { class: 'section' }, h('h2', {}, 'Slack'),
+    // "Join our Slack" only when Zuhayr has set the invite link in Settings (0013).
+    invite && !slackId ? h('a', { class: 'btn primary', href: invite, target: '_blank', rel: 'noopener' }, 'Join our Slack') : null,
     slackId ? h('p', { class: 'muted' }, 'Your Slack is linked. Grab buttons in Slack work for you.') : null,
     h('p', { class: 'muted' }, slackId
-      ? 'Joined Slack with a different account? Tap Grab on any post in #tickets, then enter the code here.'
-      : 'Tap Grab on any post in #tickets. Slack replies with a code. Enter it here.'),
+      ? 'Joined Slack with a different account? Tap Grab on any post in #tickets, then Link my Slack.'
+      : 'Tap Grab on any post in #tickets, then Link my Slack. Or enter the code from Slack here.'),
     h('div', { class: 'actions' }, code, link));
 
   return h('div', {},

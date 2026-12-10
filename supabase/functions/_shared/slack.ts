@@ -10,6 +10,9 @@ export const CHANNELS = {
   ops: 'C0CS14W3VBJ', // private; the only place money may be posted
 } as const;
 
+/** The CrewHub app. Links in Slack messages point here. */
+export const APP_URL = 'https://crewhub.ninety9studios.com';
+
 const enc = new TextEncoder();
 
 async function hmacHex(key: string, msg: string): Promise<string> {
@@ -106,4 +109,22 @@ export function takenBlocks(parts: (TicketLite & { status: string; person: strin
   const blocks: unknown[] = [base.blocks[0], { type: 'context', elements: [{ type: 'mrkdwn', text: who.length ? `Taken · ${who.join(' · ')}` : 'Open' }] }];
   if (open.length) blocks.push(ticketBlocks(open).blocks[1]);
   return { text: base.text, blocks };
+}
+
+/**
+ * Reply to a Slack user CrewHub doesn't know yet: a "Link my Slack" button that opens
+ * CrewHub at /link-slack?code=XXXXXX (one tap), plus the code to type on Me as a fallback.
+ * A url button still sends Slack an action (action_id link_slack); slack-actions ignores it.
+ */
+export function linkPrompt(code: string): { text: string; blocks: unknown[] } {
+  const url = `${APP_URL}/link-slack?code=${encodeURIComponent(code)}`;
+  const text = `Your Slack isn't linked to CrewHub yet. Tap Link my Slack, then tap Grab again. Or enter code ${code} on CrewHub → Me. It works for 30 minutes.`;
+  return {
+    text,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: "Your Slack isn't linked to CrewHub yet. Tap the button, sign in, then come back and tap Grab again." } },
+      { type: 'actions', elements: [{ type: 'button', style: 'primary', action_id: 'link_slack', url, text: { type: 'plain_text', text: 'Link my Slack' } }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `Or enter code *${code}* on CrewHub → Me → Link Slack. Works for 30 minutes.` }] },
+    ],
+  };
 }

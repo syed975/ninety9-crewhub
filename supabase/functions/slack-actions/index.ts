@@ -6,14 +6,19 @@
 //   grab_shoot       → shoot part only
 //   grab_edit        → edit (or design) part only
 // The grab itself is grab_ticket_as() in Postgres, so two people clicking at once can't both win.
-// A Slack user CrewHub doesn't know (no slack_id, no matching email) gets a 6-character code
-// to enter on CrewHub → Me → Link Slack (0012: new_slack_link_code / link_slack).
+// A Slack user CrewHub doesn't know is linked by email when their Slack email matches a person's
+// email or their CrewHub login email (0013: slack_person_by_email). Otherwise they get a
+// "Link my Slack" button (opens CrewHub /link-slack with a 6-character code) and the code itself
+// to type on Me → Link Slack (0012: new_slack_link_code / link_slack).
 import { admin, json } from '../_shared/db.ts';
-import { slack, takenBlocks, verifySlack } from '../_shared/slack.ts';
+import { linkPrompt, slack, takenBlocks, verifySlack } from '../_shared/slack.ts';
 
 const first = (name: string) => name.split(' ')[0];
 
-/** Slack user → CrewHub person. Falls back to the Slack email and saves slack_id for next time. */
+/**
+ * Slack user → CrewHub person. Falls back to the Slack email: matches people.email or the
+ * CrewHub login email of a linked person, and saves slack_id for next time (in Postgres).
+ */
 async function personFor(slackUserId: string): Promise<{ id: string; name: string } | null> {
   const db = admin();
   const { data } = await db.from('people').select('id, name').eq('slack_id', slackUserId).eq('active', true).maybeSingle();
@@ -21,14 +26,12 @@ async function personFor(slackUserId: string): Promise<{ id: string; name: strin
   const info = await slack('users.info', { user: slackUserId });
   const email: string | undefined = info?.user?.profile?.email;
   if (!email) return null;
-  const { data: byEmail } = await db.from('people').select('id, name').ilike('email', email).eq('active', true).maybeSingle();
-  if (!byEmail) return null;
-  await db.from('people').update({ slack_id: slackUserId }).eq('id', byEmail.id);
-  return byEmail;
+  const { data: rows } = await db.rpc('slack_person_by_email', { slack_user: slackUserId, slack_email: email });
+  return (rows as { id: string; name: string }[] | null)?.[0] ?? null;
 }
 
-const ephemeral = (responseUrl: string, text: string) =>
-  fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text }) });
+const ephemeral = (responseUrl: string, text: string, blocks?: unknown[]) =>
+  fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text, blocks }) });
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405);
@@ -52,9 +55,8 @@ Deno.serve(async (req) => {
   const person = await personFor(payload.user.id);
   if (!person) {
     const { data: code, error } = await admin().rpc('new_slack_link_code', { slack_user: payload.user.id });
-    await ephemeral(payload.response_url, error || !code
-      ? "Your Slack isn't linked to CrewHub yet. Ask Zuhayr."
-      : `Your Slack isn't linked to CrewHub yet. Your code: ${code}\nOpen CrewHub → Me → Link Slack and enter this code. It works for 30 minutes. Then tap Grab again.`);
+    if (error || !code) await ephemeral(payload.response_url, "Your Slack isn't linked to CrewHub yet. Ask Zuhayr.");
+    else { const msg = linkPrompt(code as string); await ephemeral(payload.response_url, msg.text, msg.blocks); }
     return new Response('', { status: 200 });
   }
 

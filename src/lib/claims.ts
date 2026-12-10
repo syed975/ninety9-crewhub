@@ -76,3 +76,43 @@ export async function linkSlack(code: string): Promise<string | null> {
   if (data === 'too_many') return 'Too many wrong codes. Try again in an hour.';
   return 'That code is wrong or expired. Tap Grab in Slack again for a new one.';
 }
+
+// Slack invite link Zuhayr pastes in Settings (0013). Crew can't read settings, so this
+// goes through slack_invite_link(), which returns that one value. Null when not set.
+export async function slackInviteLink(): Promise<string | null> {
+  const { data, error } = await supabase.rpc('slack_invite_link');
+  return error ? null : ((data as string | null) || null);
+}
+
+// ---------------------------------------------------------------- one-tap Slack link
+
+// The "Link my Slack" button in Slack opens /link-slack?code=XXXXXX. If they have to sign in
+// first, the code must survive the sign-in redirect, which lands on "/". An email link can open
+// in a new tab, where sessionStorage is empty, so this uses localStorage with the code's own
+// 30-minute life. The code is only good for linking that one Slack account.
+const CODE_KEY = 'crewhub-slack-code';
+const CODE_LIFE_MS = 30 * 60 * 1000;
+
+/** On /link-slack?code=...: remember the code. Returns true when this is that page. */
+export function catchSlackCode(): boolean {
+  if (window.location.pathname !== '/link-slack') return false;
+  const code = new URLSearchParams(window.location.search).get('code')?.trim().toUpperCase() ?? '';
+  if (/^[A-Z0-9]{6}$/.test(code)) {
+    try { localStorage.setItem(CODE_KEY, JSON.stringify({ code, at: Date.now() })); } catch { /* private mode */ }
+  }
+  return true;
+}
+
+/** The remembered code, if it's still fresh. */
+export function pendingSlackCode(): string | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(CODE_KEY) ?? 'null') as { code: string; at: number } | null;
+    if (v && Date.now() - v.at < CODE_LIFE_MS) return v.code;
+    localStorage.removeItem(CODE_KEY);
+  } catch { /* private mode or bad value */ }
+  return null;
+}
+
+export function clearSlackCode(): void {
+  try { localStorage.removeItem(CODE_KEY); } catch { /* private mode */ }
+}

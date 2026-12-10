@@ -1,12 +1,12 @@
 // Settings (owner): which tabs exist and who sees them (the modules table, 0010), and
-// whether Huzaifa can see pay (settings.partner_money).
+// whether Huzaifa can see pay (settings.partner_money), and the Slack invite link (0013).
 //
 // The tab switches are UI only. What anyone can READ is decided by row-level security in
 // the database: turning a money tab on for crew shows them an empty page, not money.
 import { h } from '../lib/dom';
 import type { Role } from '../lib/auth';
 import { settings } from '../lib/data';
-import { moduleRows, saveModule, setPartnerMoney, type ModuleRow } from '../lib/hub';
+import { moduleRows, saveModule, setPartnerMoney, setSlackInvite, type ModuleRow } from '../lib/hub';
 import { MODULES } from '../modules';
 import type { Ctx } from '../modules/types';
 
@@ -50,8 +50,16 @@ export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
   money.checked = !!s?.partner_money;
   money.onchange = () => act(() => setPartnerMoney(money.checked), money.checked ? 'Huzaifa can now see pay (read only).' : 'Pay hidden from Huzaifa.');
 
+  // Slack invite link: shown in setup and on Me as "Join our Slack". Empty hides both.
+  const invite = h('input', { type: 'url', placeholder: 'https://join.slack.com/...', value: s?.slack_invite_url ?? '', 'aria-label': 'Slack invite link' }) as HTMLInputElement;
+  const saveInvite = h('button', { type: 'button', class: 'btn small primary', onclick: (() =>
+    act(() => setSlackInvite(invite.value), invite.value.trim() ? 'Slack invite link saved.' : 'Slack invite link removed.')) as EventListener }, 'Save');
+
   return h('div', {},
     h('h2', {}, 'Settings'),
+    h('div', { class: 'section' }, h('h3', {}, 'Slack invite link'),
+      h('p', { class: 'muted' }, 'In Slack: Add people → Copy invite link. Paste it here. Crew see it in setup and on Me.'),
+      h('div', { class: 'actions' }, invite, saveInvite)),
     h('div', { class: 'section' }, h('h3', {}, 'Pay'),
       h('label', { class: 'cbx' }, money, 'Let Huzaifa see pay (read only)')),
     h('div', { class: 'section' }, h('h3', {}, 'Tabs'),

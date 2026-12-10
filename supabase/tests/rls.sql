@@ -538,6 +538,17 @@ begin
     raise exception 'FAIL: claimant called decide_claim';
   exception when insufficient_privilege then null;
   end;
+  -- 0014: the new claim waits for Zuhayr's alert, and the claimant can't mark it as sent
+  -- (that would hide it from him) or call the alert trigger function.
+  if (select alerted_at from public.name_claims limit 1) is not null then
+    raise exception 'FAIL: new claim already marked alerted'; end if;
+  begin
+    update public.name_claims set alerted_at = now();
+    raise exception 'FAIL: claimant marked their claim alerted';
+  exception when insufficient_privilege then null;
+  end;
+  if has_function_privilege('authenticated', 'public.name_claims_alert_now()', 'execute') then
+    raise exception 'FAIL: authenticated can run name_claims_alert_now'; end if;
   -- still nothing readable while pending
   if (select count(*) from public.people) <> 0 then raise exception 'FAIL: pending claimant reads people'; end if;
 end $$;

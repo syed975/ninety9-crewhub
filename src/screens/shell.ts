@@ -11,12 +11,15 @@ import { personScreen } from './person';
 import { setupScreen } from './setup';
 import { installGuideSeen, installScreen } from './install';
 import { resetSavedFlag, showingSavedSince } from '../lib/offline';
+import { pendingClaimCount } from '../lib/claims';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
+let unsubscribeClaims: (() => void) | null = null;
 
 export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   unsubscribe?.(); unsubscribe = null;
+  unsubscribeClaims?.(); unsubscribeClaims = null;
   // Crew and partner finish setup first (owner skips it).
   if (me.role !== 'owner' && !(await setupDone(me.id))) {
     mount.replaceChildren(await setupScreen(me, () => { void shell(me, mount); }));
@@ -67,13 +70,21 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, 'CrewHub')),
     h('span', { class: 'meta muted' }, me.name.split(' ')[0]));
 
+  // Owner: count of name claims waiting, shown on the Crew hub tab (0 = no badge).
+  const showClaims = me.role === 'owner' && tabs.some((t) => t.key === 'crewhub');
+  let claimsWaiting = showClaims ? await pendingClaimCount() : 0;
+  const drawBar = () => bar.replaceChildren(...tabs.map((t) => h('button', {
+    type: 'button', role: 'tab', 'aria-selected': String(!viewing && t.key === current),
+    onclick: (() => ctx.go(t.key)) as EventListener,
+  }, t.label, t.key === 'crewhub' && claimsWaiting > 0
+    ? h('span', { class: 'n badge', 'aria-label': `${claimsWaiting} waiting for approval` }, String(claimsWaiting)) : null)));
+
   let drawing = 0;
   async function draw(msg?: string): Promise<void> {
     const n = ++drawing;
-    bar.replaceChildren(...tabs.map((t) => h('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(!viewing && t.key === current),
-      onclick: (() => ctx.go(t.key)) as EventListener,
-    }, t.label)));
+    drawBar();
+    // Recount too (e.g. right after Approve), in case a Realtime event was missed.
+    if (showClaims) void pendingClaimCount().then((c) => { if (c !== claimsWaiting) { claimsWaiting = c; drawBar(); } });
     if (msg !== undefined) flash.textContent = msg;
     resetSavedFlag();
     const tab = tabs.find((t) => t.key === current)!;
@@ -91,6 +102,14 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   mount.replaceChildren(header, offline, bar, flash, pane);
   redrawCurrent = () => { void draw(); };
   await draw();
+
+  // Live badge: a claim made or decided anywhere updates the count. Only the tab bar is
+  // redrawn (Crew hub has reply boxes; it refreshes itself after Approve / Reject).
+  if (showClaims) {
+    unsubscribeClaims = onChanges(['name_claims'], () => {
+      void pendingClaimCount().then((c) => { claimsWaiting = c; drawBar(); });
+    });
+  }
 
   // Live updates. Tabs with forms (noLiveRedraw) aren't redrawn so nothing half-typed is wiped.
   let t: number | undefined;

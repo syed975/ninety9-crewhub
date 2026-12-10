@@ -36,6 +36,7 @@ export async function claimScreen(who: string | undefined, again: () => void): P
     return h('section', { class: 'card login' }, head,
       h('h1', {}, 'Waiting for Zuhayr to approve'),
       h('p', { class: 'muted' }, `You picked ${state.name}. This page opens the app once he approves.`),
+      h('p', { class: 'muted' }, 'You can close this page. Open crewhub.ninety9studios.com again later.'),
       msg,
       h('div', { class: 'stack' },
         h('button', { type: 'button', class: 'btn primary', onclick: (() => again()) as EventListener }, 'Check again'),

@@ -49,6 +49,12 @@ export async function pendingClaims(): Promise<Claim[]> {
   return (data as Claim[]) ?? [];
 }
 
+// Owner: how many claims are waiting (the badge on the Crew hub tab). 0 on any error.
+export async function pendingClaimCount(): Promise<number> {
+  const { count, error } = await supabase.from('name_claims').select('id', { count: 'exact', head: true }).eq('status', 'pending');
+  return error ? 0 : count ?? 0;
+}
+
 export async function decideClaim(id: string, approve: boolean): Promise<string | null> {
   const { error } = await supabase.rpc('decide_claim', { claim: id, approve });
   return fail(error);

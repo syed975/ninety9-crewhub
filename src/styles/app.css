@@ -74,6 +74,8 @@ h3 { font: 600 14px Inter, sans-serif; margin: 18px 0 8px; color: var(--muted); 
 .tabs button { flex: none; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 600 14px Inter, sans-serif; cursor: pointer; }
 .tabs button[aria-selected="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .tabs .n { margin-left: 6px; font-size: 12px; color: var(--accent); }
+/* Crew hub tab: claims waiting for Zuhayr (0014). */
+.tabs .n.badge { display: inline-block; min-width: 18px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-weight: 700; text-align: center; line-height: 16px; }
 .section { margin-bottom: 16px; }
 .list { display: grid; gap: 8px; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }

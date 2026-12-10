@@ -128,3 +128,10 @@ export function linkPrompt(code: string): { text: string; blocks: unknown[] } {
     ],
   };
 }
+
+// ---------------------------------------------------------------- claim alerts (0014)
+
+/** DM to Zuhayr when someone claims a name on "Who are you?". */
+export function claimAlertText(name: string, email: string | null): string {
+  return `${name} wants to sign in to CrewHub (${email || 'no email'}). Approve in Crew hub → Approvals: ${APP_URL}`;
+}

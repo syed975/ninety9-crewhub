@@ -27,3 +27,7 @@ verify_jwt = false # checks x-crewhub-key against DASHBOARD_KEY_OWNER / DASHBOAR
 # x-cron-secret (Supabase Vault) or the service role key itself (isTrustedCaller).
 [functions.notion-sync]
 verify_jwt = false
+
+# claim-alerts is called by the name_claims trigger (0014) through pg_net with x-cron-secret.
+[functions.claim-alerts]
+verify_jwt = false

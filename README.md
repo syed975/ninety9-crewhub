@@ -63,9 +63,24 @@ Add `http://localhost:5173` to the Supabase project's Auth → URL Configuration
 
 ## Database changes
 
-1. Add the next numbered file in `supabase/migrations/` (e.g. `0003_shoots.sql`). Write it so running it twice is harmless.
-2. Run it on **staging** in the Supabase SQL editor, then run `supabase/tests/rls.sql`. It must print `RLS OK`.
-3. Then run it on production.
+1. Add the next numbered file in `supabase/migrations/` (e.g. `0005_shoots.sql`). Write it so running it twice is harmless. Add RLS checks for any new private or money table to `supabase/tests/rls.sql`.
+2. Merge to `main`. The `migrate` workflow applies it to **staging**, runs `rls.sql` (must print `RLS OK`), then does the same on **production**. If staging or the RLS test fails, production is not touched.
+3. Applied files are recorded in `public._crewhub_migrations`.
+
+Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply-migrations.mjs --dry-run` to see what's pending, then without `--dry-run` (or `--only staging`).
+
+## Automation (GitHub Actions, free)
+
+| Workflow | When | What | Secrets |
+|---|---|---|---|
+| `ci` | every push / PR | typecheck + build, check scripts parse | none |
+| `migrate` | push to `main` touching migrations | staging → RLS test → prod → RLS test | `SUPABASE_ACCESS_TOKEN` |
+| `functions` | push to `main` touching `supabase/functions` | deploy Edge Functions to staging, then prod (`supabase/config.toml` sets which skip JWT) | `SUPABASE_ACCESS_TOKEN` |
+| `backup` | nightly 3:17 AM Central | dump prod (schema + data) to `syed975/ninety9-crewhub-backups`, keep 30 | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `BRAIN_TOKEN` |
+| `brain-digest` | nightly 10:37 PM Central | counts (tickets, inactive crew, sync errors) to the brain's `Logs/crewhub/<date>.md`. No pay, no prices | `SUPABASE_ACCESS_TOKEN`, `BRAIN_TOKEN` |
+| `health` | daily 8:23 AM Central | calls the `health` function; fails the job if not ok | none |
+
+Secrets are set in GitHub → Settings → Secrets → Actions (names only shown here). Every workflow can also be run by hand from the Actions tab (Run workflow).
 
 ## Testing
 
@@ -79,3 +94,6 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data)
+
+### Deploys
+`deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`; there are no Netlify preview links.

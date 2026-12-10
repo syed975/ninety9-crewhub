@@ -1,0 +1,26 @@
+# Builds the site in GitHub Actions and deploys it to Netlify with the Netlify CLI.
+# Why: Netlify's free plan won't build commits from authors who aren't Netlify team
+# members (our build runs commit as "CrewHub App Builder"). Building here avoids that,
+# and Netlify's own Git builds are switched off ("stop builds") for this site.
+# Needs repo secret NETLIFY_AUTH_TOKEN. The Supabase URL and public key come from the
+# site's Netlify environment variables (netlify build reads them), not from this repo.
+name: deploy
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'public/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'netlify.toml']
+  workflow_dispatch:
+concurrency: { group: deploy-prod, cancel-in-progress: false }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: 05d5336d-cfcb-44fe-8fd7-a54cbc7787d7   # ninety9-crewhub only. Never the main website.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx --yes netlify-cli@latest build --context production
+      - run: npx --yes netlify-cli@latest deploy --prod --dir dist --message "main@${GITHUB_SHA::7}"

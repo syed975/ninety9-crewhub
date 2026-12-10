@@ -1,0 +1,17 @@
+# Daily health check of the prod server side, 8:23 AM Central (14:23 UTC).
+# Calls the public `health` Edge Function; the job fails (and GitHub emails the repo owner)
+# if it doesn't return ok. TODO (M4): post failures to Slack #ops via the CrewHub bot.
+name: health
+on:
+  schedule:
+    - cron: '23 14 * * *'
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call health
+        run: |
+          set -euo pipefail
+          curl -fsS https://oghbznqrrsslqutkgsaz.supabase.co/functions/v1/health | tee health.json
+          grep -q '"ok":true' health.json

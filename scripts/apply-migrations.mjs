@@ -71,6 +71,16 @@ async function run(target) {
     console.log(`  applied ${f}`);
   }
   await rlsTest(ref, target);
+  await setFunctionsUrl(ref);
+}
+
+// 0008's schedule calls Edge Functions at app_config('functions_url'). Not a secret: it is
+// the project's public functions address, set here so pg_cron knows where to post.
+async function setFunctionsUrl(ref) {
+  const exists = await query(ref, "select to_regclass('public.app_config') is not null as ok");
+  if (!exists[0]?.ok) return;
+  await query(ref, `insert into public.app_config (key, value) values ('functions_url', 'https://${ref}.supabase.co/functions/v1')
+    on conflict (key) do update set value = excluded.value, updated_at = now()`);
 }
 
 try {

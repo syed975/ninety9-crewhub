@@ -1,0 +1,77 @@
+// slack-actions — Slack interactivity endpoint (the Grab buttons on #tickets posts).
+// Set as the Request URL under Interactivity in the CrewHub Slack app.
+//
+// Buttons (value = ticket id):
+//   grab_shoot_edit  → shoot part + its edit part, one person
+//   grab_shoot       → shoot part only
+//   grab_edit        → edit (or design) part only
+// The grab itself is grab_ticket_as() in Postgres, so two people clicking at once can't both win.
+import { admin, json } from '../_shared/db.ts';
+import { slack, takenBlocks, verifySlack } from '../_shared/slack.ts';
+
+const first = (name: string) => name.split(' ')[0];
+
+/** Slack user → CrewHub person. Falls back to the Slack email and saves slack_id for next time. */
+async function personFor(slackUserId: string): Promise<{ id: string; name: string } | null> {
+  const db = admin();
+  const { data } = await db.from('people').select('id, name').eq('slack_id', slackUserId).eq('active', true).maybeSingle();
+  if (data) return data;
+  const info = await slack('users.info', { user: slackUserId });
+  const email: string | undefined = info?.user?.profile?.email;
+  if (!email) return null;
+  const { data: byEmail } = await db.from('people').select('id, name').ilike('email', email).eq('active', true).maybeSingle();
+  if (!byEmail) return null;
+  await db.from('people').update({ slack_id: slackUserId }).eq('id', byEmail.id);
+  return byEmail;
+}
+
+const ephemeral = (responseUrl: string, text: string) =>
+  fetch(responseUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text }) });
+
+Deno.serve(async (req) => {
+  if (req.method !== 'POST') return json({ error: 'method not allowed' }, 405);
+  const raw = await req.text();
+  const ok = await verifySlack(
+    Deno.env.get('SLACK_SIGNING_SECRET') ?? '',
+    req.headers.get('x-slack-request-timestamp'),
+    req.headers.get('x-slack-signature'),
+    raw,
+  );
+  if (!ok) return json({ error: 'bad signature' }, 401);
+
+  const payload = JSON.parse(new URLSearchParams(raw).get('payload') ?? '{}');
+  const action = payload.actions?.[0];
+  if (payload.type !== 'block_actions' || !action) return new Response('', { status: 200 });
+
+  const ticketId: string = action.value;
+  const withEdit = action.action_id === 'grab_shoot_edit';
+  if (!['grab_shoot_edit', 'grab_shoot', 'grab_edit'].includes(action.action_id)) return new Response('', { status: 200 });
+
+  const person = await personFor(payload.user.id);
+  if (!person) {
+    await ephemeral(payload.response_url, "Your Slack account isn't linked to CrewHub yet. Ask Zuhayr to add your email.");
+    return new Response('', { status: 200 });
+  }
+
+  const db = admin();
+  const { error } = await db.rpc('grab_ticket_as', { person: person.id, ticket: ticketId, with_edit: withEdit });
+  if (error) {
+    await ephemeral(payload.response_url, `Couldn't grab it: ${error.message}`);
+    return new Response('', { status: 200 });
+  }
+
+  // Rebuild the post from the database so it shows every part's current state.
+  const { data: t } = await db.from('tickets').select('group_id, title').eq('id', ticketId).single();
+  const { data: parts } = await db.from('tickets')
+    .select('id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, clients(name), people(name)')
+    .eq('group_id', t!.group_id).neq('status', 'cancelled');
+  // deno-lint-ignore no-explicit-any
+  const lites = (parts ?? []).map((p: any) => ({ ...p, client: p.clients?.name ?? null, person: p.people?.name ? first(p.people.name) : null }));
+  const msg = takenBlocks(lites);
+  await slack('chat.update', { channel: payload.channel?.id ?? payload.container?.channel_id, ts: payload.message?.ts ?? payload.container?.message_ts, text: `Grabbed by ${first(person.name)}`, blocks: msg.blocks });
+  await slack('chat.postMessage', { channel: payload.user.id, text: `It's yours: ${t!.title}${withEdit ? ' (shoot + edit)' : ''}. Details are on your CrewHub page` });
+
+  // The sweep shouldn't announce this grab a second time.
+  await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('group_id', t!.group_id).eq('person_id', person.id).is('grab_announced_at', null);
+  return new Response('', { status: 200 });
+});

@@ -86,7 +86,33 @@ Secrets are set in GitHub → Settings → Secrets → Actions (names only shown
 
 - `scripts/test.sh`: typecheck + build.
 - `supabase/tests/rls.sql`: paste into the SQL editor. It runs in a transaction and rolls back, and fails loudly if crew can read money or someone else's row.
+- `deno test --node-modules-dir=none _shared/` (run inside `supabase/functions`): Slack signature check, Notion Shoot → ticket mapping, calendar feed. CI runs it.
 - Playwright tests for owner / partner / crew come in M5.
+
+## Live sync (M4)
+
+Edge Functions in `supabase/functions` (shared code in `_shared/`):
+
+| Function | Called by | What it does |
+|---|---|---|
+| `notion-sync` | pg_cron every 5 min | Shoots → shoots + tickets, CrewHub Inbox requests, write-back to Notion, Slack posts and reminders |
+| `notion-webhook` | Notion | Instant re-sync of one Shoot or Inbox page |
+| `slack-actions` | Slack buttons | Grab shoot + edit / shoot / edit |
+| `calendar` | Calendar apps | `/calendar/<calendar_token>.ics`, the person's own items |
+| `dashboard-feed` | Ops dashboard artifact | JSON summary; needs `x-crewhub-key` |
+| `health` | GitHub Actions, pg_cron | Self-check; `?post=ops` posts the daily status to #ops (14:23 UTC) |
+
+Rules the sync follows: Notion wins for shoot facts (title, date, time, place); CrewHub wins for grabs, status and hours. Nothing is deleted in Notion or CrewHub; cancelled work is marked cancelled. Client prices are never read. Money only goes to #ops.
+
+The schedule (`0008_sync_cron.sql`) uses pg_cron + pg_net inside Supabase. pg_cron sends a random secret kept in Supabase Vault (`crewhub_cron_secret`) as `x-cron-secret`; the functions check it with `check_cron_secret()`. No key is in the repo or in GitHub. The functions address is set in `app_config` by `scripts/apply-migrations.mjs`.
+
+### Setup after the first deploy
+
+1. Supabase secrets (staging and prod): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER` (each dashboard key at least 16 random characters).
+2. Notion webhook: in the CrewHub integration, add a webhook subscription to `https://<ref>.supabase.co/functions/v1/notion-webhook` for page events. Notion sends a verification token; read it as owner with `select value from app_config where key = 'notion_webhook_verification_token'` and paste it into Notion.
+3. Slack app → Interactivity → Request URL: `https://<ref>.supabase.co/functions/v1/slack-actions`. Bot scopes: `chat:write`, `im:write`, `users:read`, `users:read.email`.
+4. Optional: add a text property named `CrewHub` to the Shoots database. Until it exists the sync skips writing back to Notion.
+5. Check the Shoots property names in `_shared/mapping.ts` (`SHOOT_PROPS`) match the real database.
 
 ## Secrets
 
@@ -94,6 +120,8 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data)
+
+Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
 
 ### Deploys
 `deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`; there are no Netlify preview links.

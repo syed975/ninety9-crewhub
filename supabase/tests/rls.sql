@@ -173,6 +173,24 @@ begin
   exception when insufficient_privilege then null;
   end;
   perform * from public.gear_board(); -- crew can see who has what
+
+-- 2c. Crew and the M4 sync pieces (0008): no server config, no server-only functions.
+do $$
+begin
+  begin
+    if (select count(*) from public.app_config) <> 0 then raise exception 'FAIL: crew can read app_config'; end if;
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.grab_ticket_as('00000000-0000-0000-0000-00000000aaaa', '00000000-0000-0000-0000-0000000000f3', false);
+    raise exception 'FAIL: crew can call grab_ticket_as';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.check_cron_secret('guess');
+    raise exception 'FAIL: crew can call check_cron_secret';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 -- 3. Partner: reads people, no money while partner_money is off.
@@ -250,6 +268,9 @@ begin
   begin
     perform * from public.gear_board();
     raise exception 'FAIL: anon can call gear_board';
+
+    perform 1 from public.app_config limit 1;
+    raise exception 'FAIL: anon can query app_config';
   exception when insufficient_privilege then null;
   end;
 end $$;

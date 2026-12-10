@@ -2,9 +2,12 @@
 // GET → { ok, time, checks }. Called daily by .github/workflows/health.yml.
 // Uses the project's own service role (injected by Supabase) to touch the people table.
 // Public endpoint, so it returns ok/error only: no counts, no row data, no secret values.
+// ?post=ops from the daily pg_cron job (x-cron-secret) also posts a short status to #ops.
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { isTrustedCaller } from '../_shared/db.ts';
+import { opsHealthPost } from '../_shared/sync.ts';
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
   const checks: Record<string, string> = {};
   let ok = true;
 
@@ -23,6 +26,10 @@ Deno.serve(async () => {
   for (const name of ['NOTION_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_SIGNING_SECRET']) {
     checks[name] = Deno.env.get(name) ? 'set' : 'missing';
     if (checks[name] === 'missing') ok = false;
+  }
+
+  if (new URL(req.url).searchParams.get('post') === 'ops' && await isTrustedCaller(req)) {
+    try { await opsHealthPost(checks); } catch (e) { checks.ops_post = `error: ${(e as Error).message}`; }
   }
 
   return new Response(JSON.stringify({ ok, time: new Date().toISOString(), checks }), {

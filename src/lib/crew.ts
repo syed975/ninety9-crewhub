@@ -99,7 +99,7 @@ export async function saveReview(personId: string, shootId: string, stars: numbe
 // Edits with their MEGA links. Crew get their own; owner and partner get everyone's.
 export async function deliveries(): Promise<Delivery[]> {
   const { data } = await supabase.from('edits')
-    .select('id, person_id, project, client_name, status, mega_link, tickets(kind), people(name)')
+    .select('id, person_id, project, client_name, status, mega_link, tickets(kind), people!person_id(name)')
     .order('updated_at', { ascending: false }).limit(200);
   return (data as unknown as Delivery[]) ?? [];
 }

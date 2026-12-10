@@ -28,7 +28,7 @@ export async function claimAlerts(): Promise<string> {
   let told = 0, decided = 0;
 
   // ---- new claims → Zuhayr
-  const { data: fresh, error } = await db.from('name_claims').select('id, email, people(name)')
+  const { data: fresh, error } = await db.from('name_claims').select('id, email, people!person_id(name)')
     .eq('status', 'pending').is('alerted_at', null).order('created_at').limit(BATCH);
   if (error) throw error;
   if (fresh?.length) {

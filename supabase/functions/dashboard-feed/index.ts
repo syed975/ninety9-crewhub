@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     .map((t) => ({ id: t.id, title: t.title, day: t.day, start_time: t.start_time, hours_until: Math.round((Date.parse(`${t.day}T12:00:00-06:00`) - now) / 3600000) }))
     .sort((a, b) => a.hours_until - b.hours_until);
 
-  const { data: overdue } = await db.from('tickets').select('id, title, due, part, status, people(name)')
+  const { data: overdue } = await db.from('tickets').select('id, title, due, part, status, people!person_id(name)')
     .in('part', ['edit', 'design']).in('status', ['grabbed', 'in_progress']).lt('due', today).eq('is_test', false);
 
   const weekAgo = new Date(now - 7 * 86400000).toISOString();
@@ -82,7 +82,7 @@ Deno.serve(async (req) => {
     money = s?.partner_money === true;
   }
   if (money) {
-    const { data: owed } = await db.from('hours_pay').select('rate_at_time, hours(hours, person_id, people(name))').eq('status', 'approved');
+    const { data: owed } = await db.from('hours_pay').select('rate_at_time, hours(hours, person_id, people!person_id(name))').eq('status', 'approved');
     const per: Record<string, { name: string; hours: number; amount: number }> = {};
     // deno-lint-ignore no-explicit-any
     for (const r of (owed ?? []) as any[]) {

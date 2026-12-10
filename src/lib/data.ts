@@ -229,7 +229,7 @@ export async function crewList(): Promise<{ id: string; name: string; role: stri
 }
 
 export async function openNeeds(): Promise<{ id: string; kind: string; body: string; people: { name: string } | null }[]> {
-  const { data } = await supabase.from('needs').select('id, kind, body, people(name)').eq('status', 'open')
+  const { data } = await supabase.from('needs').select('id, kind, body, people!person_id(name)').eq('status', 'open')
     .order('created_at', { ascending: false });
   return (data as unknown as { id: string; kind: string; body: string; people: { name: string } | null }[]) ?? [];
 }

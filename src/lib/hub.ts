@@ -85,7 +85,7 @@ export interface Need { id: string; person_id: string; kind: string; body: strin
 
 // Owner: everyone's. Partner: everyone's except Zuhayr's (RLS). Crew: their own.
 export async function allNeeds(limit = 60): Promise<Need[]> {
-  const { data } = await supabase.from('needs').select('id, person_id, kind, body, status, reply, created_at, people(name)')
+  const { data } = await supabase.from('needs').select('id, person_id, kind, body, status, reply, created_at, people!person_id(name)')
     .order('created_at', { ascending: false }).limit(limit);
   return (data as unknown as Need[]) ?? [];
 }
@@ -103,7 +103,7 @@ export interface QueueEdit { id: string; person_id: string; project: string; cli
 
 export async function editQueue(): Promise<QueueEdit[]> {
   const { data } = await supabase.from('edits')
-    .select('id, person_id, project, client_name, due, status, priority, revisions, note, people(name)')
+    .select('id, person_id, project, client_name, due, status, priority, revisions, note, people!person_id(name)')
     .neq('status', 'Delivered').order('due', { ascending: true, nullsFirst: false });
   return (data as unknown as QueueEdit[]) ?? [];
 }

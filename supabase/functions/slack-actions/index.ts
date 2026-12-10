@@ -70,7 +70,7 @@ Deno.serve(async (req) => {
   // Rebuild the post from the database so it shows every part's current state.
   const { data: t } = await db.from('tickets').select('group_id, title').eq('id', ticketId).single();
   const { data: parts } = await db.from('tickets')
-    .select('id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, clients(name), people(name)')
+    .select('id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, clients(name), people!person_id(name)')
     .eq('group_id', t!.group_id).neq('status', 'cancelled');
   // deno-lint-ignore no-explicit-any
   const lites = (parts ?? []).map((p: any) => ({ ...p, client: p.clients?.name ?? null, person: p.people?.name ? first(p.people.name) : null }));

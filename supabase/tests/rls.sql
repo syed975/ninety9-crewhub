@@ -130,7 +130,9 @@ begin
   n := public.grab_ticket('00000000-0000-0000-0000-0000000000f1', true);
   if n <> 2 then raise exception 'FAIL: grab_ticket(shoot, with_edit) claimed % parts, expected 2', n; end if;
   if (select count(*) from public.edits) <> 1 then raise exception 'FAIL: grabbing the edit part did not create my edit'; end if;
-  if (select count(*) from public.shoots) <> 1 then raise exception 'FAIL: crew cannot see the shoot they grabbed'; end if;
+  if not exists (select 1 from public.shoots where id = '00000000-0000-0000-0000-0000000005a0') then raise exception 'FAIL: crew cannot see the shoot they grabbed'; end if;
+  -- (prod has real shoots) crew may only see shoots with an open ticket or one they hold
+  if exists (select 1 from public.shoots sh where not exists (select 1 from public.tickets t where t.shoot_id = sh.id and (t.status = 'open' or t.person_id = public.my_person_id()))) then raise exception 'FAIL: crew sees a shoot with no open or own ticket'; end if;
   -- already grabbed (by me or by someone else) -> TICKET_TAKEN
   begin
     perform public.grab_ticket('00000000-0000-0000-0000-0000000000f4', false);

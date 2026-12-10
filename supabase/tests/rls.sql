@@ -173,8 +173,9 @@ begin
   exception when insufficient_privilege then null;
   end;
   perform * from public.gear_board(); -- crew can see who has what
+end $$;
 
--- 2c. Crew and the M4 sync pieces (0008): no server config, no server-only functions.
+-- 2d. Crew and the M4 sync pieces (0008): no server config, no server-only functions.
 do $$
 begin
   begin

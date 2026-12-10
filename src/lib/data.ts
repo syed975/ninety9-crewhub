@@ -80,10 +80,16 @@ export interface NewJob {
 export async function postJob(j: NewJob): Promise<string | null> {
   const clientId = await clientIdFor(j.client);
   const group = crypto.randomUUID();
-  const base = { group_id: group, client_id: clientId, note: j.note || null, is_test: j.isTest };
+  const base: Record<string, unknown> = { group_id: group, client_id: clientId, note: j.note || null, is_test: j.isTest };
   const kind = { video: 'Video', photo: 'Photo', both: 'Photo + video' }[j.service as 'video'];
   const rows: Record<string, unknown>[] = [];
   if (kind) {
+    // A shoots row gives RSVPs, the shot list and reviews something to hang on.
+    // Owner only (RLS); if it fails the tickets still go up without it.
+    const { data: shoot } = await supabase.from('shoots').insert({ client_id: clientId, title: j.title, kind,
+      day: j.day || null, start_time: j.start || null, end_time: j.end || null, place: j.place || null })
+      .select('id').single();
+    Object.assign(base, { shoot_id: (shoot?.id as string) ?? null });
     rows.push({ ...base, part: 'shoot', kind, title: j.title, day: j.day || null, start_time: j.start || null,
       end_time: j.end || null, place: j.place || null, est_hours: j.hours || 0 });
     if (j.withEdit) rows.push({ ...base, part: 'edit', kind: kind + ' editing', title: j.title + ' – edit',

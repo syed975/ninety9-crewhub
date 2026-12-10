@@ -112,3 +112,15 @@ textarea { min-height: 80px; resize: vertical; }
 .mt8 { margin-top: 8px; }
 .mt10 { margin-top: 10px; }
 .tl { text-align: left; }
+
+/* M2b: people, pay, log, shoots extras */
+.row-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.job.off { opacity: .6; }
+.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
+select.small { width: auto; padding: 8px 10px; font-size: 13px; }
+.actions input { flex: 2 1 140px; width: auto; }
+.actions select { flex: 1 1 auto; width: auto; }
+.row input { width: 90px; }
+.cbx .btn.small { margin-left: auto; }
+button.chip { cursor: pointer; background: transparent; font: inherit; font-size: 13px; padding: 6px 10px; }
+a.btn { display: inline-block; text-decoration: none; }

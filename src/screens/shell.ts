@@ -2,7 +2,11 @@
 // edits, hours or the board change (Supabase Realtime), so a grab shows up for everyone.
 import { h } from '../lib/dom';
 import type { Person } from '../lib/auth';
-import { myProfile, onChanges, setupDone } from '../lib/data';
+import { myProfile, onChanges, settings, setupDone } from '../lib/data';
+import { auditScreen } from './audit';
+import { deliveriesScreen } from './deliveries';
+import { payScreen } from './pay';
+import { peopleScreen } from './people';
 import { availabilityScreen } from './availability';
 import { dashboardScreen } from './dashboard';
 import { editsScreen } from './edits';
@@ -12,9 +16,10 @@ import { meScreen } from './me';
 import { setupScreen } from './setup';
 import { shootsScreen } from './shoots';
 
-type Tab = 'dash' | 'hub' | 'shoots' | 'avail' | 'edits' | 'hours' | 'me';
+type Tab = 'dash' | 'hub' | 'shoots' | 'avail' | 'edits' | 'deliv' | 'hours' | 'people' | 'pay' | 'log' | 'me';
 const LABEL: Record<Tab, string> = {
-  dash: 'Dashboard', hub: 'Hub', shoots: 'Shoots', avail: 'Availability', edits: 'Edits', hours: 'Hours', me: 'Me',
+  dash: 'Dashboard', hub: 'Hub', shoots: 'Shoots', avail: 'Availability', edits: 'Edits', deliv: 'Deliveries',
+  hours: 'Hours', people: 'People', pay: 'Pay', log: 'Log', me: 'Me',
 };
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
@@ -31,8 +36,13 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   // Editors (editing/design only) get Edits first and no Availability, like v1.
   const roles = (await myProfile(me.id))?.roles ?? [];
   const editor = me.role === 'crew' && roles.length > 0 && roles.every((r) => r === 'Editing' || r === 'Graphic design');
-  const tabs: Tab[] = editor ? ['edits', 'hub', 'shoots', 'hours', 'me'] : ['hub', 'shoots', 'avail', 'edits', 'hours', 'me'];
+  const tabs: Tab[] = editor ? ['edits', 'deliv', 'hub', 'shoots', 'hours', 'me'] : ['hub', 'shoots', 'avail', 'edits', 'deliv', 'hours', 'me'];
   if (me.role !== 'crew') tabs.unshift('dash');
+  // Owner-only pages. Partner sees Pay (read only) only when Zuhayr turns partner_money on.
+  // These are just tabs; RLS blocks the data for anyone else regardless.
+  const partnerMoney = me.role === 'partner' && !!(await settings())?.partner_money;
+  if (me.role === 'owner') tabs.splice(tabs.indexOf('me'), 0, 'people', 'pay', 'log');
+  else if (partnerMoney) tabs.splice(tabs.indexOf('me'), 0, 'pay');
 
   let current: Tab = (sessionStorage.getItem('crewhub-tab') as Tab) || tabs[0];
   if (!tabs.includes(current)) current = tabs[0];
@@ -59,6 +69,10 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       shoots: () => shootsScreen(me, refresh),
       avail: () => availabilityScreen(me, refresh),
       edits: () => editsScreen(me, refresh),
+      deliv: () => deliveriesScreen(me, refresh),
+      people: () => peopleScreen(me, refresh),
+      pay: () => payScreen(me, refresh),
+      log: () => auditScreen(me),
       hours: () => hoursScreen(me, refresh),
       me: () => meScreen(me, refresh, () => { void editSetup(); }),
     } as Record<Tab, () => Promise<HTMLElement>>)[current]();
@@ -76,8 +90,9 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 
   // Live updates. Availability isn't redrawn live so an unsaved grid isn't wiped.
   let t: number | undefined;
-  unsubscribe = onChanges(['tickets', 'edits', 'hours', 'board'], () => {
-    if (current === 'avail') return;
+  unsubscribe = onChanges(['tickets', 'edits', 'hours', 'board', 'rsvps', 'shot_list', 'gear'], () => {
+    // Don't redraw screens with forms people may be halfway through.
+    if (current === 'avail' || current === 'people' || current === 'pay') return;
     clearTimeout(t); t = window.setTimeout(() => { void draw(); }, 400);
   });
 }

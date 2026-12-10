@@ -44,6 +44,12 @@ insert into public.hours_pay (hours_id, status, rate_at_time) values
 insert into public.availability (person_id, day, slots) values
   ('00000000-0000-0000-0000-0000000000c2', current_date, '{"9":"free"}');
 insert into public.edits (person_id, project) values ('00000000-0000-0000-0000-0000000000c2', 'B edit');
+-- M2b test data (0006): a second shoot crew A doesn't hold, and shot-list items on both.
+insert into public.shoots (id, client_id, title, day) values
+  ('00000000-0000-0000-0000-0000000005a1', '00000000-0000-0000-0000-00000000c11e', 'Shoot A does not hold', current_date + 4);
+insert into public.shot_list (id, shoot_id, item) values
+  ('00000000-0000-0000-0000-0000000051a0', '00000000-0000-0000-0000-0000000005a0', 'Wide of the room'),
+  ('00000000-0000-0000-0000-0000000051a1', '00000000-0000-0000-0000-0000000005a1', 'Other shoot item');
 
 -- 1. A stranger cannot get an auth account.
 do $$
@@ -121,6 +127,54 @@ begin
   end if;
 end $$;
 
+-- 2c. Crew A and 0006: shot lists, checks and RSVPs only for shoots they hold
+-- (after 2b, crew A holds shoot 5a0 through ticket f1, and not 5a1).
+do $$
+begin
+  if (select count(*) from public.shot_list where shoot_id = '00000000-0000-0000-0000-0000000005a0') <> 1 then
+    raise exception 'FAIL: crew cannot read the shot list for a shoot they hold'; end if;
+  if (select count(*) from public.shot_list where shoot_id = '00000000-0000-0000-0000-0000000005a1') <> 0 then
+    raise exception 'FAIL: crew reads the shot list of a shoot they do not hold'; end if;
+  insert into public.shot_checks (person_id, shoot_id, item, item_id, done) values
+    ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000005a0', 'Wide of the room', '00000000-0000-0000-0000-0000000051a0', true);
+  begin
+    insert into public.shot_checks (person_id, shoot_id, item, item_id, done) values
+      ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000005a1', 'Other shoot item', '00000000-0000-0000-0000-0000000051a1', true);
+    raise exception 'FAIL: crew ticked a shot list on a shoot they do not hold';
+  exception when insufficient_privilege then null;
+  end;
+  insert into public.rsvps (person_id, shoot_id, answer) values
+    ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000005a0', 'yes');
+  begin
+    insert into public.rsvps (person_id, shoot_id, answer) values
+      ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000005a1', 'yes');
+    raise exception 'FAIL: crew answered RSVP for a shoot they do not hold';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.shot_list (shoot_id, item) values ('00000000-0000-0000-0000-0000000005a0', 'crew added');
+    raise exception 'FAIL: crew wrote to a shot list';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.people (name, email, role) values ('Sneaky', 'sneaky@example.test', 'crew');
+    raise exception 'FAIL: crew invited someone';
+  exception when insufficient_privilege then null;
+  end;
+  if (select count(*) from public.reviews) <> 0 then raise exception 'FAIL: crew reads reviews that are not theirs'; end if;
+  begin
+    insert into public.reviews (person_id, stars) values ('00000000-0000-0000-0000-0000000000c1', 5);
+    raise exception 'FAIL: crew wrote a review';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.gear (name) values ('crew gear');
+    raise exception 'FAIL: crew added gear';
+  exception when insufficient_privilege then null;
+  end;
+  perform * from public.gear_board(); -- crew can see who has what
+end $$;
+
 -- 3. Partner: reads people, no money while partner_money is off.
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
@@ -139,6 +193,27 @@ begin
   if (select count(*) from public.hours) < 3 then raise exception 'FAIL: partner cannot read crew hours'; end if;
 end $$;
 
+-- 3c. Partner can't write money or invite people, even when money is visible.
+do $$
+begin
+  begin
+    insert into public.pay_rates (person_id, hourly_rate) values ('00000000-0000-0000-0000-0000000000c1', 99);
+    raise exception 'FAIL: partner wrote a pay rate';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.hours_pay (hours_id, status) values ('00000000-0000-0000-0000-0000000000e2', 'paid');
+    raise exception 'FAIL: partner wrote pay status';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.people (name, email, role) values ('Partner invite', 'pi@example.test', 'crew');
+    raise exception 'FAIL: partner invited someone';
+  exception when insufficient_privilege then null;
+  end;
+  if (select count(*) from public.shot_list) < 2 then raise exception 'FAIL: partner cannot read shot lists'; end if;
+end $$;
+
 -- 4. Owner: reads everything, and the audit log recorded the pay rates.
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
@@ -146,6 +221,9 @@ do $$
 begin
   if (select count(*) from public.pay_rates) < 2 then raise exception 'FAIL: owner cannot read pay_rates'; end if;
   if (select count(*) from public.audit_log where table_name = 'pay_rates') < 2 then raise exception 'FAIL: pay_rates changes not audited'; end if;
+  if (select count(*) from public.audit_log where table_name = 'hours_pay') < 1 then raise exception 'FAIL: pay status changes not audited'; end if;
+  insert into public.gear (name) values ('RLS camera'); -- owner edits gear
+  if not exists (select 1 from public.gear_board() where name = 'RLS camera') then raise exception 'FAIL: gear_board missing gear'; end if;
 end $$;
 
 -- 5. Signed out (anon): nothing.
@@ -167,6 +245,11 @@ begin
   begin
     perform 1 from public.hours_pay limit 1;
     raise exception 'FAIL: anon can query hours_pay';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform * from public.gear_board();
+    raise exception 'FAIL: anon can call gear_board';
   exception when insufficient_privilege then null;
   end;
 end $$;

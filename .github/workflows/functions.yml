@@ -17,7 +17,9 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: latest
+      # Deploy only the function folders that exist (config.toml may list ones not built yet).
+      # --yes: CI can't answer the CLI's confirmation prompt.
       - name: Deploy to staging
-        run: supabase functions deploy --project-ref jvwzybnmdsnmrefdjaaj --use-api
+        run: for f in supabase/functions/*/; do supabase functions deploy "$(basename "$f")" --project-ref jvwzybnmdsnmrefdjaaj --use-api --yes; done
       - name: Deploy to prod
-        run: supabase functions deploy --project-ref oghbznqrrsslqutkgsaz --use-api
+        run: for f in supabase/functions/*/; do supabase functions deploy "$(basename "$f")" --project-ref oghbznqrrsslqutkgsaz --use-api --yes; done

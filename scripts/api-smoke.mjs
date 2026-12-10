@@ -238,7 +238,11 @@ async function checkRpc(base, key, catalog, r) {
   if (!(r.name in READ_ONLY_RPCS)) return { status: 'ok', note: 'exists, not called' };
   const res = await fetch(`${base}/rest/v1/rpc/${r.name}?${new URLSearchParams(READ_ONLY_RPCS[r.name])}`, { headers: restHeaders(key) });
   const text = await res.text();
-  return res.ok ? { status: 'ok', note: 'called read-only' } : { status: 'FAIL', note: pgrstError(res.status, text) };
+  if (res.ok) return { status: 'ok', note: 'called read-only' };
+  // 42501 = no EXECUTE for service_role. These functions are granted to signed-in users only
+  // (on purpose), so this proves the function and its plan exist; the call itself is skipped.
+  if (text.includes('42501')) return { status: 'ok', note: 'exists, signed-in users only' };
+  return { status: 'FAIL', note: pgrstError(res.status, text) };
 }
 
 function table(rows) {

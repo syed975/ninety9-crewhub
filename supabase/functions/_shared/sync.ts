@@ -17,7 +17,11 @@ type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
 
 export async function loadPeople(): Promise<Person[]> {
-  const { data, error } = await admin().from('people').select('id, name, notion_user, active, slack_id');
+  const db = admin();
+  let { data, error } = await db.from('people').select('id, name, notion_user, notion_aliases, active, slack_id');
+  // Functions and migrations deploy at the same time on merge: until 0018 has run,
+  // notion_aliases doesn't exist yet, so read without it (CREW_ALIASES still covers the tags).
+  if (error) ({ data, error } = await db.from('people').select('id, name, notion_user, active, slack_id'));
   if (error) throw error;
   return data as Person[];
 }

@@ -19,7 +19,11 @@ export const SHOOT_PROPS = {
   crewhub: 'CrewHub',   // text (added 12/10): CrewHub writes its status line here
 } as const;
 
-/** Notion crew tags that differ from the person's CrewHub name. */
+/**
+ * Fallback for Notion crew tags that differ from the person's CrewHub name.
+ * The real list is people.notion_aliases (0018, edited on People); this only covers
+ * rows that don't have aliases filled in yet.
+ */
 export const CREW_ALIASES: Record<string, string> = { juvsionz: 'julian', syed: 'zuhayr' };
 
 export const TZ = 'America/Chicago';
@@ -88,7 +92,10 @@ export function shootFacts(page: NotionPage, P = SHOOT_PROPS): ShootFacts {
 
 // ---------------------------------------------------------------- tickets plan
 
-export type PersonLite = { id: string; name: string; notion_user: string | null; active: boolean };
+export type PersonLite = {
+  id: string; name: string; notion_user: string | null; active: boolean;
+  notion_aliases?: string[] | null; // 0018; optional so older rows/tests still type-check
+};
 export type ExistingTicket = {
   id: string; part: 'shoot' | 'edit' | 'design'; status: string; person_id: string | null;
   title: string; day: string | null; start_time: string | null; end_time: string | null; place: string | null;
@@ -106,16 +113,24 @@ export type TicketPlan = {
   assignedPeople: string[]; // people newly put on this shoot from Notion (for DMs)
 };
 
-/** Match Notion crew names to CrewHub people (first name, full name, notion_user, alias). */
+/**
+ * Match Notion crew tags to CrewHub people, case-insensitive. For each tag, in order:
+ *   1. exact: full name, notion_user or any of notion_aliases
+ *   2. first name
+ *   3. the CREW_ALIASES fallback, then steps 1-2 again with the mapped name
+ * Inactive people never match.
+ */
 export function matchCrew(crewNames: string[], people: PersonLite[]): PersonLite[] {
+  const low = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+  const active = people.filter((p) => p.active);
+  const find = (n: string) =>
+    active.find((p) => low(p.name) === n || low(p.notion_user) === n || (p.notion_aliases ?? []).some((a) => low(a) === n)) ??
+    active.find((p) => low(p.name.split(' ')[0]) === n.split(' ')[0]);
   const out: PersonLite[] = [];
   for (const raw of crewNames) {
-    const n = (CREW_ALIASES[raw.trim().toLowerCase()] ?? raw).trim().toLowerCase();
-    const hit = people.find((p) => p.active && (
-      p.name.toLowerCase() === n ||
-      p.name.split(' ')[0].toLowerCase() === n.split(' ')[0] ||
-      (p.notion_user ?? '').toLowerCase() === n
-    ));
+    const n = low(raw);
+    if (!n) continue;
+    const hit = find(n) ?? (CREW_ALIASES[n] ? find(CREW_ALIASES[n]) : undefined);
     if (hit && !out.includes(hit)) out.push(hit);
   }
   return out;

@@ -1,4 +1,5 @@
-# Nightly CrewHub digest into the brain: Logs/crewhub/<date>.md. Counts only, no pay or prices.
+# Nightly CrewHub digest into the brain: Logs/crewhub/<date>.md and .tools/crewhub-links.json.
+# Counts, ids and yes/no flags only: no pay, prices, emails, phones or Slack ids.
 # 10:37 PM Central (04:37 UTC). Needs SUPABASE_ACCESS_TOKEN and BRAIN_TOKEN.
 name: brain-digest
 on:
@@ -32,6 +33,7 @@ jobs:
           git config user.name "CrewHub digest"
           git config user.email "noreply@anthropic.com"
           git add Logs/crewhub
+          if [ -f .tools/crewhub-links.json ]; then git add .tools/crewhub-links.json; fi
           git commit -q -m "CrewHub nightly digest" || { echo "Nothing new"; exit 0; }
           git pull --rebase -q || git pull --rebase -q --depth=50
           git push

@@ -103,6 +103,33 @@ Deno.test('matchCrew ignores inactive people', () => {
   assertEquals(matchCrew(['Old Crew'], people), []);
 });
 
+// Rows as 0018 seeds them from the brain's crew.json.
+const crew: PersonLite[] = [
+  { id: 'p-zuhayr', name: 'Zuhayr Anees', notion_user: null, active: true, notion_aliases: ['Syed', 'Zuhayr'] },
+  { id: 'p-ebrahim', name: 'Ebrahim', notion_user: null, active: true, notion_aliases: ['Ebrahim', 'Ibrahim'] },
+  { id: 'p-julian', name: 'Julian', notion_user: null, active: true, notion_aliases: ['Juvsionz', 'Julian'] },
+  { id: 'p-old', name: 'Gone', notion_user: null, active: false, notion_aliases: ['Ghost'] },
+];
+const ids = (xs: PersonLite[]) => xs.map((p) => p.id);
+
+Deno.test('matchCrew uses notion_aliases: Ibrahim, Syed, Juvsionz', () => {
+  assertEquals(ids(matchCrew(['Ibrahim'], crew)), ['p-ebrahim']);
+  assertEquals(ids(matchCrew(['Syed'], crew)), ['p-zuhayr']);
+  assertEquals(ids(matchCrew(['Juvsionz'], crew)), ['p-julian']);
+  assertEquals(ids(matchCrew(['  ibrahim ', 'SYED', 'juvsionz'], crew)), ['p-ebrahim', 'p-zuhayr', 'p-julian']);
+});
+
+Deno.test('matchCrew: no duplicates, inactive aliases ignored, unknown tags skipped', () => {
+  assertEquals(ids(matchCrew(['Ibrahim', 'Ebrahim'], crew)), ['p-ebrahim']);
+  assertEquals(matchCrew(['Ghost', 'Nobody', ''], crew), []);
+});
+
+Deno.test('matchCrew falls back to CREW_ALIASES when a row has no aliases', () => {
+  const bare = crew.map((p) => ({ ...p, notion_aliases: [] }));
+  assertEquals(ids(matchCrew(['Juvsionz', 'Syed'], bare)), ['p-julian', 'p-zuhayr']);
+  assertEquals(matchCrew(['Ibrahim'], bare), []); // not in the fallback list
+});
+
 Deno.test('crewhubSummary: who has what and hours, never dollars', () => {
   const s = crewhubSummary([{ part: 'shoot', status: 'grabbed', person: 'Julian' }, { part: 'edit', status: 'open', person: null }], 4.5);
   assertEquals(s, 'CrewHub · Shoot: Julian (taken) · Edit: open · 4.5h logged');

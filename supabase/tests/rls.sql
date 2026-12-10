@@ -923,6 +923,62 @@ begin
   end;
 end $$;
 
+-- 10. Crew links (0018): brain_key / notion_aliases / role_note / level on people.
+-- Owner writes them; crew read only their own row and can't change it; partner reads all.
+-- Test rows by id; brain keys are prefixed so they can't clash with real ones.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  update public.people set brain_key = 'rls-test-a', notion_aliases = '{RlsTagA}', role_note = 'A note', level = 'Learning'
+   where id = '00000000-0000-0000-0000-0000000000c1';
+  update public.people set brain_key = 'rls-test-b', notion_aliases = '{RlsTagB}', role_note = 'B note'
+   where id = '00000000-0000-0000-0000-0000000000c2';
+  if (select brain_key from public.people where id = '00000000-0000-0000-0000-0000000000c2') is distinct from 'rls-test-b' then
+    raise exception 'FAIL: owner cannot set brain_key'; end if;
+  begin
+    update public.people set brain_key = 'RLS-TEST-A' where id = '00000000-0000-0000-0000-0000000000c2';
+    raise exception 'FAIL: two people share a brain_key';
+  exception when unique_violation then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select brain_key from public.people where id = '00000000-0000-0000-0000-0000000000c1') is distinct from 'rls-test-a' then
+    raise exception 'FAIL: crew cannot read own brain_key'; end if;
+  if exists (select 1 from public.people where brain_key = 'rls-test-b' or 'RlsTagB' = any(notion_aliases) or role_note = 'B note') then
+    raise exception 'FAIL: crew reads another person''s links'; end if;
+  update public.people set brain_key = 'hacked', notion_aliases = '{Hacked}', level = 'Owner'
+   where id = '00000000-0000-0000-0000-0000000000c1';
+  if exists (select 1 from public.people where id = '00000000-0000-0000-0000-0000000000c1'
+              and (brain_key = 'hacked' or 'Hacked' = any(notion_aliases) or level = 'Owner')) then
+    raise exception 'FAIL: crew changed their own brain_key / notion tags / level'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.people where brain_key in ('rls-test-a', 'rls-test-b')) <> 2 then
+    raise exception 'FAIL: partner cannot read brain keys'; end if;
+  update public.people set notion_aliases = '{PartnerEdit}' where id = '00000000-0000-0000-0000-0000000000c2';
+  if exists (select 1 from public.people where id = '00000000-0000-0000-0000-0000000000c2' and 'PartnerEdit' = any(notion_aliases)) then
+    raise exception 'FAIL: partner changed notion tags'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform brain_key from public.people limit 1;
+    raise exception 'FAIL: anon can read brain keys';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

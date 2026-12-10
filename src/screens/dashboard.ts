@@ -62,7 +62,7 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
 
   // Hours and pay: approve on the Pay tab.
   root.append(h('div', { class: 'section' }, h('h3', {}, 'Hours and pay'),
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, `${pending.length} entries waiting · ${money(owed)} approved, not paid`),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, `${pending.length} ${pending.length === 1 ? 'entry' : 'entries'} waiting · ${money(owed)} approved, not paid`),
       h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.go('pay')) as EventListener }, 'Open Pay'))));
 
   // Edits due

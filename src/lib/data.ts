@@ -244,7 +244,9 @@ export async function closeNeed(id: string): Promise<string | null> {
 // Call cb whenever any of these tables change (RLS applies to what's delivered).
 // Returns an unsubscribe function.
 export function onChanges(tables: string[], cb: () => void): () => void {
-  const ch = supabase.channel('crewhub-' + tables.join('-'));
+  // Unique name per call: two quick redraws (sign-in events) would otherwise get the same,
+  // already-subscribed channel back from supabase-js, and adding listeners to it throws.
+  const ch = supabase.channel('crewhub-' + tables.join('-') + '-' + Math.random().toString(36).slice(2, 8));
   for (const t of tables) ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb());
   ch.subscribe();
   return () => { void supabase.removeChannel(ch); };

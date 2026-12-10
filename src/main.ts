@@ -3,11 +3,14 @@ import './styles/app.css';
 import { configured } from './lib/supabase';
 import { getSession, loadMe, onAuthChange } from './lib/auth';
 import { loginScreen } from './screens/login';
-import { homeScreen, notInvitedScreen, setupMissingScreen } from './screens/home';
+import { notInvitedScreen, setupMissingScreen } from './screens/home';
+import { privacyScreen } from './screens/privacy';
+import { shell } from './screens/shell';
 
 const app = document.getElementById('app')!;
 
 function show(el: HTMLElement): void {
+  app.classList.remove('wide');
   app.replaceChildren(el);
 }
 
@@ -21,13 +24,16 @@ function notInvitedFromRedirect(): boolean {
 }
 
 async function render(): Promise<void> {
+  // Public page, no sign-in needed (linked from Google's sign-in screen).
+  if (window.location.pathname === '/privacy') return show(privacyScreen());
   if (!configured) return show(setupMissingScreen());
   if (notInvitedFromRedirect()) return show(notInvitedScreen(undefined));
   const session = await getSession();
   if (!session) return show(loginScreen());
   const me = await loadMe();
   if (!me) return show(notInvitedScreen(session.user.email));
-  show(homeScreen(me));
+  app.classList.add('wide');
+  await shell(me, app);
 }
 
 onAuthChange(() => { void render(); });

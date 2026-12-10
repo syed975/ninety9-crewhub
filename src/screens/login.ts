@@ -40,5 +40,6 @@ export function loginScreen(): HTMLElement {
     h('div', { class: 'or' }, h('span', {}, 'or')),
     form,
     msg,
+    h('p', { class: 'foot' }, h('a', { href: '/privacy' }, 'Privacy')),
   );
 }

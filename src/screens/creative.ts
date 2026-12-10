@@ -13,6 +13,7 @@ import {
 } from '../lib/hub';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
+import { needsYou, plural } from './needs';
 import { when } from './tickets';
 
 const STEPS = ['Not started', 'In progress', 'In review', 'Delivered'];
@@ -108,14 +109,17 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
   const openItems = items.filter((d) => d.step !== 'Delivered');
   const doneItems = items.filter((d) => d.step === 'Delivered').slice(0, 10);
 
+  // Needs you: edits due in 3 days (or late), deliverables back for revisions, open creative requests.
+  const soon = queue.filter((e) => e.due && e.due <= addDays(t0, 3));
+  const revisions = openItems.filter((d) => d.step === 'Revisions');
   return h('div', {},
-    h('h2', {}, 'Creative'),
-    h('div', { class: 'stats' },
-      h('div', { class: 'stat' }, h('b', {}, String(queue.length)), h('span', {}, 'edits in the queue')),
-      h('div', { class: 'stat' }, h('b', {}, String(openItems.length)), h('span', {}, 'deliverables open')),
-      h('div', { class: 'stat' }, h('b', {}, String(creativeNeeds.length)), h('span', {}, 'creative requests'))),
+    needsYou([
+      { n: soon.length, text: `${plural(soon.length, 'edit')} due in the next 3 days`, go: () => ctx.go('creative', 'queue') },
+      { n: revisions.length, text: `${plural(revisions.length, 'deliverable')} in revisions`, go: () => ctx.go('creative', 'deliverables') },
+      { n: creativeNeeds.length, text: `creative ${plural(creativeNeeds.length, 'request')} open`, go: () => ctx.go('creative', 'requests') },
+    ]),
 
-    h('div', { class: 'section' }, h('h3', {}, 'Edit queue'),
+    h('div', { class: 'section', id: 'sec-queue' }, h('h3', {}, `Edit queue (${queue.length})`),
       queue.length ? h('div', { class: 'list' }, ...queue.map(editRow)) : h('p', { class: 'empty' }, 'No edits in progress.')),
 
     h('div', { class: 'section' }, h('h3', {}, 'Crew workload, next 14 days (hours)'),
@@ -133,10 +137,10 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
         h('span', { class: s.status === 'tentative' ? 'chip' : 'chip on' }, s.status === 'tentative' ? 'Quoted' : 'Confirmed'))))
         : h('p', { class: 'empty' }, 'No shoots in the next 30 days.')),
 
-    h('div', { class: 'section' }, h('h3', {}, 'Creative requests'),
+    h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, 'Creative requests'),
       creativeNeeds.length ? h('div', { class: 'list' }, ...creativeNeeds.map(needRow)) : h('p', { class: 'empty' }, 'No open creative requests.')),
 
-    h('div', { class: 'section' }, h('h3', {}, 'Deliverables'),
+    h('div', { class: 'section', id: 'sec-deliverables' }, h('h3', {}, `Deliverables (${openItems.length} open)`),
       openItems.length ? h('div', { class: 'list' }, ...openItems.map(delivRow)) : h('p', { class: 'empty' }, 'Nothing open.'),
       addForm,
       doneItems.length ? h('div', { class: 'list mt10' }, h('h3', {}, 'Delivered'), ...doneItems.map(delivRow)) : null),

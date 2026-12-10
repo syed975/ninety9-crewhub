@@ -1,0 +1,39 @@
+# Free preview deploy for pull requests. Builds the PR in GitHub Actions and publishes it
+# as a Netlify draft deploy on ONE fixed address: https://preview--ninety9-crewhub.netlify.app
+# (one address so it can be allow-listed once in Supabase Auth redirect URLs).
+# The newest PR push wins that address. Never --prod: production only deploys from main (deploy.yml).
+# Draft deploys don't use Netlify build credits. The build reads the site's deploy-preview
+# environment variables (staging Supabase), not anything in this repo.
+name: preview
+on:
+  pull_request:
+    paths: ['src/**', 'public/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'netlify.toml']
+concurrency: { group: preview, cancel-in-progress: true }
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  preview:
+    # Same repo only: PRs from forks never get the Netlify token.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: 05d5336d-cfcb-44fe-8fd7-a54cbc7787d7   # ninety9-crewhub only. Never the main website.
+      URL: https://preview--ninety9-crewhub.netlify.app
+      SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx --yes netlify-cli@latest build --context deploy-preview
+      - run: npx --yes netlify-cli@latest deploy --dir dist --alias preview --message "PR #${{ github.event.pull_request.number }} @ ${SHA::7}"
+      - name: Comment the preview link on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          body="Preview: $URL (this PR, commit ${SHA::7}). Uses staging data. The preview address is shared: the latest PR push is what it shows."
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --body "$body" 2>/dev/null \
+            || gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$body"

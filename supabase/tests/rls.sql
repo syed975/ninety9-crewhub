@@ -267,6 +267,9 @@ begin
   if (select count(*) from public.modules) = 0 then raise exception 'FAIL: crew cannot read modules'; end if;
   update public.modules set enabled = false, roles = '{crew}' where key = 'pay';
   if exists (select 1 from public.modules where key = 'pay' and (not enabled or roles = '{crew}')) then raise exception 'FAIL: crew changed a module'; end if;
+  -- 0019: crew can't move a tab into their bottom bar either (config is owner-only too).
+  update public.modules set config = config || '{"primary":{"crew":1}}' where key = 'pay';
+  if exists (select 1 from public.modules where key = 'pay' and config->'primary' ? 'crew') then raise exception 'FAIL: crew changed a bottom bar slot'; end if;
   begin
     insert into public.modules (key, label) values ('crewmod', 'Crew module');
     raise exception 'FAIL: crew added a module';
@@ -376,6 +379,7 @@ do $$
 begin
   update public.modules set enabled = true where key = 'sales';
   if not exists (select 1 from public.modules where key = 'sales' and enabled) then raise exception 'FAIL: owner cannot toggle a module'; end if;
+  if not exists (select 1 from public.modules where key = 'dash' and config->'primary'->>'owner' = '1' and config->>'group' = 'Admin') then raise exception 'FAIL: 0019 bottom bar slots missing'; end if;
   if not exists (select 1 from public.crew_workload(14) where name = 'Test Owner') then raise exception 'FAIL: owner workload misses own row'; end if;
   if not exists (select 1 from public.hours where person_id = '00000000-0000-0000-0000-0000000000c1') then raise exception 'FAIL: owner cannot open crew pages'; end if;
   update public.settings set partner_money = true where id = 1;

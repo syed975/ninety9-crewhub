@@ -83,7 +83,7 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   return h('div', {},
     h('h2', {}, 'Crew hub'),
 
-    h('div', { class: 'section' }, h('h3', {}, `Approvals (${claims.length})`),
+    h('div', { class: 'section', id: 'sec-approvals' }, h('h3', {}, `Approvals (${claims.length})`),
       claims.length ? h('div', { class: 'list' }, ...claims.map(claimRow)) : h('p', { class: 'empty' }, 'No name claims waiting.'),
       fold('Not signed up yet', notSignedUp, (p) => (p.email || p.phone ? 'Invited, not signed in yet' : 'Name not claimed yet')),
       fold('Signed in, setup not done', noSetup, () => 'Setup not done'),
@@ -94,7 +94,7 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
         h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, p.role)), openBtn(p.id))))
         : h('p', { class: 'empty' }, 'No crew yet.')),
 
-    h('div', { class: 'section' }, h('h3', {}, `Ask Zuhayr (${openNeeds.length})`),
+    h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, `Ask Zuhayr (${openNeeds.length})`),
       openNeeds.length ? h('div', { class: 'list' }, ...openNeeds.map(needRow)) : h('p', { class: 'empty' }, 'No open requests.'),
       answered.length ? h('div', { class: 'list mt8' }, ...answered.map((n) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body, n.reply ? h('div', { class: 'meta' }, 'Reply: ' + n.reply) : null),

@@ -7,8 +7,11 @@ export interface Ctx {
   me: Person;
   /** Redraw the open tab, optionally with a status line ("Saved."). */
   refresh: (msg?: string) => void;
-  /** Switch to another tab by module key, e.g. go('pay'). */
-  go: (key: string) => void;
+  /** Switch to another tab by module key, e.g. go('pay'). `section` scrolls to the element
+   *  with id "sec-<section>" on that screen (and opens it if it's a folded <details>). */
+  go: (key: string, section?: string) => void;
+  /** Leave a team page and go back to the tab it was opened from. */
+  back: () => void;
   /** Open someone's team page (owner/partner). RLS decides what actually loads. */
   openPerson: (personId: string) => void;
   /** Me tab: reopen the setup steps / the install guide. */
@@ -20,8 +23,15 @@ export interface Ctx {
   row?: ModuleRow;
 }
 
+/** Bottom bar roles: the three database roles plus "editor" (crew who only edit or design). */
+export type NavRole = Person['role'] | 'editor';
+
 export interface ModuleDef {
   label: string;
+  /** Group in the More sheet and the laptop sidebar. The modules row's config.group wins. */
+  group?: string;
+  /** Bottom bar slot (1-4) per role. The modules row's config.primary wins (0019). */
+  primary?: Partial<Record<NavRole, number>>;
   /** Who sees the tab when the modules table has no row for it. */
   roles: Person['role'][];
   sort: number;

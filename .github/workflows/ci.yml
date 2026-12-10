@@ -1,0 +1,22 @@
+# Typecheck + build on every push and pull request. Free (GitHub Actions minutes).
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck + build
+        env:
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_ANON_KEY: dummy
+        run: bash scripts/test.sh
+      - name: Check scripts parse
+        run: for f in scripts/*.mjs; do node --check "$f"; done

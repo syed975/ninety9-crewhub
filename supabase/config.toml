@@ -1,0 +1,17 @@
+# Supabase CLI config, used by .github/workflows/functions.yml to deploy Edge Functions.
+# project_id is set per deploy with --project-ref (staging, then prod).
+project_id = "crewhub"
+
+# Functions are JWT-protected by default. These receive calls from outside
+# (Slack, Notion, calendar apps, the health check) and verify requests themselves.
+[functions.health]
+verify_jwt = false
+
+[functions.slack-actions]
+verify_jwt = false
+
+[functions.notion-webhook]
+verify_jwt = false
+
+[functions.calendar]
+verify_jwt = false

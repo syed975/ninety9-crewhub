@@ -1,0 +1,47 @@
+# Nightly backup of the PROD database to the private repo syed975/ninety9-crewhub-backups.
+# 3:17 AM Central (09:17 UTC; 08:17 in summer CDT is fine). Keeps the newest 30 dumps.
+# Needs SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, BRAIN_TOKEN (has write access to the backups repo).
+name: backup
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+concurrency: backup
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Link prod project
+        run: supabase link --project-ref oghbznqrrsslqutkgsaz -p "$SUPABASE_DB_PASSWORD"
+      - name: Dump schema + data
+        run: |
+          set -euo pipefail
+          supabase db dump --linked -p "$SUPABASE_DB_PASSWORD" -f schema.sql
+          supabase db dump --linked -p "$SUPABASE_DB_PASSWORD" --data-only -f data.sql
+          DAY=$(TZ=America/Chicago date +%F)
+          cat schema.sql data.sql | gzip -9 > "dump-$DAY.sql.gz"
+          echo "DAY=$DAY" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: syed975/ninety9-crewhub-backups
+          token: ${{ secrets.BRAIN_TOKEN }}
+          path: backups
+      - name: Commit dump, keep newest 30
+        run: |
+          set -euo pipefail
+          mkdir -p backups/dumps
+          mv "dump-$DAY.sql.gz" "backups/dumps/$DAY.sql.gz"
+          cd backups
+          ls -1 dumps/*.sql.gz | sort -r | tail -n +31 | xargs -r git rm -q --
+          git config user.name "CrewHub backup"
+          git config user.email "noreply@anthropic.com"
+          git add dumps
+          git commit -q -m "Backup $DAY" || echo "Nothing new"
+          git push

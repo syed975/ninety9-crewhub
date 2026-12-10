@@ -1,0 +1,37 @@
+# Nightly CrewHub digest into the brain: Logs/crewhub/<date>.md. Counts only, no pay or prices.
+# 10:37 PM Central (04:37 UTC). Needs SUPABASE_ACCESS_TOKEN and BRAIN_TOKEN.
+name: brain-digest
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+concurrency: brain-digest
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/checkout@v4
+        with:
+          repository: syed975/ninety9-brain
+          token: ${{ secrets.BRAIN_TOKEN }}
+          path: brain
+          fetch-depth: 1
+      - name: Write digest
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          BRAIN_DIR: brain
+        run: node scripts/brain-digest.mjs
+      - name: Commit to the brain
+        run: |
+          set -euo pipefail
+          cd brain
+          git config user.name "CrewHub digest"
+          git config user.email "noreply@anthropic.com"
+          git add Logs/crewhub
+          git commit -q -m "CrewHub nightly digest" || { echo "Nothing new"; exit 0; }
+          git pull --rebase -q || git pull --rebase -q --depth=50
+          git push

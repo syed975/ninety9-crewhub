@@ -1,0 +1,25 @@
+# Applies new SQL migrations: staging first, RLS test, then prod, RLS test.
+# See scripts/apply-migrations.mjs. Needs secret SUPABASE_ACCESS_TOKEN.
+name: migrate
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/migrations/**', 'supabase/tests/rls.sql', 'scripts/apply-migrations.mjs']
+  workflow_dispatch:
+concurrency: migrate
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Staging, then RLS test
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/apply-migrations.mjs --only staging
+      - name: Prod, then RLS test
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/apply-migrations.mjs --only prod

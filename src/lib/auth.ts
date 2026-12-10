@@ -1,6 +1,6 @@
-// Sign-in helpers. CrewHub is invite-only: anyone can authenticate with Google or an
-// email link, but only people Zuhayr added (an active row in `people`) get past the
-// "not invited" screen, and the database enforces the same rule with RLS.
+// Sign-in helpers. Anyone can create a login with Google or an email link (0012), but a
+// login only sees data once it's linked to an active row in `people`: automatically when
+// the email matches, otherwise by claiming a name that Zuhayr approves. RLS enforces it.
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { clearOffline, remember } from './offline';
@@ -20,15 +20,11 @@ const redirectTo = () => window.location.origin + '/';
 export async function sendEmailLink(email: string): Promise<string | null> {
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    // The database refuses to create an account for any email that isn't on the
-    // active people list (trigger crewhub_gate_new_auth_user), so this is safe.
+    // Open sign-in: an unlinked login sees nothing until it's linked (RLS).
     options: { emailRedirectTo: redirectTo(), shouldCreateUser: true },
   });
   if (!error) return null;
-  // The gate surfaces as "Database error saving new user" (or our CREWHUB_NOT_INVITED code).
-  if (/database error saving new user|crewhub_not_invited|signups? not allowed/i.test(error.message)) {
-    return "That email isn't on the crew list yet. Ask Zuhayr to add you.";
-  }
+  if (/signups? not allowed/i.test(error.message)) return 'New sign-ups are turned off. Ask Zuhayr.';
   return error.message;
 }
 

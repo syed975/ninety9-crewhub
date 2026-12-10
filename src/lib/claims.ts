@@ -1,0 +1,78 @@
+// Name claims and Slack linking (0012).
+// A new login that isn't linked to a person picks their name; Zuhayr approves it.
+// Every rule (who can claim what, owner-only approval, limits) is enforced in Postgres.
+import { supabase } from './supabase';
+
+export interface MyClaim { status: 'linked' | 'off' | 'none' | 'pending' | 'rejected' | 'cancelled' | 'approved'; name: string | null; tries_left: number }
+export interface Claim { id: string; person_id: string; email: string | null; created_at: string }
+
+// Error codes raised by the database, in plain words.
+const WORDS: Record<string, string> = {
+  NAME_TAKEN: 'That name is already taken. Pick another or ask Zuhayr.',
+  CLAIM_PENDING: 'You already picked a name. Wait for Zuhayr or cancel it first.',
+  TOO_MANY_CLAIMS: 'Too many tries. Ask Zuhayr to add you.',
+  ALREADY_LINKED: 'This login is already linked to someone.',
+  CLAIM_GONE: 'Already decided.',
+  NOT_ALLOWED: 'Only Zuhayr can do that.',
+};
+const fail = (e: { message: string } | null) => {
+  if (!e) return null;
+  const code = Object.keys(WORDS).find((k) => e.message.includes(k));
+  return code ? WORDS[code] : e.message;
+};
+
+export async function myClaim(): Promise<MyClaim | null> {
+  const { data, error } = await supabase.rpc('my_claim');
+  if (error) return null;
+  return ((Array.isArray(data) ? data[0] : data) as MyClaim) ?? null;
+}
+
+export async function unclaimedNames(): Promise<{ id: string; name: string }[]> {
+  const { data } = await supabase.rpc('unclaimed_names');
+  return (data as { id: string; name: string }[]) ?? [];
+}
+
+export async function claimName(personId: string): Promise<string | null> {
+  const { error } = await supabase.rpc('claim_name', { person: personId });
+  return fail(error);
+}
+
+export async function cancelClaim(): Promise<string | null> {
+  const { error } = await supabase.rpc('cancel_my_claim');
+  return fail(error);
+}
+
+// Owner: claims waiting for a decision (RLS: owner reads all, others only their own).
+export async function pendingClaims(): Promise<Claim[]> {
+  const { data } = await supabase.from('name_claims').select('id, person_id, email, created_at')
+    .eq('status', 'pending').order('created_at');
+  return (data as Claim[]) ?? [];
+}
+
+export async function decideClaim(id: string, approve: boolean): Promise<string | null> {
+  const { error } = await supabase.rpc('decide_claim', { claim: id, approve });
+  return fail(error);
+}
+
+// Live: call cb when the signed-in login's own claim changes (approved / rejected).
+export function onMyClaim(cb: () => void): () => void {
+  const ch = supabase.channel('claim-' + Math.random().toString(36).slice(2, 8))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'name_claims' }, () => cb())
+    .subscribe();
+  return () => { void supabase.removeChannel(ch); };
+}
+
+// ---------------------------------------------------------------- Slack
+
+export async function mySlackId(personId: string): Promise<string | null> {
+  const { data } = await supabase.from('people').select('slack_id').eq('id', personId).maybeSingle();
+  return (data?.slack_id as string | null) ?? null;
+}
+
+export async function linkSlack(code: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('link_slack', { link_code: code });
+  if (error) return error.message;
+  if (data === 'linked') return null;
+  if (data === 'too_many') return 'Too many wrong codes. Try again in an hour.';
+  return 'That code is wrong or expired. Tap Grab in Slack again for a new one.';
+}

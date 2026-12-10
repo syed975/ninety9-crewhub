@@ -6,6 +6,8 @@
 //   grab_shoot       → shoot part only
 //   grab_edit        → edit (or design) part only
 // The grab itself is grab_ticket_as() in Postgres, so two people clicking at once can't both win.
+// A Slack user CrewHub doesn't know (no slack_id, no matching email) gets a 6-character code
+// to enter on CrewHub → Me → Link Slack (0012: new_slack_link_code / link_slack).
 import { admin, json } from '../_shared/db.ts';
 import { slack, takenBlocks, verifySlack } from '../_shared/slack.ts';
 
@@ -49,7 +51,10 @@ Deno.serve(async (req) => {
 
   const person = await personFor(payload.user.id);
   if (!person) {
-    await ephemeral(payload.response_url, "Your Slack account isn't linked to CrewHub yet. Ask Zuhayr to add your email.");
+    const { data: code, error } = await admin().rpc('new_slack_link_code', { slack_user: payload.user.id });
+    await ephemeral(payload.response_url, error || !code
+      ? "Your Slack isn't linked to CrewHub yet. Ask Zuhayr."
+      : `Your Slack isn't linked to CrewHub yet. Your code: ${code}\nOpen CrewHub → Me → Link Slack and enter this code. It works for 30 minutes. Then tap Grab again.`);
     return new Response('', { status: 200 });
   }
 

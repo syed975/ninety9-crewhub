@@ -71,16 +71,20 @@ insert into public.deliverables (id, client, project, type, holder_id) values
 insert into public.needs (id, person_id, kind, body) values
   ('00000000-0000-0000-0000-0000000000a9', '00000000-0000-0000-0000-0000000000c1', 'Edit help', 'Need the LUT');
 
--- 1. A stranger cannot get an auth account.
+-- 1. Open sign-in (0012): a stranger gets a login, but it isn't linked to anyone.
+-- Two crew rows with no email (names only), for the claim tests in section 6.
+insert into public.people (id, name, role) values
+  ('00000000-0000-0000-0000-0000000000c3', 'Test Nameonly',  'crew'),
+  ('00000000-0000-0000-0000-0000000000c4', 'Test Nameonly2', 'crew');
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-0000-0000-00000000eeee', 'rls-stranger@example.test',  'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-00000000ffff', 'rls-stranger2@example.test', 'authenticated', 'authenticated');
 do $$
 begin
-  begin
-    insert into auth.users (id, email, aud, role)
-    values (gen_random_uuid(), 'stranger@example.test', 'authenticated', 'authenticated');
-    raise exception 'FAIL: a non-invited email got an auth account';
-  exception when others then
-    if sqlerrm not like '%CREWHUB_NOT_INVITED%' then raise; end if;
-  end;
+  if exists (select 1 from public.people where auth_user_id in
+             ('00000000-0000-0000-0000-00000000eeee', '00000000-0000-0000-0000-00000000ffff')) then
+    raise exception 'FAIL: a stranger login got linked to a person';
+  end if;
 end $$;
 
 -- 2. Crew A: sees only their own people row, no pay rates, no audit log, no settings.
@@ -443,6 +447,213 @@ begin
     raise exception 'FAIL: anon can call crew_workload';
   exception when insufficient_privilege then null;
   end;
+end $$;
+
+-- 6. Open sign-in and name claims (0012).
+-- 6a. An unlinked login (stranger) reads NOTHING from any table, real prod data included.
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000eeee","email":"rls-stranger@example.test","role":"authenticated"}', true);
+do $$
+declare t text; n bigint; s record;
+begin
+  for t in select tablename from pg_tables where schemaname = 'public' order by tablename loop
+    begin
+      execute format('select count(*) from public.%I', t) into n;
+      if n <> 0 then raise exception 'FAIL: unlinked login reads % row(s) of %', n, t; end if;
+    exception when insufficient_privilege then null; -- no grant at all: also fine
+    end;
+  end loop;
+  if (select count(*) from public.current_person()) <> 0 then raise exception 'FAIL: current_person() returns a row for an unlinked login'; end if;
+  if (select count(*) from public.team_board()) <> 0 then raise exception 'FAIL: unlinked login reads team_board'; end if;
+  if (select count(*) from public.gear_board()) <> 0 then raise exception 'FAIL: unlinked login reads gear_board'; end if;
+  if (select count(*) from public.team_schedule(60)) <> 0 then raise exception 'FAIL: unlinked login reads team_schedule'; end if;
+  if (select count(*) from public.team_list()) <> 0 then raise exception 'FAIL: unlinked login reads team_list'; end if;
+  if (select count(*) from public.crew_workload(60)) <> 0 then raise exception 'FAIL: unlinked login reads crew_workload'; end if;
+  select * into s from public.my_pay_summary();
+  if s.hours_total <> 0 or s.rate is not null then raise exception 'FAIL: unlinked login reads pay'; end if;
+  if public.is_owner() or public.is_partner() or public.my_person_id() is not null then raise exception 'FAIL: unlinked login has a role'; end if;
+  begin
+    perform public.grab_ticket('00000000-0000-0000-0000-0000000000f3', false);
+    raise exception 'FAIL: unlinked login grabbed a ticket';
+  exception when others then if sqlerrm not like '%NOT_INVITED%' then raise; end if;
+  end;
+  begin
+    insert into public.needs (person_id, kind, body) values ('00000000-0000-0000-0000-0000000000c3', 'Other', 'hi');
+    raise exception 'FAIL: unlinked login wrote a request';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.link_slack('ABCDEF');
+    raise exception 'FAIL: unlinked login called link_slack';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 6b. The stranger sees unclaimed names (names only) and claims one; can't claim owner,
+-- partner or linked rows; can't write claims directly or approve them.
+do $$
+declare cid uuid; mc record;
+begin
+  if exists (select 1 from information_schema.routines r join information_schema.parameters p on p.specific_name = r.specific_name
+              where r.routine_schema = 'public' and r.routine_name = 'unclaimed_names' and p.parameter_mode = 'OUT'
+                and p.parameter_name not in ('id', 'name')) then
+    raise exception 'FAIL: unclaimed_names returns more than id and name'; end if;
+  if not exists (select 1 from public.unclaimed_names() where id = '00000000-0000-0000-0000-0000000000c3') then
+    raise exception 'FAIL: unclaimed_names misses a name-only crew row'; end if;
+  if exists (select 1 from public.unclaimed_names() where id in ('00000000-0000-0000-0000-0000000000a1',
+             '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c1')) then
+    raise exception 'FAIL: unclaimed_names lists owner, partner or a linked person'; end if;
+  foreach cid in array array['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b1',
+                             '00000000-0000-0000-0000-0000000000c1']::uuid[] loop
+    begin
+      perform public.claim_name(cid);
+      raise exception 'FAIL: claimed owner/partner/linked row %', cid;
+    exception when others then if sqlerrm not like '%NAME_TAKEN%' then raise; end if;
+    end;
+  end loop;
+  begin
+    insert into public.name_claims (auth_user_id, person_id) values ('00000000-0000-0000-0000-00000000eeee', '00000000-0000-0000-0000-0000000000c3');
+    raise exception 'FAIL: unlinked login inserted a claim directly';
+  exception when insufficient_privilege then null;
+  end;
+  perform public.claim_name('00000000-0000-0000-0000-0000000000c3');
+  begin
+    perform public.claim_name('00000000-0000-0000-0000-0000000000c4');
+    raise exception 'FAIL: two pending claims for one login';
+  exception when others then if sqlerrm not like '%CLAIM_PENDING%' then raise; end if;
+  end;
+  select * into mc from public.my_claim();
+  if mc.status <> 'pending' or mc.name <> 'Test Nameonly' or mc.tries_left <> 2 then
+    raise exception 'FAIL: my_claim wrong (% % %)', mc.status, mc.name, mc.tries_left; end if;
+  if (select count(*) from public.name_claims) <> 1 then raise exception 'FAIL: claimant should read exactly their own claim'; end if;
+  begin
+    update public.name_claims set status = 'approved';
+    raise exception 'FAIL: claimant approved their own claim';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.decide_claim((select id from public.name_claims limit 1), true);
+    raise exception 'FAIL: claimant called decide_claim';
+  exception when insufficient_privilege then null;
+  end;
+  -- still nothing readable while pending
+  if (select count(*) from public.people) <> 0 then raise exception 'FAIL: pending claimant reads people'; end if;
+end $$;
+
+-- 6c. Stranger 2: competes for the same name, and hits the 3-claim limit on another.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000ffff","email":"rls-stranger2@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.name_claims where auth_user_id <> auth.uid()) then raise exception 'FAIL: login reads someone else''s claim'; end if;
+  perform public.claim_name('00000000-0000-0000-0000-0000000000c4'); perform public.cancel_my_claim();
+  perform public.claim_name('00000000-0000-0000-0000-0000000000c4'); perform public.cancel_my_claim();
+  perform public.claim_name('00000000-0000-0000-0000-0000000000c3'); -- 3rd claim: pending, same name as stranger 1
+  perform public.cancel_my_claim();
+  begin
+    perform public.claim_name('00000000-0000-0000-0000-0000000000c4');
+    raise exception 'FAIL: a 4th claim was allowed';
+  exception when others then if sqlerrm not like '%TOO_MANY_CLAIMS%' then raise; end if;
+  end;
+  if (select tries_left from public.my_claim()) <> 0 then raise exception 'FAIL: tries_left should be 0'; end if;
+end $$;
+
+-- 6d. Crew and partner can't approve claims or see them.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.name_claims) <> 0 then raise exception 'FAIL: crew reads name claims'; end if;
+  begin
+    perform public.decide_claim((select id from public.name_claims limit 1), true);
+    raise exception 'FAIL: crew approved a claim';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.new_slack_link_code('UCREW');
+    raise exception 'FAIL: crew can make Slack link codes';
+  exception when insufficient_privilege then null;
+  end;
+  if (select count(*) from public.slack_link_codes) <> 0 then raise exception 'FAIL: crew reads slack_link_codes'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.name_claims) <> 0 then raise exception 'FAIL: partner reads name claims'; end if;
+  begin
+    perform public.decide_claim('00000000-0000-0000-0000-000000000000', true);
+    raise exception 'FAIL: partner approved a claim';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 6e. Owner approves stranger 1: the login is linked, the email filled in, audited.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare cid uuid;
+begin
+  select id into cid from public.name_claims
+   where auth_user_id = '00000000-0000-0000-0000-00000000eeee' and status = 'pending';
+  if cid is null then raise exception 'FAIL: owner cannot see the pending claim'; end if;
+  perform public.decide_claim(cid, true);
+  if not exists (select 1 from public.people where id = '00000000-0000-0000-0000-0000000000c3'
+                  and auth_user_id = '00000000-0000-0000-0000-00000000eeee' and email = 'rls-stranger@example.test') then
+    raise exception 'FAIL: approve did not link the login and email'; end if;
+  if not exists (select 1 from public.audit_log where table_name = 'name_claims' and row_id = cid::text and action = 'UPDATE') then
+    raise exception 'FAIL: claim approval not audited'; end if;
+  begin
+    perform public.decide_claim(cid, true);
+    raise exception 'FAIL: approved the same claim twice';
+  exception when others then if sqlerrm not like '%CLAIM_GONE%' then raise; end if;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000eeee","email":"rls-stranger@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.current_person() where id = '00000000-0000-0000-0000-0000000000c3') <> 1 then
+    raise exception 'FAIL: approved login is not linked'; end if;
+  if exists (select 1 from public.unclaimed_names() where id = '00000000-0000-0000-0000-0000000000c3') then
+    raise exception 'FAIL: a claimed name is still listed'; end if;
+  if (select count(*) from public.people) <> 1 then raise exception 'FAIL: newly linked crew reads other people'; end if;
+end $$;
+
+-- 6f. Slack link codes: made by the server, link only the caller, once, before they expire.
+reset role;
+set local role service_role;
+create temp table _codes (k text, code text) on commit drop;
+grant all on _codes to authenticated;
+insert into _codes values ('a', public.new_slack_link_code('URLSTEST1'));
+insert into _codes values ('old', public.new_slack_link_code('URLSTEST2'));
+reset role;
+update public.slack_link_codes set expires_at = now() - interval '1 minute' where slack_user_id = 'URLSTEST2';
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.link_slack('ZZZZZZ') <> 'bad_code' then raise exception 'FAIL: wrong Slack code accepted'; end if;
+  if public.link_slack((select code from _codes where k = 'old')) <> 'bad_code' then raise exception 'FAIL: expired Slack code accepted'; end if;
+  if public.link_slack(lower((select code from _codes where k = 'a'))) <> 'linked' then raise exception 'FAIL: good Slack code refused'; end if;
+  if (select slack_id from public.people where id = '00000000-0000-0000-0000-0000000000c1') <> 'URLSTEST1' then
+    raise exception 'FAIL: link_slack did not set the caller''s slack_id'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.link_slack((select code from _codes where k = 'a')) <> 'bad_code' then raise exception 'FAIL: a used Slack code worked twice'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.people where slack_id = 'URLSTEST1') <> 1
+     or (select slack_id from public.people where id = '00000000-0000-0000-0000-0000000000c2') is not null then
+    raise exception 'FAIL: link_slack touched someone other than the caller'; end if;
 end $$;
 
 reset role;

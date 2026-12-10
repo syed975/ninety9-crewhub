@@ -94,3 +94,6 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data)
+
+### Deploys
+`deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`; there are no Netlify preview links.

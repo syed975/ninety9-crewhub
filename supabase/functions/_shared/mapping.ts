@@ -124,6 +124,7 @@ export function matchCrew(crewNames: string[], people: PersonLite[]): PersonLite
 /**
  * What tickets should exist for this shoot. Rules (Rules.md "One master calendar"):
  *  - no crew in Notion → one OPEN shoot part (+ one open edit part if it has editing)
+ *  - crew named in Notion who aren't CrewHub people yet → crewed: no open shoot part
  *  - crew in Notion    → one shoot part per crew member, already theirs; the edit part
  *                        (if any) stays open for anyone to grab
  *  - Notion wins for facts (date, time, place, title); the app wins for grabs and status:
@@ -158,12 +159,18 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
       if (shootParts.some((t) => t.person_id === person.id)) continue; // already theirs
       const reuse = openShoot.shift();
       if (reuse) {
-        plan.update.push({ id: reuse.id, fields: { status: 'grabbed', person_id: person.id, grabbed_at: new Date().toISOString() } });
+        // Assigned from Notion, so there's no grab to announce in #tickets.
+        const now = new Date().toISOString();
+        plan.update.push({ id: reuse.id, fields: { status: 'grabbed', person_id: person.id, grabbed_at: now, grab_announced_at: now } });
       } else {
         plan.create.push({ part: 'shoot', ...facts, due: null, est_hours: f.hours, status: 'grabbed', person_id: person.id });
       }
       plan.assignedPeople.push(person.id);
     }
+  } else if (f.crewNames.length) {
+    // Crew named in Notion but not (yet) a CrewHub person, e.g. before they sign in:
+    // the shoot is crewed. No open shoot part; close one left from before.
+    plan.cancel.push(...openShoot.map((t) => t.id));
   } else if (!shootParts.length) {
     plan.create.push({ part: 'shoot', ...facts, due: null, est_hours: f.hours, status: 'open', person_id: null });
   }
@@ -176,6 +183,7 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
 
   // Keep facts in sync on every ticket we already have (Notion wins for facts).
   for (const t of live) {
+    if (plan.cancel.includes(t.id)) continue;
     const want: Record<string, unknown> = {
       title: t.part === 'shoot' ? f.title : editTitle,
       day: f.day, start_time: f.startTime, end_time: f.endTime, place: f.place,
@@ -227,4 +235,33 @@ export function postable(parts: { part: string; day: string | null; due: string 
   const shoot = parts.find((p) => p.part === 'shoot');
   if (shoot) return !!shoot.day && shoot.day >= today;
   return parts.every((p) => !p.due || p.due >= today);
+}
+
+/**
+ * The #tickets posting rule (Zuhayr, 12/10). A job tied to a Notion shoot is posted only if
+ * the shoot is booked (not Tentative/Cancelled/Done), dated today or later, and has NO crew
+ * in Notion (a Notion Crew name counts even before that person signs in).
+ * notion_crew is null until the shoot has been synced with this rule: unknown → don't post.
+ * Jobs without a shoot (CrewHub Inbox tickets) keep the plain postable() rule.
+ */
+export function shouldPost(
+  shoot: { status: string; notion_crew: string[] | null } | null,
+  parts: { part: string; day: string | null; due: string | null }[],
+  today: string,
+): boolean {
+  if (!parts.length || !postable(parts, today)) return false;
+  if (!shoot) return true;
+  return shoot.status === 'scheduled' && Array.isArray(shoot.notion_crew) && shoot.notion_crew.length === 0;
+}
+
+/**
+ * Recurring series (e.g. Elevation sessions) get at most one #tickets post per week.
+ * Key = title without dates/numbers + the Monday of the shoot's week.
+ */
+export function seriesKey(title: string, day: string | null): string | null {
+  if (!day) return null;
+  const name = title.replace(/ – edit$/, '').toLowerCase().replace(/[0-9]+/g, ' ').replace(/[^a-z]+/g, ' ').trim();
+  const d = new Date(day + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); // back to Monday
+  return `${name}|${d.toISOString().slice(0, 10)}`;
 }

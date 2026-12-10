@@ -9,7 +9,7 @@
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { admin, logSync } from './db.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
-import { crewhubSummary, matchCrew, planTickets, postable, PRIVATE_SOURCE, publicTitle, shootFacts, SHOOT_PROPS, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
 
@@ -42,8 +42,13 @@ async function clientId(notionIds: string[]): Promise<string | null> {
 
 // ---------------------------------------------------------------- one Shoot page
 
-export async function syncShootPage(page: NotionPage, people: Person[]): Promise<string> {
+/**
+ * quiet: true on a full re-sync (every Shoot page at once). Skips the "you're on / changed /
+ * cancelled" DMs so a re-sync doesn't send crew a pile of old news.
+ */
+export async function syncShootPage(page: NotionPage, people: Person[], quiet = false): Promise<string> {
   const db = admin();
+  const tell = (pid: string | null, text: string) => quiet ? Promise.resolve() : dmPerson(people, pid, text);
   const f = shootFacts(page);
   const client_id = await clientId(f.clientNotionIds);
   // Marketplace bookings (Thumbtack etc.) are private clients: crew see the job type only.
@@ -55,6 +60,7 @@ export async function syncShootPage(page: NotionPage, people: Person[]): Promise
     status: f.cancelled ? 'cancelled' : f.done ? 'done' : f.tentative ? 'tentative' : 'scheduled',
     // Hours + who Notion pencils in: owner/partner see these as "quoted" hours while Tentative.
     est_hours: f.hours, crew_ids: matchCrew(f.crewNames, people).map((p) => p.id),
+    notion_crew: f.crewNames, // names as typed in Notion; any name = crewed (posting rule, 0015)
     last_synced: new Date().toISOString(), notion_edited_at: f.editedAt,
   }, { onConflict: 'notion_id' }).select('id, slack_posted_at').single();
   if (shootErr) throw shootErr;
@@ -83,7 +89,7 @@ export async function syncShootPage(page: NotionPage, people: Person[]): Promise
     // Date/time/place changed on a ticket someone holds → tell them.
     const t = existing!.find((x) => x.id === u.id);
     if (t?.person_id && ['day', 'start_time', 'place'].some((k) => k in u.fields)) {
-      await dmPerson(people, t.person_id, `Shoot changed: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`);
+      await tell(t.person_id, `Shoot changed: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`);
     }
   }
   if (plan.cancel.length) {
@@ -91,15 +97,15 @@ export async function syncShootPage(page: NotionPage, people: Person[]): Promise
     if (error) throw error;
     for (const id of plan.cancel) {
       const t = existing!.find((x) => x.id === id);
-      if (t?.person_id) await dmPerson(people, t.person_id, `Cancelled: ${f.title}${f.day ? ' · ' + f.day : ''}. Nothing to do on this one`);
+      if (t?.person_id) await tell(t.person_id, `Cancelled: ${f.title}${f.day ? ' · ' + f.day : ''}. Nothing to do on this one`);
     }
   }
   for (const pid of plan.assignedPeople) {
-    await dmPerson(people, pid, `You're on: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}. It's on your CrewHub page`);
+    await tell(pid, `You're on: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}. It's on your CrewHub page`);
   }
 
   // "Booked" line in #shoots once a confirmed shoot has crew (no prices). Tentative stays quiet.
-  if (!f.cancelled && !f.tentative && !shoot.slack_posted_at) {
+  if (!quiet && !f.cancelled && !f.tentative && !shoot.slack_posted_at) {
     const { data: held } = await db.from('tickets').select('person_id').eq('shoot_id', shoot.id).eq('part', 'shoot')
       .in('status', ['grabbed', 'in_progress', 'done']).not('person_id', 'is', null);
     const crew = people.filter((p) => (held ?? []).some((t) => t.person_id === p.id));
@@ -212,18 +218,27 @@ export async function slackSweep(people: Person[]): Promise<string> {
   const db = admin();
   let posted = 0, announced = 0, reminded = 0;
 
-  // 1. New open tickets → one #tickets post per job, with Grab buttons.
+  // 1. New open tickets → one #tickets post per job, with Grab buttons, if the posting rule
+  //    allows it (shouldPost). A job is posted once (posted_at); a recurring series at most
+  //    once per week (seriesKey).
+  const today = centralToday();
   const { data: fresh } = await db.from('tickets').select('id, group_id').eq('status', 'open').eq('is_test', false).is('posted_at', null).limit(200);
   const groups = [...new Set((fresh ?? []).map((t) => t.group_id))];
+  const { data: onSlack } = await db.from('tickets').select('title, day').not('slack_ts', 'is', null);
+  const postedSeries = new Set((onSlack ?? []).map((t) => seriesKey(t.title, t.day)).filter(Boolean));
   for (const g of groups) {
-    const { data: all } = await db.from('tickets').select('id').eq('group_id', g).neq('status', 'cancelled');
+    const { data: all } = await db.from('tickets').select('id, shoot_id, title, day').eq('group_id', g).neq('status', 'cancelled');
     const parts = await ticketLites((all ?? []).map((t) => t.id));
     const open = parts.filter((p) => p.status === 'open');
-    if (!open.length || !postable(open, centralToday())) continue;
+    const shoot = await shootOf(all?.[0]?.shoot_id ?? null);
+    if (!shouldPost(shoot, open, today)) continue;
+    const key = all?.[0] ? seriesKey(all[0].title, all[0].day) : null;
+    if (key && postedSeries.has(key)) continue;
     const msg = ticketBlocks(open);
     const res = await post(CHANNELS.tickets, msg.text, msg.blocks);
     if (!res.ok) continue;
     await db.from('tickets').update({ slack_channel: res.channel, slack_ts: res.ts, posted_at: new Date().toISOString() }).eq('group_id', g);
+    if (key) postedSeries.add(key);
     posted++;
   }
 
@@ -270,37 +285,76 @@ export async function slackSweep(people: Person[]): Promise<string> {
 
 const centralToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
 
+/** The shoot a job belongs to (null for Inbox jobs). */
+async function shootOf(id: string | null): Promise<{ status: string; notion_crew: string[] | null } | null> {
+  if (!id) return null;
+  const { data } = await admin().from('shoots').select('status, notion_crew').eq('id', id).maybeSingle();
+  return data ?? { status: 'cancelled', notion_crew: null };
+}
+
 /**
- * One-time fix-up of #tickets posts already sent (bump CLEANUP_VERSION to run it again):
- * open jobs that are past or undated are taken down (and re-post themselves once dated),
- * every other post is redrawn with the current layout (private names removed).
+ * Every run: #tickets posts close themselves. A post whose job nobody has taken comes down
+ * (chat.delete) once it no longer passes the posting rule: shoot gone Tentative/Cancelled/
+ * past, crew added in Notion, or every part cancelled. Posts where someone took a part stay
+ * (they show "Taken"), unless every part is cancelled.
  */
-const CLEANUP_VERSION = '2026-12-10a';
-export async function slackCleanup(): Promise<string> {
+export async function slackTidy(): Promise<string> {
   const db = admin();
-  const { data: done } = await db.from('app_config').select('value').eq('key', 'slack_cleanup_version').maybeSingle();
-  if (done?.value === CLEANUP_VERSION) return 'cleanup: already done';
-  const { data: posted } = await db.from('tickets').select('group_id, slack_channel, slack_ts').not('slack_ts', 'is', null);
-  const groups = new Map<string, { channel: string; ts: string }>();
-  for (const t of posted ?? []) groups.set(t.group_id, { channel: t.slack_channel, ts: t.slack_ts });
-  let removed = 0, redrawn = 0;
+  const today = centralToday();
+  const { data: posted } = await db.from('tickets').select('group_id, shoot_id, slack_channel, slack_ts').not('slack_ts', 'is', null);
+  const groups = new Map<string, { channel: string; ts: string; shoot_id: string | null }>();
+  for (const t of posted ?? []) groups.set(t.group_id, { channel: t.slack_channel, ts: t.slack_ts, shoot_id: t.shoot_id });
+  let removed = 0;
   for (const [g, m] of groups) {
     const { data: all } = await db.from('tickets').select('id').eq('group_id', g).neq('status', 'cancelled');
     const parts = await ticketLites((all ?? []).map((t) => t.id));
-    const open = parts.filter((p) => p.status === 'open');
     const anyTaken = parts.some((p) => p.person_id);
-    if (!parts.length || (!anyTaken && !postable(open, centralToday()))) {
-      await slack('chat.delete', { channel: m.channel, ts: m.ts });
-      await db.from('tickets').update({ slack_channel: null, slack_ts: null, posted_at: null }).eq('group_id', g);
-      removed++;
-    } else {
-      const msg = anyTaken ? takenBlocks(parts) : ticketBlocks(open);
-      await slack('chat.update', { channel: m.channel, ts: m.ts, text: msg.text, blocks: msg.blocks });
-      redrawn++;
-    }
+    const open = parts.filter((p) => p.status === 'open');
+    if (parts.length && (anyTaken || shouldPost(await shootOf(m.shoot_id), open, today))) continue;
+    await slack('chat.delete', { channel: m.channel, ts: m.ts });
+    await db.from('tickets').update({ slack_channel: null, slack_ts: null }).eq('group_id', g);
+    removed++;
   }
-  await db.from('app_config').upsert({ key: 'slack_cleanup_version', value: CLEANUP_VERSION, updated_at: new Date().toISOString() });
-  return `cleanup: removed ${removed}, redrawn ${redrawn}`;
+  return `tidy: removed ${removed}`;
+}
+
+/**
+ * One-time take-down (Zuhayr OK 12/10 12:10 PM): delete every CrewHub bot post in #tickets,
+ * forget all post ids, and force a full quiet Notion re-sync so every shoot gets notion_crew.
+ * Posts that pass the new rule re-post on their own afterwards. Bump the version to run again.
+ */
+const WIPE_VERSION = '2026-12-10-rule';
+export async function slackWipeOnce(): Promise<string> {
+  const db = admin();
+  const { data: done } = await db.from('app_config').select('value').eq('key', 'slack_wipe_version').maybeSingle();
+  if (done?.value === WIPE_VERSION) return 'wipe: already done';
+  let removed = 0;
+  // Posts we know about.
+  const { data: posted } = await db.from('tickets').select('slack_channel, slack_ts').not('slack_ts', 'is', null);
+  const seen = new Set<string>();
+  for (const t of posted ?? []) {
+    if (seen.has(t.slack_ts)) continue;
+    seen.add(t.slack_ts);
+    if ((await slack('chat.delete', { channel: t.slack_channel, ts: t.slack_ts })).ok) removed++;
+  }
+  // Anything else the bot posted in #tickets (needs channels:history; skipped if missing).
+  const me = await slack('auth.test', {});
+  let cursor: string | undefined;
+  for (let page = 0; me.ok && page < 10; page++) {
+    const h = await slack('conversations.history', { channel: CHANNELS.tickets, limit: 200, cursor });
+    if (!h.ok) break;
+    for (const m of h.messages ?? []) {
+      if (m.bot_id !== me.bot_id || seen.has(m.ts)) continue;
+      seen.add(m.ts);
+      if ((await slack('chat.delete', { channel: CHANNELS.tickets, ts: m.ts })).ok) removed++;
+    }
+    cursor = h.response_metadata?.next_cursor;
+    if (!cursor) break;
+  }
+  await db.from('tickets').update({ slack_channel: null, slack_ts: null, posted_at: null }).not('posted_at', 'is', null);
+  await db.from('sync_state').update({ last_synced: null }).eq('source', 'notion');
+  await db.from('app_config').upsert({ key: 'slack_wipe_version', value: WIPE_VERSION, updated_at: new Date().toISOString() });
+  return `wipe: removed ${removed}`;
 }
 
 // ---------------------------------------------------------------- full run
@@ -322,7 +376,7 @@ export async function runSync(): Promise<Record<string, string>> {
     const pages = await queryAll(DS.shoots, since ? { timestamp: 'last_edited_time', last_edited_time: { on_or_after: since } } : undefined);
     const results: string[] = [];
     for (const page of pages) {
-      try { results.push(await syncShootPage(page, people)); }
+      try { results.push(await syncShootPage(page, people, !since)); }
       catch (e) { results.push(`${page.id}: ${(e as Error).message}`); await logSync('notion', false, `shoot ${page.id}: ${(e as Error).message}`); }
     }
     out.shoots = `${pages.length} page(s)${results.length ? ': ' + results.slice(0, 10).join('; ') : ''}`;
@@ -335,8 +389,11 @@ export async function runSync(): Promise<Record<string, string>> {
   try { out.writeBack = `${await writeBack()} page(s)`; }
   catch (e) { out.writeBack = `error: ${(e as Error).message}`; await logSync('notion_writeback', false, out.writeBack); }
 
-  try { out.cleanup = await slackCleanup(); }
-  catch (e) { out.cleanup = `error: ${(e as Error).message}`; await logSync('slack', false, out.cleanup); }
+  try { out.wipe = await slackWipeOnce(); }
+  catch (e) { out.wipe = `error: ${(e as Error).message}`; await logSync('slack', false, out.wipe); }
+
+  try { out.tidy = await slackTidy(); }
+  catch (e) { out.tidy = `error: ${(e as Error).message}`; await logSync('slack', false, out.tidy); }
 
   try { out.slack = await slackSweep(people); await logSync('slack', true, out.slack, true); }
   catch (e) { out.slack = `error: ${(e as Error).message}`; await logSync('slack', false, out.slack); }

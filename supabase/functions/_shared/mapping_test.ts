@@ -1,6 +1,6 @@
 // deno test supabase/functions — Notion Shoot page → CrewHub tickets.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { centralParts, crewhubSummary, matchCrew, planTickets, shootFacts, type ExistingTicket, type PersonLite, postable, publicTitle } from './mapping.ts';
+import { centralParts, crewhubSummary, matchCrew, planTickets, seriesKey, shootFacts, shouldPost, type ExistingTicket, type PersonLite, postable, publicTitle } from './mapping.ts';
 import type { NotionPage } from './notion.ts';
 
 const title = (t: string) => ({ type: 'title', title: [{ plain_text: t }] });
@@ -144,4 +144,30 @@ Deno.test('postable skips past and undated shoots', () => {
   assertEquals(postable([{ part: 'shoot', day: '2026-12-10', due: null }, { part: 'edit', day: null, due: null }], today), true);
   assertEquals(postable([{ part: 'edit', day: null, due: null }], today), true);
   assertEquals(postable([{ part: 'edit', day: null, due: '2026-12-01' }], today), false);
+});
+
+Deno.test('crew named in Notion but not a CrewHub person: crewed, no open shoot part', () => {
+  const f = shootFacts(page({ Crew: { type: 'multi_select', multi_select: [{ name: 'Ebrahim' }] } }));
+  const plan = planTickets(f, [], people);
+  assert(!plan.create.some((t) => t.part === 'shoot'));
+  const openShoot = { id: 't-1', part: 'shoot', status: 'open', person_id: null, title: 'Acme promo', day: '2026-12-12', start_time: '6 PM', end_time: '9 PM', place: 'Dallas', kind: 'Video', est_hours: 3 } as ExistingTicket;
+  assertEquals(planTickets(f, [openShoot], people).cancel, ['t-1']);
+});
+
+Deno.test('shouldPost: booked, today or later, no Notion crew', () => {
+  const parts = [{ part: 'shoot', day: '2026-12-12', due: null }];
+  assert(shouldPost({ status: 'scheduled', notion_crew: [] }, parts, '2026-12-10'));
+  assert(!shouldPost({ status: 'tentative', notion_crew: [] }, parts, '2026-12-10'));
+  assert(!shouldPost({ status: 'scheduled', notion_crew: ['Ebrahim'] }, parts, '2026-12-10'));
+  assert(!shouldPost({ status: 'scheduled', notion_crew: null }, parts, '2026-12-10'));
+  assert(!shouldPost({ status: 'scheduled', notion_crew: [] }, parts, '2026-12-13'));
+  assert(shouldPost(null, [{ part: 'edit', day: null, due: null }], '2026-12-10'));
+  assert(!shouldPost(null, [], '2026-12-10'));
+});
+
+Deno.test('seriesKey: same series, same week → same key', () => {
+  assertEquals(seriesKey('Elevation session 12/8', '2026-12-08'), seriesKey('Elevation session 12/10', '2026-12-10'));
+  assert(seriesKey('Elevation session', '2026-12-08') !== seriesKey('Elevation session', '2026-12-15'));
+  assertEquals(seriesKey('Elevation session – edit', '2026-12-08'), seriesKey('Elevation session', '2026-12-08'));
+  assertEquals(seriesKey('x', null), null);
 });

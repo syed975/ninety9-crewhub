@@ -4,6 +4,7 @@ import { configured } from './lib/supabase';
 import { getSession, loadMe, onAuthChange } from './lib/auth';
 import { loginScreen } from './screens/login';
 import { homeScreen, notInvitedScreen, setupMissingScreen } from './screens/home';
+import { privacyScreen } from './screens/privacy';
 
 const app = document.getElementById('app')!;
 
@@ -21,6 +22,8 @@ function notInvitedFromRedirect(): boolean {
 }
 
 async function render(): Promise<void> {
+  // Public page, no sign-in needed (linked from Google's sign-in screen).
+  if (window.location.pathname === '/privacy') return show(privacyScreen());
   if (!configured) return show(setupMissingScreen());
   if (notInvitedFromRedirect()) return show(notInvitedScreen(undefined));
   const session = await getSession();

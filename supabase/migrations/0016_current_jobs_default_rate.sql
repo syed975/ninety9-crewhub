@@ -1,6 +1,7 @@
 -- 0016_current_jobs_default_rate.sql — hide past/undated open jobs, and a default rate for new crew.
 --
---   * is_current(tickets): the Slack posting rule (postable() in _shared/mapping.ts) in SQL,
+--   * is_current(tickets): the date part of the Slack posting rule (postable(), which
+--     shouldPost() calls first, in _shared/mapping.ts) in SQL,
 --     so the app, Command and dashboard-feed count the same jobs Slack posts. A job is
 --     judged by its OPEN parts (same group_id):
 --       - it has an open shoot part → current only if that shoot day is today or later (Central);

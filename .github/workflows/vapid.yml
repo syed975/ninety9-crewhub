@@ -62,7 +62,7 @@ jobs:
         run: |
           priv=$(cat "$RUNNER_TEMP/vapid_priv"); echo "::add-mask::$priv"
           for ref in "$STAGING" "$PROD"; do
-            supabase secrets set --project-ref "$ref" \
+            supabase secrets set --yes --project-ref "$ref" \
               VAPID_PUBLIC_KEY="$PUB" VAPID_PRIVATE_KEY="$priv" VAPID_SUBJECT="mailto:syed@ninety9studios.com" > /dev/null
             echo "saved on $ref"
           done

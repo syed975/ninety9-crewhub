@@ -33,3 +33,12 @@ jobs:
         run: cd supabase/functions && deno check --node-modules-dir=none */index.ts _shared/*.ts
       - name: Test Edge Functions
         run: cd supabase/functions && deno test --node-modules-dir=none _shared/
+  rls-local:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # All migrations twice + supabase/tests/rls.sql on a throwaway local Postgres (no keys).
+      - name: Migrations + RLS test (local Postgres)
+        run: |
+          ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1 || (sudo apt-get update -q && sudo apt-get install -y -q postgresql)
+          PG_BIN=$(dirname $(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -1)) bash scripts/test-rls-local.sh

@@ -24,6 +24,8 @@ src/
   lib/auth.ts        sign in (email link, Google), sign out, load "me"
   lib/dom.ts         tiny h() helper to build elements
   screens/           one file per screen
+  modules/index.ts   the modules registry: tab key -> screen (see "How to add a module")
+  lib/hub.ts         reads/writes for the HUB System screens
   styles/app.css     the Ninety9 look
 public/              manifest, icon, robots.txt (no indexing)
 supabase/
@@ -85,6 +87,7 @@ Secrets are set in GitHub → Settings → Secrets → Actions (names only shown
 ## Testing
 
 - `scripts/test.sh`: typecheck + build.
+- `scripts/test-rls-local.sh`: no keys needed. Starts a throwaway local Postgres, fakes the Supabase pieces (`supabase/tests/local/stubs.sql`: auth.users, auth.uid(), roles, vault, cron, net), applies every migration **twice** (proves they're safe to re-run), then runs `rls.sql` and checks for `RLS OK`. Needs Postgres 16 binaries (`PG_BIN`, default `/usr/lib/postgresql/16/bin`). Staging is still the real test before production.
 - `supabase/tests/rls.sql`: paste into the SQL editor. It runs in a transaction and rolls back, and fails loudly if crew can read money or someone else's row.
 - `deno test --node-modules-dir=none _shared/` (run inside `supabase/functions`): Slack signature check, Notion Shoot → ticket mapping, calendar feed. CI runs it.
 - Playwright tests for owner / partner / crew come in M5.
@@ -125,3 +128,56 @@ Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`,
 
 ### Deploys
 `deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`; there are no Netlify preview links.
+
+## HUB System (M5)
+
+Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them by default:
+
+| Tab (module key) | Who | What |
+|---|---|---|
+| Command (`dash`) | owner | Shoots today / next 7 days, open tickets, crew requests, hours to approve, pay owed, edits due, sync status, link to the Command Center artifact. Sales/pipeline stay in the artifact for now. |
+| Creative (`creative`) | owner, partner | Huzaifa's dashboard: edit queue (step, holder, due, revisions), crew workload in hours (booked + quoted, next 14 days), schedule next 30 days (Confirmed / Quoted), creative requests with replies, deliverables tracker. **No money anywhere.** |
+| Crew hub (`crewhub`) | owner | Approvals, everyone's pages, Ask Zuhayr inbox with replies, shoot check-ins, hours waiting, feedback, edit queues, board pins, gear. Links to People / Pay / Shoots for the full screens. |
+| Hub (`hub`) | everyone | Team HUB: posts (pinned first), open tickets to grab, confirmed shoots next 14 days, who has what, the team, Links / How a shoot runs / Ground rules (owner + partner edit). |
+| Shoots, Availability, Edits, Deliveries, Hours, Me | everyone | Each person's own page. |
+| People, Pay, Log, Settings | owner (Pay: partner too with `partner_money`) | Admin. |
+
+**Team pages.** Zuhayr opens anyone's page read only from Hub → Team, People or Crew hub. Huzaifa opens any crew page except Zuhayr's. Crew only ever see their own. This is enforced in the database (0009 `partner_sees_person()`), not just hidden in the UI.
+
+**Quoted shoots.** Notion Stage *Tentative* syncs as `shoots.status = 'tentative'`: no crew tickets, no #shoots post, invisible to crew (RLS on `shoots`, `tickets`, `team_board()`, `team_schedule()`), shown as "Quoted" to owner and partner. Hours for named crew count as quoted hours on Creative.
+
+**Private clients.** `clients.private = true` (set it in the SQL editor for now): crew see the job type only (no client name, no address) on the Hub.
+
+## How to add a module
+
+A module is one tab. Adding one = one screen file + one registry line + one migration row.
+
+1. `scripts/new-module.sh invoices "Invoices" owner` (roles: any of `owner,partner,crew`). It makes:
+   - `src/screens/invoices.ts` (a starter screen),
+   - a line in `src/modules/index.ts` above `// new modules above this line`,
+   - `supabase/migrations/NNNN_module_invoices.sql` (the `modules` row, switched **off**).
+2. Build the screen. It gets a `Ctx` (`me`, `refresh`, `go`, `openPerson`, `partnerMoney`, `row`).
+3. New tables go in the same migration: RLS on, explicit policies, explicit grants (copy 0009). Add checks to `supabase/tests/rls.sql` for anything private or money.
+4. `scripts/test.sh` and `scripts/test-rls-local.sh`, push a branch, open a PR.
+5. After it's merged and deployed, turn it on in **Settings** and pick who sees it.
+
+Example: a 10-line screen.
+
+```ts
+// src/screens/invoices.ts — owner only (RLS on the invoices table does the real work).
+import { h } from '../lib/dom';
+import { supabase } from '../lib/supabase';
+import type { Ctx } from '../modules/types';
+
+export async function invoicesScreen(ctx: Ctx): Promise<HTMLElement> {
+  const { data } = await supabase.from('invoices').select('id, client, status').order('created_at');
+  return h('div', {}, h('h2', {}, 'Invoices'),
+    ...(data ?? []).map((i) => h('div', { class: 'row' }, h('b', {}, i.client), h('span', { class: 'chip' }, i.status))));
+}
+```
+
+and its registry line: `invoices: { label: 'Invoices', roles: ['owner'], sort: 300, off: true, load: (c) => invoicesScreen(c) },`
+
+**Toggles are UI only.** Switching a module on, or giving a role access to it in Settings, only changes which tabs show. It never changes what data anyone can read: money and private tables are protected by row-level security on the tables themselves, whatever the toggles say. If the `modules` table is empty or can't be read, the app uses the defaults in `src/modules/index.ts`.
+
+Stubs already in the table, switched off: `sales` (owner), `quote` (owner + partner; will read `Pricing/price-book.json` from the brain, never a copy), `booking` (Booking Intake), `brain` (read-only brain views).

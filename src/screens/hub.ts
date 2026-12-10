@@ -17,7 +17,7 @@ export async function hubScreen(me: Person, refresh: (msg?: string) => void): Pr
   } else board.append(h('p', { class: 'empty' }, 'Nothing posted.'));
   if (me.role !== 'crew') {
     const ta = h('textarea', { placeholder: 'Post to the crew', 'aria-label': 'Post to the crew' }) as HTMLTextAreaElement;
-    board.append(h('div', { class: 'stack', style: 'margin-top:10px' }, ta,
+    board.append(h('div', { class: 'stack mt10' }, ta,
       h('button', { type: 'button', class: 'btn small', onclick: (async () => {
         if (!ta.value.trim()) return;
         const err = await postBoard(me.id, ta.value.trim());

@@ -22,7 +22,7 @@ function list(items: Ticket[], refresh: (msg?: string) => void, live: boolean): 
       h('b', {}, t.title),
       h('div', { class: 'meta muted' }, when(t) + (t.place ? ' · ' + t.place : '') + ` · ${t.clients?.name ?? 'No client'}`),
       t.note ? h('p', { class: 'muted' }, t.note) : null,
-      live ? h('div', { class: 'actions', style: 'margin-top:10px' },
+      live ? h('div', { class: 'actions mt10' },
         t.status === 'grabbed' ? h('button', { type: 'button', class: 'btn', onclick: (() => act(() => setTicketStatus(t.id, 'in_progress'), 'Marked started.')) as EventListener }, "I'm here") : null,
         h('button', { type: 'button', class: 'btn primary', onclick: (() => act(() => setTicketStatus(t.id, 'done'), 'Marked wrapped.')) as EventListener }, 'Wrapped'),
         h('button', { type: 'button', class: 'btn', onclick: (() => { if (confirm('Give this shoot back so someone else can grab it?')) void act(() => releaseTicket(t.id), 'Given back.'); }) as EventListener }, 'Give back'),

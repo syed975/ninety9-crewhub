@@ -8,7 +8,7 @@
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { admin, logSync } from './db.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
-import { crewhubSummary, matchCrew, planTickets, shootFacts, SHOOT_PROPS, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { crewhubSummary, matchCrew, planTickets, postable, PRIVATE_SOURCE, publicTitle, shootFacts, SHOOT_PROPS, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 
 type Person = PersonLite & { slack_id: string | null };
@@ -44,6 +44,8 @@ export async function syncShootPage(page: NotionPage, people: Person[]): Promise
   const db = admin();
   const f = shootFacts(page);
   const client_id = await clientId(f.clientNotionIds);
+  // Marketplace bookings (Thumbtack etc.) are private clients: crew see the job type only.
+  if (client_id && PRIVATE_SOURCE.test(f.title)) await db.from('clients').update({ private: true }).eq('id', client_id);
 
   const { data: shoot, error: shootErr } = await db.from('shoots').upsert({
     notion_id: f.notionId, client_id, title: f.title, kind: f.kind, day: f.day,
@@ -100,7 +102,8 @@ export async function syncShootPage(page: NotionPage, people: Person[]): Promise
       .in('status', ['grabbed', 'in_progress', 'done']).not('person_id', 'is', null);
     const crew = people.filter((p) => (held ?? []).some((t) => t.person_id === p.id));
     if (!crew.length) return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
-    await post(CHANNELS.shoots, `Booked: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''} · ${crew.map((p) => first(p.name)).join(', ')}`);
+    const { data: cl } = client_id ? await db.from('clients').select('private').eq('id', client_id).maybeSingle() : { data: null };
+    await post(CHANNELS.shoots, `Booked: ${publicTitle(f.title, Boolean(cl?.private), f.kind)} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''} · ${crew.map((p) => first(p.name)).join(', ')}`);
     await db.from('shoots').update({ slack_posted_at: new Date().toISOString() }).eq('id', shoot.id);
   }
   return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
@@ -193,10 +196,14 @@ export async function writeBack(): Promise<number> {
 
 async function ticketLites(ids: string[]): Promise<(TicketLite & { status: string; person: string | null; person_id: string | null; group_id: string })[]> {
   const { data } = await admin().from('tickets')
-    .select('id, group_id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, person_id, clients(name), people(name)')
+    .select('id, group_id, part, title, kind, day, due, start_time, end_time, place, est_hours, status, person_id, clients(name, private), people(name)')
     .in('id', ids);
+  // Slack is seen by all crew: private clients go by job type, never by name.
   // deno-lint-ignore no-explicit-any
-  return (data ?? []).map((t: any) => ({ ...t, client: t.clients?.name ?? null, person: t.people?.name ? first(t.people.name) : null }));
+  return (data ?? []).map((t: any) => {
+    const priv = Boolean(t.clients?.private) || PRIVATE_SOURCE.test(t.title);
+    return { ...t, title: publicTitle(t.title, priv, t.kind), client: priv ? null : t.clients?.name ?? null, person: t.people?.name ? first(t.people.name) : null };
+  });
 }
 
 export async function slackSweep(people: Person[]): Promise<string> {
@@ -204,13 +211,13 @@ export async function slackSweep(people: Person[]): Promise<string> {
   let posted = 0, announced = 0, reminded = 0;
 
   // 1. New open tickets → one #tickets post per job, with Grab buttons.
-  const { data: fresh } = await db.from('tickets').select('id, group_id').eq('status', 'open').eq('is_test', false).is('posted_at', null).limit(50);
+  const { data: fresh } = await db.from('tickets').select('id, group_id').eq('status', 'open').eq('is_test', false).is('posted_at', null).limit(200);
   const groups = [...new Set((fresh ?? []).map((t) => t.group_id))];
   for (const g of groups) {
     const { data: all } = await db.from('tickets').select('id').eq('group_id', g).neq('status', 'cancelled');
     const parts = await ticketLites((all ?? []).map((t) => t.id));
     const open = parts.filter((p) => p.status === 'open');
-    if (!open.length) continue;
+    if (!open.length || !postable(open, centralToday())) continue;
     const msg = ticketBlocks(open);
     const res = await post(CHANNELS.tickets, msg.text, msg.blocks);
     if (!res.ok) continue;
@@ -232,7 +239,7 @@ export async function slackSweep(people: Person[]): Promise<string> {
     const who = people.find((p) => p.id === t.person_id);
     if (who) {
       await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your CrewHub page`);
-      if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${t.title}`);
+      if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${publicTitle(t.title, false)}`);
     }
     await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('id', t.id);
     announced++;
@@ -257,6 +264,41 @@ export async function slackSweep(people: Person[]): Promise<string> {
     }
   }
   return `slack posted ${posted}, announced ${announced}, reminded ${reminded}`;
+}
+
+const centralToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+
+/**
+ * One-time fix-up of #tickets posts already sent (bump CLEANUP_VERSION to run it again):
+ * open jobs that are past or undated are taken down (and re-post themselves once dated),
+ * every other post is redrawn with the current layout (private names removed).
+ */
+const CLEANUP_VERSION = '2026-12-10a';
+export async function slackCleanup(): Promise<string> {
+  const db = admin();
+  const { data: done } = await db.from('app_config').select('value').eq('key', 'slack_cleanup_version').maybeSingle();
+  if (done?.value === CLEANUP_VERSION) return 'cleanup: already done';
+  const { data: posted } = await db.from('tickets').select('group_id, slack_channel, slack_ts').not('slack_ts', 'is', null);
+  const groups = new Map<string, { channel: string; ts: string }>();
+  for (const t of posted ?? []) groups.set(t.group_id, { channel: t.slack_channel, ts: t.slack_ts });
+  let removed = 0, redrawn = 0;
+  for (const [g, m] of groups) {
+    const { data: all } = await db.from('tickets').select('id').eq('group_id', g).neq('status', 'cancelled');
+    const parts = await ticketLites((all ?? []).map((t) => t.id));
+    const open = parts.filter((p) => p.status === 'open');
+    const anyTaken = parts.some((p) => p.person_id);
+    if (!parts.length || (!anyTaken && !postable(open, centralToday()))) {
+      await slack('chat.delete', { channel: m.channel, ts: m.ts });
+      await db.from('tickets').update({ slack_channel: null, slack_ts: null, posted_at: null }).eq('group_id', g);
+      removed++;
+    } else {
+      const msg = anyTaken ? takenBlocks(parts) : ticketBlocks(open);
+      await slack('chat.update', { channel: m.channel, ts: m.ts, text: msg.text, blocks: msg.blocks });
+      redrawn++;
+    }
+  }
+  await db.from('app_config').upsert({ key: 'slack_cleanup_version', value: CLEANUP_VERSION, updated_at: new Date().toISOString() });
+  return `cleanup: removed ${removed}, redrawn ${redrawn}`;
 }
 
 // ---------------------------------------------------------------- full run
@@ -286,6 +328,9 @@ export async function runSync(): Promise<Record<string, string>> {
 
   try { out.writeBack = `${await writeBack()} page(s)`; }
   catch (e) { out.writeBack = `error: ${(e as Error).message}`; await logSync('notion_writeback', false, out.writeBack); }
+
+  try { out.cleanup = await slackCleanup(); }
+  catch (e) { out.cleanup = `error: ${(e as Error).message}`; await logSync('slack', false, out.cleanup); }
 
   try { out.slack = await slackSweep(people); await logSync('slack', true, out.slack, true); }
   catch (e) { out.slack = `error: ${(e as Error).message}`; await logSync('slack', false, out.slack); }

@@ -4,12 +4,14 @@
 //   CrewHub Inbox  → tickets / requests, then the inbox row is marked Done or Rejected
 //   CrewHub        → Notion Shoots "CrewHub" text (who has what, status, hours; never dollars)
 //   CrewHub        → Slack (#tickets posts with Grab buttons, #shoots, #edits, DMs)
+//   Name claims    → Zuhayr (Slack DM + push), approvals → the claimant (push); claim_alerts.ts
 //
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { admin, logSync } from './db.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
 import { crewhubSummary, matchCrew, planTickets, postable, PRIVATE_SOURCE, publicTitle, shootFacts, SHOOT_PROPS, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
+import { claimAlerts } from './claim_alerts.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -308,6 +310,10 @@ export async function runSync(): Promise<Record<string, string>> {
   const db = admin();
   const out: Record<string, string> = {};
   const people = await loadPeople();
+
+  // First, because it's quick: tell Zuhayr about new name claims (backup for the instant trigger).
+  try { out.claims = await claimAlerts(); }
+  catch (e) { out.claims = `error: ${(e as Error).message}`; await logSync('claims', false, out.claims); }
 
   try {
     const { data: st } = await db.from('sync_state').select('last_synced').eq('source', 'notion').maybeSingle();

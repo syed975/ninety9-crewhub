@@ -1,6 +1,6 @@
 // deno test supabase/functions — Slack signature check and ticket post layout.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { linkPrompt, safeEqual, ticketBlocks, verifySlack } from './slack.ts';
+import { claimAlertText, linkPrompt, safeEqual, ticketBlocks, verifySlack } from './slack.ts';
 
 const secret = '8f742231b10e8888abcd99yyyzzz85a5';
 const body = 'payload=%7B%22type%22%3A%22block_actions%22%7D';
@@ -65,4 +65,10 @@ Deno.test('linkPrompt: one-tap button to /link-slack with the code, code shown a
   assertEquals(btn.text.text, 'Link my Slack');
   assert(msg.text.includes('AB2C3D'));
   assert(JSON.stringify(msg.blocks).includes('AB2C3D'));
+});
+
+Deno.test('claimAlertText names the person, the email and where to approve', () => {
+  assertEquals(claimAlertText('Afan', 'afan@example.com'),
+    'Afan wants to sign in to CrewHub (afan@example.com). Approve in Crew hub → Approvals: https://crewhub.ninety9studios.com');
+  assert(claimAlertText('Isa', null).includes('(no email)'));
 });

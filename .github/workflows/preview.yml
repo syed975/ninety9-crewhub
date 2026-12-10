@@ -7,7 +7,7 @@
 name: preview
 on:
   pull_request:
-    paths: ['src/**', 'public/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'netlify.toml']
+    paths: ['src/**', 'public/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'netlify.toml', '.github/workflows/preview.yml']
 concurrency: { group: preview, cancel-in-progress: true }
 permissions:
   contents: read

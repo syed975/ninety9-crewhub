@@ -50,6 +50,26 @@ insert into public.shoots (id, client_id, title, day) values
 insert into public.shot_list (id, shoot_id, item) values
   ('00000000-0000-0000-0000-0000000051a0', '00000000-0000-0000-0000-0000000005a0', 'Wide of the room'),
   ('00000000-0000-0000-0000-0000000051a1', '00000000-0000-0000-0000-0000000005a1', 'Other shoot item');
+-- HUB test data (0009): a Tentative (Quoted) shoot crew A is pencilled on, with an open ticket
+-- and one held by B; a private client's Scheduled shoot B holds; owner hours; profiles;
+-- a deliverable B holds.
+insert into public.clients (id, name, private) values ('00000000-0000-0000-0000-00000000c12e', 'Private Person', true);
+insert into public.shoots (id, client_id, title, kind, day, place, status, est_hours, crew_ids) values
+  ('00000000-0000-0000-0000-0000000005a2', '00000000-0000-0000-0000-00000000c11e', 'Quoted shoot', 'Video', public.central_today() + 2, 'Plano', 'tentative', 4, '{00000000-0000-0000-0000-0000000000c1}'),
+  ('00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-00000000c12e', 'Smith proposal', 'Photo', public.central_today() + 5, '1 Home St', 'scheduled', 3, '{}');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000000f6', '00000000-0000-0000-0000-00000000aa06', '00000000-0000-0000-0000-0000000005a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Quoted shoot', 'Video', public.central_today() + 2, 'open', null, 4),
+  ('00000000-0000-0000-0000-0000000000f7', '00000000-0000-0000-0000-00000000aa06', '00000000-0000-0000-0000-0000000005a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Quoted shoot', 'Video', public.central_today() + 2, 'grabbed', '00000000-0000-0000-0000-0000000000c2', 4),
+  ('00000000-0000-0000-0000-0000000000f8', '00000000-0000-0000-0000-00000000aa08', '00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Smith proposal', 'Photo', public.central_today() + 5, 'grabbed', '00000000-0000-0000-0000-0000000000c2', 3);
+insert into public.hours (id, person_id, date, hours) values
+  ('00000000-0000-0000-0000-0000000000e4', '00000000-0000-0000-0000-0000000000a1', current_date, 6);
+insert into public.profiles (person_id, phone) values
+  ('00000000-0000-0000-0000-0000000000a1', '555-0100'),
+  ('00000000-0000-0000-0000-0000000000c2', '555-0102');
+insert into public.deliverables (id, client, project, type, holder_id) values
+  ('00000000-0000-0000-0000-0000000000d1', 'RLS Test Client', 'Reel', 'video', '00000000-0000-0000-0000-0000000000c2');
+insert into public.needs (id, person_id, kind, body) values
+  ('00000000-0000-0000-0000-0000000000a9', '00000000-0000-0000-0000-0000000000c1', 'Edit help', 'Need the LUT');
 
 -- 1. A stranger cannot get an auth account.
 do $$
@@ -194,6 +214,66 @@ begin
   end;
 end $$;
 
+-- 2e. Crew A and the HUB (0009/0010): Tentative shoots hidden, private clients by job type,
+-- no one else's page, no workload, no writes to modules / hub text / replies / deliverables.
+do $$
+declare n int;
+begin
+  -- Tentative (Quoted) shoots and their tickets never reach crew, even open ones.
+  if exists (select 1 from public.shoots where id = '00000000-0000-0000-0000-0000000005a2') then raise exception 'FAIL: crew sees a Tentative shoot'; end if;
+  if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000000f6') then raise exception 'FAIL: crew sees an open ticket on a Tentative shoot'; end if;
+  if exists (select 1 from public.team_board() where ticket_id = '00000000-0000-0000-0000-0000000000f7') then raise exception 'FAIL: team_board shows a Tentative shoot'; end if;
+  begin
+    perform public.grab_ticket('00000000-0000-0000-0000-0000000000f6', false);
+    raise exception 'FAIL: crew grabbed a ticket on a Tentative shoot';
+  exception when others then if sqlerrm not like '%TICKET_TAKEN%' then raise; end if;
+  end;
+  -- Team HUB schedule: Scheduled only; private client = job type, no name, no address.
+  if not exists (select 1 from public.team_schedule(14) where shoot_id = '00000000-0000-0000-0000-0000000005a0' and client = 'RLS Test Client') then
+    raise exception 'FAIL: team_schedule misses a confirmed shoot'; end if;
+  if exists (select 1 from public.team_schedule(14) where shoot_id = '00000000-0000-0000-0000-0000000005a2') then raise exception 'FAIL: team_schedule shows a Tentative shoot'; end if;
+  if exists (select 1 from public.team_schedule(14) where title = 'Smith proposal' or client = 'Private Person' or place = '1 Home St') then
+    raise exception 'FAIL: team_schedule leaks a private client'; end if;
+  if not exists (select 1 from public.team_schedule(14) where shoot_id = '00000000-0000-0000-0000-0000000005a3' and title = 'Photo' and crew = 'Test') then
+    raise exception 'FAIL: team_schedule should show the private shoot as its job type with crew'; end if;
+  if exists (select 1 from public.team_board() where title = 'Smith proposal' or client = 'Private Person') then raise exception 'FAIL: team_board leaks a private client'; end if;
+  -- Team list: everyone, no money columns exist on it.
+  if (select count(*) from public.team_list() where name in ('Test Owner', 'Test Partner', 'Test Crew A', 'Test Crew B')) <> 4 then raise exception 'FAIL: team_list incomplete'; end if;
+  if exists (select 1 from information_schema.routines r join information_schema.parameters p on p.specific_name = r.specific_name
+              where r.routine_name in ('team_list', 'team_schedule', 'team_board') and p.parameter_mode = 'OUT' and p.parameter_name ~ 'rate|pay|price') then
+    raise exception 'FAIL: a team function returns money'; end if;
+  -- Team pages: crew only open their own.
+  if (select count(*) from public.profiles) <> 0 then raise exception 'FAIL: crew reads other people''s profiles'; end if;
+  if (select count(*) from public.crew_workload(14)) <> 0 then raise exception 'FAIL: crew can read crew_workload (quoted hours)'; end if;
+  if (select count(*) from public.deliverables) <> 0 then raise exception 'FAIL: crew reads deliverables they do not hold'; end if;
+  begin
+    insert into public.deliverables (project) values ('crew deliverable');
+    raise exception 'FAIL: crew added a deliverable';
+  exception when insufficient_privilege then null;
+  end;
+  -- Modules: crew read the registry, can't change it.
+  if (select count(*) from public.modules) = 0 then raise exception 'FAIL: crew cannot read modules'; end if;
+  update public.modules set enabled = false, roles = '{crew}' where key = 'pay';
+  if exists (select 1 from public.modules where key = 'pay' and (not enabled or roles = '{crew}')) then raise exception 'FAIL: crew changed a module'; end if;
+  begin
+    insert into public.modules (key, label) values ('crewmod', 'Crew module');
+    raise exception 'FAIL: crew added a module';
+  exception when insufficient_privilege then null;
+  end;
+  -- Hub text: crew read, can't edit.
+  if (select count(*) from public.hub_blocks) < 3 then raise exception 'FAIL: crew cannot read hub blocks'; end if;
+  update public.hub_blocks set body = 'hacked' where key = 'rules';
+  if exists (select 1 from public.hub_blocks where body = 'hacked') then raise exception 'FAIL: crew edited hub text'; end if;
+  -- Requests: crew file their own, can't write a reply.
+  if (select count(*) from public.needs) <> 1 then raise exception 'FAIL: crew should see only their own request'; end if;
+  begin
+    update public.needs set reply = 'self reply' where id = '00000000-0000-0000-0000-0000000000a9';
+    raise exception 'FAIL: crew wrote a reply';
+  exception when insufficient_privilege then null;
+  end;
+  insert into public.needs (person_id, kind, body) values ('00000000-0000-0000-0000-0000000000c1', 'Gear', 'Need a lav');
+end $$;
+
 -- 3. Partner: reads people, no money while partner_money is off.
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
@@ -233,6 +313,39 @@ begin
   if (select count(*) from public.shot_list) < 2 then raise exception 'FAIL: partner cannot read shot lists'; end if;
 end $$;
 
+-- 3d. Partner and the HUB: opens crew pages (not Zuhayr's), hours only, workload in hours,
+-- edits hub text and deliverables, replies to requests, can't touch modules.
+do $$
+declare w record;
+begin
+  if (select count(*) from public.hours where person_id = '00000000-0000-0000-0000-0000000000c1') <> 2 then raise exception 'FAIL: partner cannot open crew A''s hours'; end if;
+  if exists (select 1 from public.hours where person_id = '00000000-0000-0000-0000-0000000000a1') then raise exception 'FAIL: partner reads Zuhayr''s hours'; end if;
+  if exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000a1') then raise exception 'FAIL: partner reads Zuhayr''s profile'; end if;
+  if not exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c2') then raise exception 'FAIL: partner cannot open crew B''s profile'; end if;
+  if exists (select 1 from public.crew_workload(14) where name = 'Test Owner') then raise exception 'FAIL: partner workload includes Zuhayr'; end if;
+  select * into w from public.crew_workload(14) where person_id = '00000000-0000-0000-0000-0000000000c2';
+  if w.booked <> 3 then raise exception 'FAIL: booked hours for B should be 3 (Scheduled only), got %', w.booked; end if;
+  select * into w from public.crew_workload(14) where person_id = '00000000-0000-0000-0000-0000000000c1';
+  if w.quoted <> 4 then raise exception 'FAIL: quoted hours for A should be 4, got %', w.quoted; end if;
+  if not exists (select 1 from public.shoots where id = '00000000-0000-0000-0000-0000000005a2' and status = 'tentative') then raise exception 'FAIL: partner cannot see Quoted shoots'; end if;
+  update public.hub_blocks set body = body || E'\nPartner line' where key = 'rules';
+  if not exists (select 1 from public.hub_blocks where key = 'rules' and body like '%Partner line') then raise exception 'FAIL: partner cannot edit hub text'; end if;
+  insert into public.deliverables (client, project, type) values ('RLS Test Client', 'Partner deliverable', 'photo');
+  update public.deliverables set step = 'Editing' where id = '00000000-0000-0000-0000-0000000000d1';
+  if (select step from public.deliverables where id = '00000000-0000-0000-0000-0000000000d1') <> 'Editing' then raise exception 'FAIL: partner cannot edit deliverables'; end if;
+  update public.needs set reply = 'On it', replied_by = '00000000-0000-0000-0000-0000000000b1', replied_at = now(), status = 'done'
+   where id = '00000000-0000-0000-0000-0000000000a9';
+  if (select reply from public.needs where id = '00000000-0000-0000-0000-0000000000a9') is distinct from 'On it' then raise exception 'FAIL: partner cannot reply to a request'; end if;
+  update public.edits set revisions = 2 where project = 'B edit';
+  if (select revisions from public.edits where project = 'B edit') <> 2 then raise exception 'FAIL: partner cannot update the edit queue'; end if;
+  update public.modules set enabled = false where key = 'hub';
+  if exists (select 1 from public.modules where key = 'hub' and not enabled) then raise exception 'FAIL: partner changed a module'; end if;
+  begin
+    delete from public.hub_blocks where key = 'links';
+    if not exists (select 1 from public.hub_blocks where key = 'links') then raise exception 'FAIL: partner deleted a hub block'; end if;
+  end;
+end $$;
+
 -- 4. Owner: reads everything, and the audit log recorded the pay rates.
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
@@ -243,6 +356,28 @@ begin
   if (select count(*) from public.audit_log where table_name = 'hours_pay') < 1 then raise exception 'FAIL: pay status changes not audited'; end if;
   insert into public.gear (name) values ('RLS camera'); -- owner edits gear
   if not exists (select 1 from public.gear_board() where name = 'RLS camera') then raise exception 'FAIL: gear_board missing gear'; end if;
+end $$;
+
+-- 4b. Owner runs the modules registry and sees everyone's workload; partner_money on lets
+-- the partner read pay status (and only then).
+do $$
+begin
+  update public.modules set enabled = true where key = 'sales';
+  if not exists (select 1 from public.modules where key = 'sales' and enabled) then raise exception 'FAIL: owner cannot toggle a module'; end if;
+  if not exists (select 1 from public.crew_workload(14) where name = 'Test Owner') then raise exception 'FAIL: owner workload misses own row'; end if;
+  if not exists (select 1 from public.hours where person_id = '00000000-0000-0000-0000-0000000000c1') then raise exception 'FAIL: owner cannot open crew pages'; end if;
+  update public.settings set partner_money = true where id = 1;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.hours_pay) < 2 then raise exception 'FAIL: partner cannot read pay status with partner_money on'; end if;
+  begin
+    update public.hours_pay set status = 'paid' where hours_id = '00000000-0000-0000-0000-0000000000e1';
+    if exists (select 1 from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000000e1' and status = 'paid') then
+      raise exception 'FAIL: partner changed pay status'; end if;
+  end;
 end $$;
 
 -- 5. Signed out (anon): nothing.
@@ -272,6 +407,36 @@ begin
 
     perform 1 from public.app_config limit 1;
     raise exception 'FAIL: anon can query app_config';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 5b. Anon and the HUB tables/functions (0009/0010).
+do $$
+begin
+  begin
+    perform 1 from public.modules limit 1;
+    raise exception 'FAIL: anon can query modules';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.hub_blocks limit 1;
+    raise exception 'FAIL: anon can query hub_blocks';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.deliverables limit 1;
+    raise exception 'FAIL: anon can query deliverables';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform * from public.team_schedule(14);
+    raise exception 'FAIL: anon can call team_schedule';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform * from public.crew_workload(14);
+    raise exception 'FAIL: anon can call crew_workload';
   exception when insufficient_privilege then null;
   end;
 end $$;

@@ -1,6 +1,6 @@
 // deno test supabase/functions — Notion Shoot page → CrewHub tickets.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { centralParts, crewhubSummary, matchCrew, planTickets, shootFacts, type ExistingTicket, type PersonLite } from './mapping.ts';
+import { centralParts, crewhubSummary, matchCrew, planTickets, shootFacts, type ExistingTicket, type PersonLite, postable, publicTitle } from './mapping.ts';
 import type { NotionPage } from './notion.ts';
 
 const title = (t: string) => ({ type: 'title', title: [{ plain_text: t }] });
@@ -128,4 +128,20 @@ Deno.test('Scheduled → Tentative cancels open tickets but keeps ones someone h
 
 Deno.test('Scheduled is not tentative', () => {
   assertEquals(shootFacts(page({ Stage: status('Scheduled') })).tentative, false);
+});
+
+Deno.test('publicTitle hides marketplace client names', () => {
+  assertEquals(publicTitle('Swapnil – event photos (Thumbtack SC)', false), 'Event photos');
+  assertEquals(publicTitle('Shaine – video production (Thumbtack SH)', false), 'Video production');
+  assertEquals(publicTitle('MAS Dallas', false), 'MAS Dallas');
+  assertEquals(publicTitle('Smith', true, 'Photo'), 'Photo job');
+});
+
+Deno.test('postable skips past and undated shoots', () => {
+  const today = '2026-12-10';
+  assertEquals(postable([{ part: 'shoot', day: '2026-11-01', due: null }], today), false);
+  assertEquals(postable([{ part: 'shoot', day: null, due: null }], today), false);
+  assertEquals(postable([{ part: 'shoot', day: '2026-12-10', due: null }, { part: 'edit', day: null, due: null }], today), true);
+  assertEquals(postable([{ part: 'edit', day: null, due: null }], today), true);
+  assertEquals(postable([{ part: 'edit', day: null, due: '2026-12-01' }], today), false);
 });

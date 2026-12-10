@@ -205,3 +205,26 @@ export function crewhubSummary(
   const parts = tickets.map((t) => `${t.part === 'shoot' ? 'Shoot' : t.part === 'design' ? 'Design' : 'Edit'}: ${t.person ? `${t.person} (${label[t.status] ?? t.status})` : label[t.status] ?? t.status}`);
   return `CrewHub · ${parts.join(' · ')}${hoursLogged ? ` · ${hoursLogged}h logged` : ''}`;
 }
+
+// ---------------------------------------------------------------- privacy + what goes to Slack
+
+/** Shoots booked through a marketplace are private clients: crew see the job, not the person. */
+export const PRIVATE_SOURCE = /\((?:thumbtack|craigslist|gigsalad|yelp|nextdoor|bark)\b/i;
+
+/**
+ * Title crew may see. Private: "Swapnil – event photos (Thumbtack SC)" → "Event photos".
+ * Falls back to the shoot type ("Photo job") when there's no " – " part.
+ */
+export function publicTitle(title: string, isPrivate: boolean, kind: string | null = null): string {
+  if (!isPrivate && !PRIVATE_SOURCE.test(title)) return title;
+  const job = title.split(/\s[–—-]\s/).slice(1).join(' – ').replace(/\s*\(.*$/, '').trim();
+  if (job) return job[0].toUpperCase() + job.slice(1);
+  return kind ? `${kind} job` : 'Private job';
+}
+
+/** Only jobs crew can act on go to #tickets: shoots dated today or later; edits with no due date or due today or later. */
+export function postable(parts: { part: string; day: string | null; due: string | null }[], today: string): boolean {
+  const shoot = parts.find((p) => p.part === 'shoot');
+  if (shoot) return !!shoot.day && shoot.day >= today;
+  return parts.every((p) => !p.due || p.due >= today);
+}

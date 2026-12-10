@@ -108,3 +108,24 @@ Deno.test('crewhubSummary: who has what and hours, never dollars', () => {
   assertEquals(s, 'CrewHub · Shoot: Julian (taken) · Edit: open · 4.5h logged');
   assert(!s.includes('$'));
 });
+
+Deno.test('Tentative (quoted) shoot: no crew tickets, even with crew named in Notion', () => {
+  const crew = { type: 'multi_select', multi_select: [{ name: 'Julian' }] };
+  const f = shootFacts(page({ Stage: status('Tentative'), Crew: crew }));
+  assert(f.tentative && !f.cancelled && !f.done);
+  const plan = planTickets(f, [], people);
+  assertEquals(plan, { create: [], update: [], cancel: [], assignedPeople: [] });
+});
+
+Deno.test('Scheduled → Tentative cancels open tickets but keeps ones someone holds', () => {
+  const plan = planTickets(shootFacts(page({ Stage: status('Tentative') })), [
+    existing({}), existing({ id: 't-held', status: 'grabbed', person_id: 'p-maya' }),
+  ], people);
+  assertEquals(plan.cancel, ['t-shoot']);
+  assertEquals(plan.create, []);
+  assertEquals(plan.assignedPeople, []);
+});
+
+Deno.test('Scheduled is not tentative', () => {
+  assertEquals(shootFacts(page({ Stage: status('Scheduled') })).tentative, false);
+});

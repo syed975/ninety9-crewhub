@@ -8,7 +8,7 @@
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { admin, logSync } from './db.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
-import { crewhubSummary, planTickets, shootFacts, SHOOT_PROPS, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { crewhubSummary, matchCrew, planTickets, shootFacts, SHOOT_PROPS, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 
 type Person = PersonLite & { slack_id: string | null };
@@ -48,7 +48,9 @@ export async function syncShootPage(page: NotionPage, people: Person[]): Promise
   const { data: shoot, error: shootErr } = await db.from('shoots').upsert({
     notion_id: f.notionId, client_id, title: f.title, kind: f.kind, day: f.day,
     start_time: f.startTime, end_time: f.endTime, place: f.place,
-    status: f.cancelled ? 'cancelled' : f.done ? 'done' : 'scheduled',
+    status: f.cancelled ? 'cancelled' : f.done ? 'done' : f.tentative ? 'tentative' : 'scheduled',
+    // Hours + who Notion pencils in: owner/partner see these as "quoted" hours while Tentative.
+    est_hours: f.hours, crew_ids: matchCrew(f.crewNames, people).map((p) => p.id),
     last_synced: new Date().toISOString(), notion_edited_at: f.editedAt,
   }, { onConflict: 'notion_id' }).select('id, slack_posted_at').single();
   if (shootErr) throw shootErr;
@@ -92,8 +94,8 @@ export async function syncShootPage(page: NotionPage, people: Person[]): Promise
     await dmPerson(people, pid, `You're on: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}. It's on your CrewHub page`);
   }
 
-  // "Booked" line in #shoots once a shoot has crew (no prices).
-  if (!f.cancelled && !shoot.slack_posted_at) {
+  // "Booked" line in #shoots once a confirmed shoot has crew (no prices). Tentative stays quiet.
+  if (!f.cancelled && !f.tentative && !shoot.slack_posted_at) {
     const { data: held } = await db.from('tickets').select('person_id').eq('shoot_id', shoot.id).eq('part', 'shoot')
       .in('status', ['grabbed', 'in_progress', 'done']).not('person_id', 'is', null);
     const crew = people.filter((p) => (held ?? []).some((t) => t.person_id === p.id));

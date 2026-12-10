@@ -38,6 +38,7 @@ export type ShootFacts = {
   editing: boolean;
   cancelled: boolean;
   done: boolean;
+  tentative: boolean;       // Stage Tentative: quoted, not confirmed. Owner/partner only, no crew tickets.
   editedAt: string;
 };
 
@@ -80,6 +81,7 @@ export function shootFacts(page: NotionPage, P = SHOOT_PROPS): ShootFacts {
     editing,
     cancelled: Boolean(page.archived || page.in_trash) || /cancel|lost/i.test(stage),
     done: /done|deliver|complete|wrapped/i.test(stage),
+    tentative: /tentative|quoted/i.test(stage),
     editedAt: page.last_edited_time,
   };
 }
@@ -127,6 +129,9 @@ export function matchCrew(crewNames: string[], people: PersonLite[]): PersonLite
  *  - Notion wins for facts (date, time, place, title); the app wins for grabs and status:
  *    we never take a ticket away from someone who grabbed it in the app.
  *  - cancelled in Notion → cancel every ticket that isn't done.
+ *  - Tentative in Notion (quoted, not confirmed) → no crew tickets. Open tickets left from an
+ *    earlier Scheduled stage are cancelled; tickets someone already holds are kept (the
+ *    database hides them from crew while the shoot is Tentative, see 0009).
  */
 export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: PersonLite[]): TicketPlan {
   const plan: TicketPlan = { create: [], update: [], cancel: [], assignedPeople: [] };
@@ -134,6 +139,10 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
 
   if (f.cancelled) {
     plan.cancel = live.filter((t) => t.status !== 'done').map((t) => t.id);
+    return plan;
+  }
+  if (f.tentative) {
+    plan.cancel = live.filter((t) => t.status === 'open' && !t.person_id).map((t) => t.id);
     return plan;
   }
 

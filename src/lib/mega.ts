@@ -21,9 +21,42 @@ export interface ShootFolder {
   // owner / partner only
   status?: StorageStatus | null; error?: string | null; made_at?: string | null;
   folder_name?: string | null; final_shared?: boolean;
-  /** A rename waiting for the function (0036). */
-  rename_to?: string | null;
+  /** A rename / move waiting for the function (0036). */
+  rename_to?: string | null; move_to?: string | null;
+  /** 03 Edits link (0036): where editors upload. */
+  edits_url?: string | null;
+  /** Crew: when they tapped Done uploading on this shoot (0036). */
+  uploaded_at?: string | null;
 }
+
+/** ticket_folders() (0036): crew get their own tickets' links; owner / partner also the path,
+ *  status and where to queue a move (store + ref). */
+export interface TicketFolder {
+  ticket_id: string; folder_url: string | null; edits_url: string | null; final_url: string | null;
+  folder_name: string | null; status: StorageStatus | null; error: string | null;
+  store: 'shoot' | 'job' | null; ref: string | null; uploaded_at: string | null;
+}
+export async function ticketFolders(ids: string[]): Promise<Map<string, TicketFolder>> {
+  if (!ids.length) return new Map();
+  const { data, error } = await supabase.rpc('ticket_folders', { ids });
+  return new Map((error ? [] : (data as TicketFolder[]) ?? []).map((f) => [f.ticket_id, f]));
+}
+export async function taskFolders(): Promise<Map<string, { folder_url: string | null; folder_name: string | null }>> {
+  const { data, error } = await supabase.rpc('task_folders');
+  return new Map((error ? [] : (data as { task_id: string; folder_url: string | null; folder_name: string | null }[]) ?? []).map((f) => [f.task_id, f]));
+}
+
+/** Crew: the files are in. A ticket part, or (shoot page) my shoot part on that shoot. */
+export async function doneUploading(ticket: string | null, shoot: string | null = null): Promise<string | null> {
+  const { error } = await supabase.rpc('done_uploading', { ticket, shoot });
+  return error ? (/NOT_YOURS/.test(error.message) ? 'This job isn\'t yours.' : 'That didn\'t go through. Try again.') : null;
+}
+
+/** Owner: move a folder (e.g. from _Inbox) to a client's folder, by handle on the server. */
+export async function moveFolder(store: 'shoot' | 'job', ref: string, client: string): Promise<string | null> {
+  return fail((await supabase.rpc('mega_move', { store, ref, client })).error);
+}
+export const inInbox = (name: string | null | undefined) => !!name && name.startsWith('_Inbox/');
 
 /** "Ninety9 Crew / IANT / 2026-12-12 Jummah" from folder_name ("IANT/2026-12-12 Jummah"). */
 export const folderPath = (name: string) => ['Ninety9 Crew', ...name.split('/')].join(' / ');

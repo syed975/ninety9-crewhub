@@ -18,6 +18,7 @@ import {
 } from '../lib/shoots';
 import { closeShoot } from '../lib/shootlink';
 import { shootFolder, type ShootFolder } from '../lib/mega';
+import { clientNames } from '../lib/data';
 import { folderSection } from './shootfolder';
 import type { Ctx } from '../modules/types';
 import '../styles/shoots.css';
@@ -40,13 +41,15 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
       h('p', { class: 'empty' }, "This shoot can't be opened. It may be over, cancelled, or someone else has it."));
   }
   const canTick = p.on_shoot || p.lead;
-  const [items, checks, team, free, x, folder] = await Promise.all([
+  const [items, checks, team, free, x, folder, clients] = await Promise.all([
     canTick ? shotList([id]) : Promise.resolve([] as ShotItem[]),
     canTick ? shotChecks([id]) : Promise.resolve([]),
     p.lead ? teamList() : Promise.resolve([]),
     p.lead && p.day ? whoIsFree(p.day) : Promise.resolve([]),
     shootExtras(id),
     canTick ? shootFolder(id) : Promise.resolve(null as ShootFolder | null),
+    // Zuhayr: client names for "Move to client" on an _Inbox folder (0036).
+    ctx.me.role === 'owner' ? clientNames() : Promise.resolve(undefined),
   ]);
   const act = async (fn: () => Promise<string | null>, ok: string) => { const err = await fn(); ctx.refresh(err ?? ok); };
   // Field taps that may be queued offline.
@@ -108,7 +111,7 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   }
 
   // ---- MEGA footage folder (0035)
-  const fsec = canTick ? folderSection(folder, id, p.status, ctx) : null;
+  const fsec = canTick ? folderSection(folder, id, p.status, ctx, clients) : null;
   if (fsec) root.append(fsec);
 
   // ---- crew on it

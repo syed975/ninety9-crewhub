@@ -8,10 +8,12 @@ import { plusDays, todayCentral } from './when';
 export interface Task {
   id: string; title: string; note: string | null; person_id: string; due: string | null;
   status: 'open' | 'done' | 'cancelled'; done_at: string | null; created_by: string | null; created_at: string;
+  /** 0036: Zuhayr asked for a MEGA folder in _Tasks. */
+  needs_folder?: boolean;
   who?: { name: string } | null;
 }
 
-const COLS = 'id, title, note, person_id, due, status, done_at, created_by, created_at, who:people!crew_tasks_person_id_fkey(name)';
+const COLS = 'id, title, note, person_id, due, status, done_at, created_by, created_at, needs_folder, who:people!crew_tasks_person_id_fkey(name)';
 
 /** Open tasks, plus ones done in the last 7 days (so Done shows, and Undo has something to undo). */
 export async function listTasks(): Promise<Task[] | null> {
@@ -23,7 +25,7 @@ export async function listTasks(): Promise<Task[] | null> {
 }
 
 /** Zuhayr or Huzaifa gives a task to one person. */
-export async function addTask(t: { title: string; person_id: string; due: string | null; note: string | null }, by: string): Promise<string | null> {
+export async function addTask(t: { title: string; person_id: string; due: string | null; note: string | null; needs_folder?: boolean }, by: string): Promise<string | null> {
   const { error } = await supabase.from('crew_tasks').insert({ ...t, created_by: by });
   return error ? 'That didn\'t save. Try again.' : null;
 }

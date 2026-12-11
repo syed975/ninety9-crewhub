@@ -9,6 +9,7 @@ import { day, todayCentral } from '../lib/when';
 import { undoable } from '../lib/undo';
 import { ask } from '../lib/ask';
 import type { Ctx } from '../modules/types';
+import { openLink } from './upload';
 import '../styles/field.css';
 import '../styles/tasks.css';
 
@@ -44,24 +45,25 @@ function taskRow(t: Task, today: string, extra: (HTMLElement | null)[], who?: st
 }
 
 /** My tasks, open first. Null when I have none (the section isn't drawn). */
-export function myTasks(ctx: Ctx, tasks: Task[]): HTMLElement | null {
+export function myTasks(ctx: Ctx, tasks: Task[], folders?: Map<string, { folder_url: string | null }>): HTMLElement | null {
   const today = todayCentral();
   const mine = tasks.filter((t) => t.person_id === ctx.me.id)
     .sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || (a.due ?? '9999').localeCompare(b.due ?? '9999'));
   if (!mine.length) return null;
-  return h('section', { class: 'tasks', id: 'sec-tasks' },
+  return h('section', { class: 'tasks', id: 'tasks-mine' },
     h('h3', {}, 'My tasks'),
     h('div', { class: 'list' }, ...mine.map((t) => {
-      if (t.status !== 'open') return taskRow(t, today, []);
+      const link = openLink(folders?.get(t.id)?.folder_url, 'Open folder');
+      if (t.status !== 'open') return taskRow(t, today, [link]);
       const btn = h('button', { type: 'button', class: 'btn small' }, 'Done') as HTMLButtonElement;
-      const row = taskRow(t, today, [btn]);
+      const row = taskRow(t, today, [btn, link]);
       btn.onclick = () => doneLater(ctx, btn, row, t);
       return row;
     })));
 }
 
 /** Zuhayr / Huzaifa: every task, late first, then open by due date, then done this week. */
-export function teamTasks(ctx: Ctx, tasks: Task[] | null, people: Person[]): HTMLElement {
+export function teamTasks(ctx: Ctx, tasks: Task[] | null, people: Person[], folders?: Map<string, { folder_url: string | null; folder_name: string | null }>): HTMLElement {
   const today = todayCentral();
   const newBtn = h('button', { type: 'button', class: 'btn small primary', onclick: (() => newTaskSheet(ctx, people)) as EventListener }, 'New task');
   const head = h('div', { class: 'row-line' }, h('h3', {}, 'Tasks'), newBtn);
@@ -85,7 +87,10 @@ export function teamTasks(ctx: Ctx, tasks: Task[] | null, people: Person[]): HTM
         const err = await cancelTask(t.id);
         ctx.refresh(err ?? 'Task taken off.');
       }) as EventListener }, 'Take off') : null;
-      return taskRow(t, today, [off], who);
+      const f = folders?.get(t.id);
+      const row = taskRow(t, today, [off, openLink(f?.folder_url, 'Open folder')], who);
+      if (t.needs_folder && !f?.folder_url) row.append(h('p', { class: 'meta muted' }, 'Folder in _Tasks is made within a few minutes.'));
+      return row;
     })));
 }
 
@@ -96,6 +101,9 @@ export function newTaskSheet(ctx: Ctx, people: Person[]): void {
     ...people.map((p) => h('option', { value: p.id }, p.name))) as HTMLSelectElement;
   const due = h('input', { type: 'date', 'aria-label': 'Due', min: todayCentral() }) as HTMLInputElement;
   const note = h('textarea', { rows: '3', maxlength: '1000', placeholder: 'Anything they need to know', 'aria-label': 'Note' }) as HTMLTextAreaElement;
+  // Zuhayr only: a MEGA folder for it in /Ninety9 Crew/_Tasks (0036).
+  const folder = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const folderRow = ctx.me.role === 'owner' ? h('label', { class: 'cbx' }, folder, 'Needs a folder') : null;
   const msg = h('p', { class: 'msg', role: 'alert' });
   const save = h('button', { type: 'button', class: 'btn primary big' }, 'Send task') as HTMLButtonElement;
   const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel') as HTMLButtonElement;
@@ -104,7 +112,7 @@ export function newTaskSheet(ctx: Ctx, people: Person[]): void {
     h('div', { class: 'sheet-body' },
       h('div', { class: 'grip', 'aria-hidden': 'true' }),
       h('p', { class: 'ask-q' }, 'New task'),
-      h('div', { class: 'stack' }, field('Task', title), field('Who', who), field('Due', due), field('Note', note)),
+      h('div', { class: 'stack' }, field('Task', title), field('Who', who), field('Due', due), field('Note', note), folderRow),
       msg,
       h('div', { class: 'stack mt10' }, save, cancel))) as HTMLDialogElement;
   const err = (m: string) => { msg.className = 'msg err'; msg.textContent = m; };
@@ -112,7 +120,7 @@ export function newTaskSheet(ctx: Ctx, people: Person[]): void {
     if (!title.value.trim()) return err('Say what the task is.');
     if (!who.value) return err('Pick who it\'s for.');
     save.disabled = true;
-    const e = await addTask({ title: title.value.trim(), person_id: who.value, due: due.value || null, note: note.value.trim() || null }, ctx.me.id);
+    const e = await addTask({ title: title.value.trim(), person_id: who.value, due: due.value || null, note: note.value.trim() || null, needs_folder: folder.checked }, ctx.me.id);
     if (e) { save.disabled = false; return err(e); }
     const name = people.find((p) => p.id === who.value)?.name.split(' ')[0] ?? 'them';
     dlg.close();

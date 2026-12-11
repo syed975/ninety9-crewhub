@@ -15,6 +15,8 @@ export interface Ticket {
   is_test: boolean; clients?: { name: string; private?: boolean } | null;
   /** 0016: false for an open job that's past or undated (same rule as Slack's postable()). */
   is_current?: boolean;
+  /** 0036: when the holder tapped Done uploading. */
+  uploaded_at?: string | null;
 }
 export interface Edit {
   id: string; ticket_id: string | null; project: string; client_name: string | null;

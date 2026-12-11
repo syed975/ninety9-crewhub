@@ -248,12 +248,21 @@ The Quotes tab prices a lead from the brain's price book. Owner; partner only wh
 
 When a shoot is booked, the app makes its MEGA folders and links in one dedicated Ninety9 MEGA account:
 
+Every job has a place (0036). Names sort by themselves: ISO date first, subfolders 01-04, the exact client name, cleaned of `/ \ : * ? " < > |`.
+
 ```
-/Ninety9 Crew/<Client>/<YYYY-MM-DD> <Shoot>/
-    01 Raw   02 Selects   03 Edits   04 Final
+/Ninety9 Crew/<Client>/<YYYY-MM-DD> <Shoot>/            01 Raw  02 Selects  03 Edits  04 Final
+/Ninety9 Crew/<Client>/<YYYY-MM-DD> <Project> - Edit/   03 Edits  04 Final        (edit tickets with no shoot)
+/Ninety9 Crew/_Tasks/<YYYY-MM-DD> <title>/                                        (tasks with "Needs a folder")
+/Ninety9 Crew/_Inbox/...                                                          (no client yet)
 ```
 
-Client first (0036). Private clients (Thumbtack etc.) go under `Private clients` with the public title; a shoot with no client under `No client` (`mega_clients()`).
+Private clients (Thumbtack etc.) go under `Private clients` with the public title. Zuhayr moves an `_Inbox` folder with **Move to client** (shoot page, Jobs → All tickets): `mega_move()` queues it and the function moves it by handle, so its links keep working. Links are kept per job: `shoot_storage` (shoots) and `job_storage` (edit-only tickets, tasks), each with the team link, the `03 Edits` link and the `04 Final` link. Crew read them only for their own tickets (`ticket_folders()`, `task_folders()`, `shoot_folder()`).
+
+**Account (option B, used):** Zuhayr's main MEGA (56 TB) owns `Ninety9 Crew` and shares it with **full access** to a free helper account. `MEGA_EMAIL` / `MEGA_PASSWORD` are the helper's. The function finds `Ninety9 Crew` in the helper's own Cloud Drive first, then among its incoming shares, and makes everything inside it. If the helper can't write there (read-only share, or MEGA refuses links on someone else's nodes), every job shows **Helper can't write to the shared folder** on the shoot page and in All tickets.
+**Fallback (option A):** set `MEGA_EMAIL` / `MEGA_PASSWORD` to the main account instead. `Ninety9 Crew` is then in its own Cloud Drive, and Zuhayr shares it with the crew from there. Nothing else changes.
+
+**Upload steps** show on every ticket card and the shoot page next to Open in MEGA (`src/screens/upload.ts`). Crew tap **Done uploading**: it sets `tickets.uploaded_at`, tells Zuhayr (`upload` notification) and moves Home's button from Upload footage to Log hours.
 
 - **Who makes them:** the `mega-folders` Edge Function (`_shared/mega.ts`, live side in `_shared/mega_live.ts`, megajs 1.3.10 pinned). Never the browser. The 5-minute sync has one step (`_shared/mega_step.ts` → `mega_kick()`) that starts it through pg_net when a shoot needs folders, so a slow MEGA login never holds up the Notion sync. Zuhayr's **Make folders now** on a shoot page calls `mega_queue()`, which queues the shoot and starts the function the same way.
 - **Which shoots:** status scheduled (Booked), a date in the next 60 days, no folder yet (`mega_todo()`); or queued by Zuhayr. Up to 8 shoots a run, a short pause between them, busy / rate-limit errors retried with back-off (1s, 2s, 4s). One shoot failing is marked `error` with the text and the rest go on; errors retry hourly, 5 times, or when queued again. Rows are locked while a run works on them (`mega_claim()`), so two runs never make the same folder.

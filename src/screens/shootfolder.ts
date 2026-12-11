@@ -7,18 +7,23 @@ import '../styles/mega.css';
 import { h } from '../lib/dom';
 import { folderLeaf, folderPath, queueFolders, renameFolder, shareFinal, storageStatus, SUBFOLDERS, type ShootFolder } from '../lib/mega';
 import { ago } from '../lib/when';
+import { doneUploadingBtn, moveToClient, uploadSteps } from './upload';
 import type { Ctx } from '../modules/types';
 
-export function folderSection(f: ShootFolder | null, shootId: string, shootStatus: string, ctx: Ctx): HTMLElement | null {
+export function folderSection(f: ShootFolder | null, shootId: string, shootStatus: string, ctx: Ctx, clients?: string[]): HTMLElement | null {
   if (!f) return null;
   const owner = ctx.me.role === 'owner';
   const sec = h('section', { class: 'section mega', id: 'sec-folder' }, h('h3', {}, 'Footage folder'));
 
   if (f.folder_url) {
     sec.append(
-      h('a', { class: 'btn primary mega-open', href: f.folder_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in MEGA'),
-      h('p', { class: 'meta muted mega-hint' }, 'Inside: ' + SUBFOLDERS.join(', ') + '. Upload raw footage to 01 Raw.'));
-    if (!f.lead) sec.append(h('p', { class: 'meta muted' }, 'To upload, open the shared Ninety9 Crew folder in your MEGA app. This link is view only.'));
+      h('div', { class: 'up-row' },
+        h('a', { class: 'btn primary mega-open', href: f.folder_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in MEGA'),
+        f.edits_url ? h('a', { class: 'btn small', href: f.edits_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open 03 Edits') : null,
+        // Crew on the shoot: Done uploading tells Zuhayr and moves Home's button to Log hours (0036).
+        f.lead ? null : doneUploadingBtn(ctx, f.uploaded_at, null, shootId)),
+      h('p', { class: 'meta muted mega-hint' }, 'Inside: ' + SUBFOLDERS.join(', ') + '.'),
+      uploadSteps(['shoot', 'final', 'first']));
   } else {
     sec.append(h('p', { class: 'empty' }, f.lead ? 'No folder yet.' : 'The folder shows here once it is made.'));
   }
@@ -38,6 +43,7 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
     h('span', { class: 'chip ' + st.tone }, st.text), h('span', { class: 'meta muted' }, when.trim()),
     f.folder_name ? h('div', { class: 'meta mono mega-name' }, folderPath(f.folder_name)) : null));
   if (f.rename_to) sec.append(h('p', { class: 'meta muted' }, `Renaming to "${f.rename_to}" within a few minutes.`));
+  if (clients) { const mv = moveToClient(ctx, f.folder_name ?? null, f.status === 'made' ? 'shoot' : null, shootId, clients, f.move_to); if (mv) sec.append(mv); }
   // An error shows on a made folder too (a rename that didn't go through).
   if (f.error && (f.status === 'error' || f.status === 'made')) sec.append(h('p', { class: 'mega-err' }, f.error));
   if (f.status === 'dry-run') sec.append(h('p', { class: 'meta muted' }, 'MEGA login is not set up yet, so nothing was made. Add MEGA_EMAIL and MEGA_PASSWORD in Supabase.'));

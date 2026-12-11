@@ -1,26 +1,26 @@
-// Jobs (0032, Slate): one tab for work to take and work I hold, as segments:
-//   Open      open jobs to grab (tickets.ts). The server refuses a grab that overlaps one of
-//             my shoots and the card shows "Clashes with <shoot>" (0032 trigger).
-//   Offers    parts Zuhayr or Huzaifa offered to me: Accept / Decline.
-//   My edits  my edits that aren't delivered; tap opens the card on the edit board.
-//   My gear   gear checked out to me, with the due-back date.
-// Owner and partner also get "All tickets" (open and taken) with assign controls: Zuhayr
-// assigns directly (assign_ticket(), not blocked by a clash but it warns), Huzaifa offers.
-// Tasks (0036): "My tasks" sits on top of Open for whoever has one; All tickets starts with
-// the team's tasks and the New task sheet (tasks.ts). Both are #sec-tasks, so a task
-// notification (?tab=jobs&section=tasks) scrolls to them.
+// Jobs (0032, Slate; split by work in 0036): one tab for work to take and work I hold.
+//   To shoot  my shoot tickets, each with its MEGA folder, the 01 Raw upload steps and Done
+//             uploading; then shoot jobs open to grab (tickets.ts). The server refuses a grab
+//             that overlaps one of my shoots ("Clashes with <shoot>", 0032 trigger).
+//   To edit   my edit / design tickets, each with its folder opening at 03 Edits, the steps,
+//             the review link filled in from that folder and Send for review; then edit jobs
+//             open to grab. Uploads always go to that ticket's own folder.
+//   Tasks     my tasks (0036). Offers, My gear as before.
+// Owner and partner also get "All tickets": the team's tasks (New task), then every current
+// ticket split the same way (To shoot / To edit), sortable by client, date, status or person
+// (kept on this device), with the folder path and, for _Inbox folders, Move to client.
+// Zuhayr assigns directly (assign_ticket(), warns on a clash), Huzaifa offers.
 // Owner only: Booking intake and Quotes (their own screens, shown here as segments).
 // Only the open segment's data is loaded. Counts come from hub_counts() (one call).
 import { h } from '../lib/dom';
 import { listTickets, crewList, type Ticket } from '../lib/data';
-import { editBoard } from '../lib/editboard';
 import { gearDesk } from '../lib/gear';
 import { myOffers, offerTicket, partName, respondOffer, longDay } from '../lib/shoots';
 import { openShoot } from '../lib/shootlink';
 import { assignTicket, hubCounts, type HubCounts } from '../lib/hubs';
 import { editStatus, statusTone, ticketStatus } from '../lib/status';
 import type { Ctx } from '../modules/types';
-import { byClient, NO_CLIENT, openTicketsView, partLabel, when } from './tickets';
+import { NO_CLIENT, openTicketsView, partLabel, when } from './tickets';
 import { openEditCard } from './edits';
 import { bookingScreen } from './booking';
 import { quoteScreen } from './quote';
@@ -30,9 +30,14 @@ import { undoable } from '../lib/undo';
 import { ask } from '../lib/ask';
 import { listTasks } from '../lib/tasks';
 import { myTasks, teamTasks } from './tasks';
+import { clientNames } from '../lib/data';
+import { editBoard as loadBoard, sendForReview, startEdit, type BoardEdit } from '../lib/editboard';
+import { taskFolders, ticketFolders, type TicketFolder } from '../lib/mega';
+import { savedSort, sortBy, sortMenu, type SortBy } from '../lib/sort';
+import { doneUploadingBtn, moveToClient, openLink, pathLine, uploadSteps } from './upload';
 
-type Seg = 'open' | 'offers' | 'edits' | 'gear' | 'all' | 'booking' | 'quotes';
-let seg: Seg = 'open'; // kept while the app is open
+type Seg = 'shoot' | 'edit' | 'tasks' | 'offers' | 'gear' | 'all' | 'booking' | 'quotes';
+let seg: Seg = 'shoot'; // kept while the app is open
 
 /** Open Jobs on a segment (Home's task rows open the team list or my tasks). */
 export function jobsAt(s: Seg): void { seg = s; }
@@ -43,14 +48,15 @@ export async function jobsScreen(ctx: Ctx): Promise<HTMLElement> {
   const owner = role === 'owner';
   const counts = await hubCounts();
   const segs: [Seg, string, number | undefined][] = [
-    ['open', 'Open', counts?.jobs],
+    ['shoot', 'To shoot', undefined],
+    ['edit', 'To edit', counts?.edits],
+    ['tasks', 'Tasks', undefined],
     ['offers', 'Offers', counts?.offers],
-    ['edits', 'My edits', counts?.edits],
     ['gear', 'My gear', counts?.gear],
     ...(lead ? [['all', 'All tickets', counts?.taken] as [Seg, string, number | undefined]] : []),
     ...(owner ? [['booking', 'Booking intake', counts?.booking], ['quotes', 'Quotes', counts?.money?.quotes]] as [Seg, string, number | undefined][] : []),
   ];
-  if (!segs.some(([k]) => k === seg)) seg = 'open';
+  if (!segs.some(([k]) => k === seg)) seg = 'shoot';
 
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Jobs' }, ...segs.map(([k, label, n]) =>
     h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === seg), onclick: (() => { seg = k; ctx.refresh(); }) as EventListener },
@@ -70,18 +76,21 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
   const me = ctx.me;
   const toShoot = (id: string) => openShoot(ctx, id, 'jobs');
   switch (s) {
-    case 'open': {
-      const [tickets, tasks] = await Promise.all([listTickets(), listTasks()]);
-      const mine = myTasks(ctx, tasks ?? []);
-      let view = openTicketsView(tickets, (m) => ctx.refresh(m), toShoot, me.role !== 'crew');
-      // Nothing open: say what to do next (keep your week set so Zuhayr can offer you shoots).
-      if (view.querySelector('.empty')) view = emptyState('No open jobs right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
-      return mine ? h('div', {}, mine, h('h3', {}, 'Open jobs'), view) : view;
+    case 'shoot':
+    case 'edit': {
+      const tickets = await listTickets();
+      return s === 'shoot' ? toShootSeg(ctx, tickets) : toEditSeg(ctx, tickets);
+    }
+
+    case 'tasks': {
+      const [tasks, folders] = await Promise.all([listTasks(), taskFolders()]);
+      if (!tasks) return h('p', { class: 'empty' }, "Tasks didn't load. Pull down to try again.");
+      return myTasks(ctx, tasks, folders) ?? emptyState('No tasks on you.', ['See shoots to grab', () => { seg = 'shoot'; ctx.refresh(); }]);
     }
 
     case 'offers': {
       const list = await myOffers();
-      if (!list.length) return emptyState('No offers right now.', ['See open jobs', () => { seg = 'open'; ctx.refresh(); }]);
+      if (!list.length) return emptyState('No offers right now.', ['See open jobs', () => { seg = 'shoot'; ctx.refresh(); }]);
       return h('div', { class: 'list' }, ...list.map((o) => {
         const msg = h('p', { class: 'msg' });
         // Accept: the card goes at once, with Undo; sent when the Undo window closes (undo.ts).
@@ -117,17 +126,6 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
       }));
     }
 
-    case 'edits': {
-      const rows = await editBoard();
-      if (!rows) return h('p', { class: 'empty' }, "Edits didn't load. Pull down to try again.");
-      const mine = rows.filter((e) => e.person_id === me.id && e.status !== 'Delivered')
-        .sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'));
-      if (!mine.length) return emptyState('No edits on you.', ['Find an edit to grab', () => { seg = 'open'; ctx.refresh(); }]);
-      return h('div', { class: 'list' }, ...mine.map((e) => h('button', { type: 'button', class: 'row tap', onclick: (() => openEditCard(ctx, e.id)) as EventListener },
-        h('span', { class: 'grow' }, h('b', {}, e.title), h('span', { class: 'meta block' }, [e.client, e.due ? 'Due ' + shortDate(e.due) : 'No due date'].filter(Boolean).join(' · '))),
-        h('span', { class: 'chip ' + statusTone(e.status) }, editStatus(e.status)))));
-    }
-
     case 'gear': {
       const items = await gearDesk();
       if (!items) return h('p', { class: 'empty' }, "Gear didn't load. Pull down to try again.");
@@ -149,25 +147,117 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
   }
 }
 
-// Every current ticket, open first, then taken. Zuhayr: Assign (direct) or Offer. Huzaifa: Offer.
+// ---------------------------------------------------------------- To shoot / To edit (mine)
+
+const held = (t: Ticket) => ['grabbed', 'in_progress'].includes(t.status) && t.is_current !== false;
+const isShootJob = (t: Ticket) => t.part === 'shoot';
+
+/** My shoot tickets (folder, 01 Raw steps, Done uploading), then shoot jobs open to grab. */
+async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
+  const lead = ctx.me.role !== 'crew';
+  const mine = tickets.filter((t) => t.person_id === ctx.me.id && isShootJob(t) && held(t))
+    .sort((a, b) => (a.day ?? '9999').localeCompare(b.day ?? '9999'));
+  const folders = await ticketFolders(mine.map((t) => t.id));
+  const cards = mine.map((t) => {
+    const f = folders.get(t.id);
+    return h('div', { class: 'job', id: 'job-' + t.id },
+      h('div', { class: 'row-line' },
+        t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!, 'jobs')) as EventListener }, t.title) : h('b', {}, t.title),
+        h('span', { class: 'chip ' + statusTone(t.status) }, ticketStatus(t.status))),
+      h('div', { class: 'meta muted' }, [when(t), t.place].filter(Boolean).join(' · ')),
+      f?.folder_url ? uploadSteps(['shoot', 'first']) : h('p', { class: 'meta muted' }, 'The MEGA folder shows here once it is made.'),
+      h('div', { class: 'up-row' }, openLink(f?.folder_url), f?.folder_url ? doneUploadingBtn(ctx, f.uploaded_at ?? t.uploaded_at, t.id) : null));
+  });
+  const open = tickets.filter((t) => isOpenGroup(tickets, t, true));
+  let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead);
+  if (grab.querySelector('.empty')) grab = emptyState('No shoots to grab right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
+  return h('div', {},
+    h('h3', { class: 'jobs-h' }, 'Your shoots'),
+    cards.length ? h('div', { class: 'list' }, ...cards) : h('p', { class: 'empty' }, 'No shoots on you.'),
+    h('h3', { class: 'jobs-h' }, 'Open to grab'), grab);
+}
+
+/** True for an open ticket whose job (group) is a shoot job (wantShoot) or an edit-only job. */
+function isOpenGroup(all: Ticket[], t: Ticket, wantShoot: boolean): boolean {
+  if (t.status !== 'open') return false;
+  const hasShoot = all.some((x) => x.group_id === t.group_id && x.part === 'shoot' && x.status !== 'cancelled');
+  return wantShoot ? hasShoot : !hasShoot;
+}
+
+/** My edit tickets: folder at 03 Edits, steps, review link filled in, Send for review. */
+async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
+  const lead = ctx.me.role !== 'crew';
+  const mine = tickets.filter((t) => t.person_id === ctx.me.id && !isShootJob(t) && held(t));
+  const [folders, board] = await Promise.all([ticketFolders(mine.map((t) => t.id)), loadBoard()]);
+  const editOf = (t: Ticket) => (board ?? []).find((e) => e.ticket_id === t.id && e.person_id === ctx.me.id);
+  const rows = mine.map((t) => ({ t, e: editOf(t) }))
+    .filter(({ e }) => !e || e.status !== 'Delivered')
+    .sort((a, b) => (a.e?.due ?? a.t.due ?? '9999').localeCompare(b.e?.due ?? b.t.due ?? '9999'));
+  const cards = rows.map(({ t, e }) => editCard(ctx, t, e, folders.get(t.id)));
+  // Edit-only jobs open to grab; a shoot's edit part is grabbed from To shoot ("Grab shoot + edit").
+  const open = tickets.filter((t) => isOpenGroup(tickets, t, false));
+  let grab = openTicketsView(open, (m) => ctx.refresh(m), undefined, lead);
+  if (grab.querySelector('.empty')) grab = h('p', { class: 'empty' }, 'No edits to grab right now.');
+  return h('div', {},
+    h('h3', { class: 'jobs-h' }, 'Your edits'),
+    cards.length ? h('div', { class: 'list' }, ...cards) : h('p', { class: 'empty' }, 'No edits on you.'),
+    h('h3', { class: 'jobs-h' }, 'Open to grab'), grab);
+}
+
+function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, f: TicketFolder | undefined): HTMLElement {
+  const title = e?.title ?? t.title.replace(/ [–-] edit$/i, '');
+  const url = f?.edits_url ?? f?.folder_url ?? null;
+  const msg = h('p', { class: 'msg' });
+  let review: HTMLElement | null = null;
+  if (e && (e.status === 'Not started' || e.status === 'In progress')) {
+    // The review link starts as this ticket's 03 Edits folder; a Frame.io or Drive link works too.
+    const link = h('input', { type: 'url', value: e.review_link ?? url ?? '', placeholder: 'Review link (MEGA, Frame.io, Drive)', 'aria-label': 'Review link' }) as HTMLInputElement;
+    const send = h('button', { type: 'button', class: 'btn small primary', onclick: (async (ev: Event) => {
+      const b = ev.currentTarget as HTMLButtonElement;
+      b.disabled = true;
+      let err = e.status === 'Not started' ? await startEdit(e.id) : null;
+      err = err ?? await sendForReview(e.id, link.value);
+      if (err) { b.disabled = false; msg.className = 'msg err'; msg.textContent = err; return; }
+      ctx.refresh(`${title}: sent for review`);
+    }) as EventListener }, 'Send for review');
+    review = h('div', { class: 'review-box' }, link, h('div', { class: 'actions' }, send));
+  }
+  return h('div', { class: 'job', id: 'job-' + t.id },
+    h('div', { class: 'row-line' },
+      e ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openEditCard(ctx, e.id)) as EventListener }, title) : h('b', {}, title),
+      h('span', { class: 'chip ' + statusTone(e?.status ?? t.status) }, e ? editStatus(e.status) : ticketStatus(t.status))),
+    h('div', { class: 'meta muted' }, [partLabel(t), e?.client ?? t.clients?.name, (e?.due ?? t.due) ? 'Due ' + shortDate((e?.due ?? t.due)!) : 'No due date'].filter(Boolean).join(' · ')),
+    url ? uploadSteps(['edit', 'final'], title) : h('p', { class: 'meta muted' }, 'The MEGA folder shows here once it is made.'),
+    h('div', { class: 'up-row' }, openLink(url, f?.edits_url ? 'Open 03 Edits' : 'Open in MEGA')),
+    review, e?.status === 'In review' ? h('p', { class: 'meta muted' }, 'Sent. Waiting on Zuhayr or Huzaifa.') : null, msg);
+}
+
+// ---------------------------------------------------------------- All tickets (owner / partner)
+
+// Tasks first, then every current ticket split To shoot / To edit, sorted by the saved pick.
 async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElement> {
   const owner = ctx.me.role === 'owner';
-  const [tickets, people, tasks] = await Promise.all([listTickets(), crewList(), listTasks()]);
+  const [tickets, people, tasks, clients, tf] = await Promise.all([listTickets(), crewList(), listTasks(), owner ? clientNames() : Promise.resolve([] as string[]), taskFolders()]);
   const crew = people.filter((p) => p.active && p.role !== 'owner');
-  // Tasks first (late ones on top), then every ticket grouped by client.
-  const taskBlock = teamTasks(ctx, tasks, crew);
-  const nameOf = (id: string | null) => people.find((p) => p.id === id)?.name ?? 'Someone';
-  const live = tickets.filter((t) => !t.is_test && t.is_current !== false && ['open', 'grabbed', 'in_progress'].includes(t.status))
-    .sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || (a.day ?? a.due ?? '9999').localeCompare(b.day ?? b.due ?? '9999'));
-  if (!live.length) return h('div', {}, taskBlock, emptyState('No open or taken tickets right now.', ['Open schedule', () => ctx.go('schedule')]));
+  const taskBlock = teamTasks(ctx, tasks, crew, tf);
+  const nameOf = (id: string | null) => people.find((p) => p.id === id)?.name ?? (id ? 'Someone' : 'No one yet');
+  const live = tickets.filter((t) => !t.is_test && t.is_current !== false && ['open', 'grabbed', 'in_progress'].includes(t.status));
+  const folders = await ticketFolders(live.map((t) => t.id));
+  let by: SortBy = savedSort('alltickets');
 
   const row = (t: Ticket) => {
+    const f = folders.get(t.id);
     const msg = h('p', { class: 'msg' });
     const head = h('div', { class: 'row-line' },
       t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!, 'jobs')) as EventListener }, t.title) : h('b', {}, t.title),
       h('span', { class: 'chip ' + statusTone(t.status) }, ticketStatus(t.status)));
-    const meta = h('div', { class: 'meta muted' }, [partLabel(t), when(t), t.clients?.name, t.status === 'open' ? null : nameOf(t.person_id)].filter(Boolean).join(' · '));
-    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta);
+    const meta = h('div', { class: 'meta muted' }, [partLabel(t), when(t), t.clients?.name ?? NO_CLIENT, t.status === 'open' ? null : nameOf(t.person_id),
+      t.uploaded_at ? 'Uploaded' : null].filter(Boolean).join(' · '));
+    const folder = h('div', {}, pathLine(f?.folder_name),
+      f?.folder_url ? h('div', { class: 'up-row' }, openLink(t.part === 'shoot' ? f.folder_url : f.edits_url ?? f.folder_url, t.part === 'shoot' ? 'Open in MEGA' : 'Open 03 Edits')) : null,
+      f?.status === 'error' && f.error ? h('p', { class: 'mega-err' }, f.error) : null,
+      moveToClient(ctx, f?.folder_name ?? null, f?.store ?? null, f?.ref ?? null, clients));
+    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, folder);
 
     const pick = h('select', { class: 'small', 'aria-label': `Who for ${t.title}` }, h('option', { value: '' }, 'Pick someone'),
       ...crew.map((p) => h('option', { value: p.id }, p.name))) as HTMLSelectElement;
@@ -188,12 +278,30 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
       if (err) { msg.className = 'msg err'; msg.textContent = err; btn.disabled = false; return; }
       ctx.refresh(`Offered to ${nameOf(pick.value)}.`);
     }) as EventListener }, 'Offer');
-    return h('div', { class: 'job' }, head, meta, h('div', { class: 'actions mt8' }, pick, owner ? assign : null, offer), msg);
+    return h('div', { class: 'job' }, head, meta, folder, h('div', { class: 'actions mt8' }, pick, owner ? assign : null, offer), msg);
   };
-  // Group by client (A to Z, "No client" last), dates inside each group.
-  const groups = new Map<string, Ticket[]>();
-  for (const t of live) { const c = t.clients?.name || NO_CLIENT; groups.set(c, [...(groups.get(c) ?? []), t]); }
-  const order = [...groups.keys()].map((client) => ({ client })).sort(byClient);
-  return h('div', {}, taskBlock, h('h3', {}, 'Tickets'),
-    h('div', { class: 'list' }, ...order.flatMap(({ client }) => [h('h3', { class: 'client-h' }, client), ...groups.get(client)!.map(row)])));
+
+  const key = (t: Ticket) => ({ client: t.clients?.name ?? NO_CLIENT, date: t.day ?? t.due, status: t.status, person: t.status === 'open' ? '' : nameOf(t.person_id) });
+  // Grouped under a heading when sorted by client or person; a flat list for date and status.
+  const block = (label: string, list: Ticket[]) => {
+    const sorted = sortBy(list, by, key);
+    const groupOf = (t: Ticket) => (by === 'client' ? key(t).client : by === 'person' ? key(t).person || 'Open' : null);
+    const out: HTMLElement[] = [];
+    let last: string | null = null;
+    for (const t of sorted) {
+      const g = groupOf(t);
+      if (g !== null && g !== last) { out.push(h('h4', { class: 'client-h' }, g)); last = g; }
+      out.push(row(t));
+    }
+    return h('section', { class: 'mt10' }, h('h3', { class: 'jobs-h' }, `${label} (${list.length})`),
+      list.length ? h('div', { class: 'list' }, ...out) : h('p', { class: 'empty' }, 'Nothing here right now.'));
+  };
+  const shootJobs = live.filter((t) => t.part === 'shoot' || (t.shoot_id !== null && live.some((x) => x.group_id === t.group_id && x.part === 'shoot')));
+  const shootIds = new Set(shootJobs.map((t) => t.id));
+  const editJobs = live.filter((t) => !shootIds.has(t.id));
+  const lists = h('div', {});
+  const draw = () => lists.replaceChildren(block('To shoot', shootJobs.filter((t) => t.part === 'shoot')), block('To edit', [...editJobs, ...shootJobs.filter((t) => t.part !== 'shoot')]));
+  draw();
+  const menu = sortMenu('alltickets', by, (b) => { by = b; draw(); });
+  return h('div', {}, taskBlock, live.length ? h('div', {}, menu, lists) : emptyState('No open or taken tickets right now.', ['Open schedule', () => ctx.go('schedule')]));
 }

@@ -163,7 +163,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   unsubscribe?.();
   let t: number | undefined;
   unsubscribe = onChanges(['tickets', 'shoots', 'edits', 'hours', 'board', 'rsvps', 'needs', 'ticket_offers', 'notifications',
-    'time_clock', 'deliverables', 'booking_intake', 'name_claims'], () => {
+    'time_clock', 'deliverables', 'booking_intake', 'name_claims', 'crew_tasks'], () => {
     if (!root.isConnected) { unsubscribe?.(); unsubscribe = null; return; }
     if (editing) return;
     clearTimeout(t); t = window.setTimeout(() => whenSettled(() => { void reload(); }), 600);
@@ -320,7 +320,7 @@ function jobsCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
   // Every open job (what the Hub used to list), loaded only when opened.
   // Only when there are more jobs than the list shows.
   const more = j.groups > new Set(j.list.map((t) => t.group_id)).size;
-  const all = more ? lazyFold(`All open jobs (${j.groups})`, async () => openTicketsView(await listTickets(), (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'home'))) : null;
+  const all = more ? lazyFold(`All open jobs (${j.groups})`, async () => openTicketsView(await listTickets(), (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'home'), ctx.me.role !== 'crew')) : null;
   if (!j.list.length) return h('div', {}, h('p', { class: 'meta' }, 'None that fit your skills right now.'), all);
   return h('div', {},
     list(...j.list.map((t) => h('div', { class: 'hrow' },

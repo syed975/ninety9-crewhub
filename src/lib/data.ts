@@ -12,9 +12,11 @@ export interface Ticket {
   part: Part; kind: string | null; title: string; note: string | null;
   day: string | null; due: string | null; start_time: string | null; end_time: string | null;
   place: string | null; est_hours: number; status: TicketStatus; person_id: string | null;
-  is_test: boolean; clients?: { name: string } | null;
+  is_test: boolean; clients?: { name: string; private?: boolean } | null;
   /** 0016: false for an open job that's past or undated (same rule as Slack's postable()). */
   is_current?: boolean;
+  /** 0036: when the holder tapped Done uploading. */
+  uploaded_at?: string | null;
 }
 export interface Edit {
   id: string; ticket_id: string | null; project: string; client_name: string | null;
@@ -46,7 +48,7 @@ export const monthStart = () => today().slice(0, 8) + '01';
 export async function listTickets(): Promise<Ticket[]> {
   const { data, error } = await supabase
     .from('tickets')
-    .select('*, clients(name), is_current')
+    .select('*, clients(name, private), is_current')
     .neq('status', 'cancelled')
     .order('day', { ascending: true, nullsFirst: false });
   return remember('tickets', error ? null : (data as Ticket[]) ?? [], []);

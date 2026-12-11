@@ -24,6 +24,7 @@ import { undoable } from '../lib/undo';
 import type { Ctx } from '../modules/types';
 import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
+import { isLate, setTaskDone } from '../lib/tasks';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -203,6 +204,14 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
         laterBtn('Accept', (b) => acceptOffer(ctx, b, '.nrow', o)),
         go('Decline', () => void declineOffer(act, o))] });
   }
+  // Tasks (0036): mine, open. Late first, then by due date. Done is undoable.
+  for (const t of (d.tasks ?? []).filter((x) => x.person_id === ctx.me.id && x.status === 'open')) {
+    const late = isLate(t, d.today);
+    out.push({ rank: late ? 0.5 : t.due === d.today ? 1.2 : t.due && t.due <= soon ? 1.7 : 2.05,
+      chip: [late ? 'Late' : t.due === d.today ? 'Today' : t.due ? dayLabel(t.due, d.today).split(',')[0] : 'Task', late ? 'dg' : t.due && t.due <= soon ? 'wn' : 'in'],
+      title: t.title, detail: ['Task', t.note?.split('\n')[0].slice(0, 60)].filter(Boolean).join(' · '),
+      actions: [laterBtn('Done', (b) => later(ctx, b, '.nrow', `Done: ${t.title}`, () => setTaskDone(t.id, true)))] });
+  }
   if (d.frame?.avail) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
   for (const p of d.posts?.list ?? []) {
     if (p.mine || p.got_it) continue;
@@ -228,7 +237,22 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
     [d.intake?.n ?? 0, 3, ['New', 'in'], `${d.intake?.n ?? 0} new ${plural(d.intake?.n ?? 0, 'booking')}`, (d.intake?.list ?? []).map((x) => x.who).filter(Boolean).join(', ') || 'Booking intake', 'Open', () => ctx.go('booking')],
     [n.past, 3, ['Old', 'wn'], `${n.past} past ${plural(n.past, 'job')} still open`, 'Command', 'Open', () => ctx.go('dash', 'past')],
   ];
-  return rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] }));
+  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...teamTaskNeeds(d, ctx)];
+}
+
+/** Zuhayr / Huzaifa: crew tasks that are late, and ones done in the last day (0036). */
+function teamTaskNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
+  const team = (d.tasks ?? []).filter((t) => t.person_id !== ctx.me.id);
+  const late = team.filter((t) => isLate(t, d.today));
+  const done = team.filter((t) => t.status === 'done' && t.done_at && Date.now() - Date.parse(t.done_at) < DAY_MS);
+  const first = (t: { who?: { name: string } | null }) => t.who?.name.split(' ')[0] ?? 'Someone';
+  const open = () => void import('./jobs').then((m) => { m.jobsAt('all'); ctx.go('jobs', 'tasks'); });
+  const out: NeedRow[] = [];
+  if (late.length) out.push({ rank: 0.5, chip: ['Late', 'dg'], title: late.length === 1 ? `Task late: ${late[0].title}` : `${late.length} tasks late`,
+    detail: [...new Set(late.map(first))].join(', '), actions: [go('Open', open)] });
+  if (done.length) out.push({ rank: 3, chip: ['Done', 'ok'], title: done.length === 1 ? `${first(done[0])} finished: ${done[0].title}` : `${done.length} tasks done`,
+    detail: done.length === 1 ? 'Last 24 hours' : [...new Set(done.map(first))].join(', '), actions: [go('See', open)] });
+  return out;
 }
 
 function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
@@ -242,6 +266,7 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   if (req) out.push({ rank: 2, chip: ['Ask', 'in'], title: `${req} creative ${plural(req, 'request')}`, detail: 'From the crew', actions: [go('Reply', () => ctx.go('creative', 'requests'))] });
   out.push(...crewNeeds({ ...d, edits: undefined, jobs: undefined, frame: d.frame ? { ...d.frame, avail: false } : null }, ctx, act));
   if (d.intake?.n) out.push({ rank: 3, chip: ['New', 'in'], title: `${d.intake.n} new ${plural(d.intake.n, 'booking')}`, detail: 'Booking intake', actions: [go('Open', () => ctx.go('booking'))] });
+  out.push(...teamTaskNeeds(d, ctx));
   return out;
 }
 
@@ -306,7 +331,9 @@ export function smartCrew(d: HomeData, ctx: Ctx, act: Act, now = Date.now(), fir
       if (now >= wrap) {
         // Opens the shoot's MEGA folder when it's made (0035), else Deliveries as before.
         const folder = d.folders?.[n.shoot_id];
-        if (!m?.uploaded) return { label: 'Upload footage', icon: 'up', run: () => (folder ? window.open(folder, '_blank', 'noopener') : ctx.go('deliv')) };
+        // Done uploading (0036) on the shoot page or Jobs counts as uploaded too.
+        const uploaded = m?.uploaded || (d.uploads ?? []).includes(n.ticket_id);
+        if (!uploaded) return { label: 'Upload footage', icon: 'up', run: () => (folder ? window.open(folder, '_blank', 'noopener') : ctx.go('deliv')) };
         if (!m?.logged) return { label: 'Log hours', icon: 'check', run: () => ctx.go('hours') };
       } else if (!n.checked_in_at && now >= call - 15 * 60e3) {
         return { label: 'Check in', icon: 'check', run: () => void act(async () => { const r = await checkIn(ctx.me.id, n.shoot_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Checked in.') };

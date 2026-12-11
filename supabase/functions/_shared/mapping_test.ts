@@ -1,6 +1,6 @@
 // deno test supabase/functions — Notion Shoot page → CrewHub tickets.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { centralParts, crewhubSummary, matchCrew, planTickets, seriesKey, shootFacts, shouldPost, type ExistingTicket, type PersonLite, postable, publicTitle } from './mapping.ts';
+import { centralParts, clientFromTitle, crewhubSummary, matchCrew, planTickets, seriesKey, shootFacts, shouldPost, type ExistingTicket, type PersonLite, postable, publicTitle } from './mapping.ts';
 import type { NotionPage } from './notion.ts';
 
 const title = (t: string) => ({ type: 'title', title: [{ plain_text: t }] });
@@ -144,8 +144,9 @@ Deno.test('Tentative (quoted) shoot: no crew tickets, even with crew named in No
   assertEquals(plan, { create: [], update: [], cancel: [], assignedPeople: [] });
 });
 
-Deno.test('Scheduled → Tentative cancels open tickets but keeps ones someone holds', () => {
-  const plan = planTickets(shootFacts(page({ Stage: status('Tentative') })), [
+Deno.test('Scheduled → Tentative with crew named cancels open tickets but keeps ones someone holds', () => {
+  const crew = { type: 'multi_select', multi_select: [{ name: 'Julian' }] };
+  const plan = planTickets(shootFacts(page({ Stage: status('Tentative'), Crew: crew })), [
     existing({}), existing({ id: 't-held', status: 'grabbed', person_id: 'p-maya' }),
   ], people);
   assertEquals(plan.cancel, ['t-shoot']);
@@ -197,4 +198,72 @@ Deno.test('seriesKey: same series, same week → same key', () => {
   assert(seriesKey('Elevation session', '2026-12-08') !== seriesKey('Elevation session', '2026-12-15'));
   assertEquals(seriesKey('Elevation session – edit', '2026-12-08'), seriesKey('Elevation session', '2026-12-08'));
   assertEquals(seriesKey('x', null), null);
+});
+
+// ---------------------------------------------------------------- F18 (12/11): Essentials
+
+Deno.test('uncrewed Tentative shoot: open shoot part + edit part (crew never see it, 0009)', () => {
+  const f = shootFacts(page({ Stage: status('Tentative') }));
+  const plan = planTickets(f, [], people);
+  assertEquals(plan.create.map((t) => [t.part, t.status, t.person_id]), [['shoot', 'open', null], ['edit', 'open', null]]);
+  assert(!shouldPost({ status: 'tentative', notion_crew: [] }, plan.create.map((t) => ({ part: t.part, day: t.day, due: t.due })), '2026-12-01'),
+    'a quote never goes to #tickets');
+});
+
+Deno.test('uncrewed Tentative keeps its open tickets and makes none twice', () => {
+  const f = shootFacts(page({ Stage: status('Tentative') }));
+  const plan = planTickets(f, [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit', kind: 'Video editing', est_hours: 0 })], people);
+  assertEquals([plan.create, plan.cancel], [[], []]);
+});
+
+Deno.test('photo-only shoot: shoot part, no edit part; Headshots and Live stream too', () => {
+  for (const t of ['Photo', 'Headshots', 'Live stream']) {
+    const plan = planTickets(shootFacts(page({ Type: select(t) })), [], people);
+    assertEquals(plan.create.map((x) => x.part), ['shoot'], t);
+  }
+  assertEquals(planTickets(shootFacts(page({ Type: select('Photo + Video') })), [], people).create.map((x) => x.part), ['shoot', 'edit']);
+});
+
+Deno.test('Edit only: one open edit part, no shoot part', () => {
+  const plan = planTickets(shootFacts(page({ Type: select('Edit only') })), [], people);
+  assertEquals(plan.create.map((x) => [x.part, x.status]), [['edit', 'open']]);
+});
+
+Deno.test('Editor named in Notion: the edit part is crewed', () => {
+  const f = shootFacts(page({ Editor: text('Huzaifa') }));
+  assertEquals(f.editorNames, ['Huzaifa']);
+  assertEquals(planTickets(f, [], people).create.map((x) => x.part), ['shoot']);
+  const plan = planTickets(f, [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit', kind: 'Video editing', est_hours: 0 })], people);
+  assertEquals(plan.cancel, ['t-edit']);
+});
+
+Deno.test('Notion Crew names count as crewed even with no CrewHub person (Elevation)', () => {
+  const crew = { type: 'multi_select', multi_select: [{ name: 'Ebrahim' }, { name: 'Abdullah' }] };
+  const f = shootFacts(page({ Shoot: title('Elevation event (Thu)'), Stage: status('Scheduled'), Type: { type: 'select', select: null }, Crew: crew }));
+  const plan = planTickets(f, [], people);
+  assertEquals(plan.create, []);
+  assert(!shouldPost({ status: 'scheduled', notion_crew: f.crewNames }, [{ part: 'shoot', day: '2026-12-20', due: null }], '2026-12-11'));
+});
+
+Deno.test('clientFromTitle: client from the page title when the relation is empty', () => {
+  const name = (t: string) => clientFromTitle(t)?.name ?? null;
+  assertEquals(name('Shaine – video production (Thumbtack SH)'), 'Shaine');
+  assertEquals(name('Ryan K. – NYE wedding ceremony photos, 2 hrs (Thumbtack RK)'), 'Ryan K.');
+  assertEquals(name('Elevation event (Thu)'), 'Elevation');
+  assertEquals(name('Elevation event (Sun)'), 'Elevation');
+  assertEquals(name('Justin L. proposal photos (Thumbtack)'), 'Justin L.');
+  assertEquals(name('JG proposal shoot (Thumbtack quote)'), 'JG');
+  assertEquals(name('MA wedding video (Thumbtack quote)'), 'MA');
+  assertEquals(name('Acme promo'), 'Acme');
+  assertEquals(name('Untitled shoot'), null);
+  assertEquals(name('Event'), 'Event');
+  // Same client, same key, on every run and every day of a series.
+  assertEquals(clientFromTitle('Elevation event (Thu)')?.key, clientFromTitle('ELEVATION event (Tue)')?.key);
+  assert(clientFromTitle('Elevation event (Thu)')!.key.startsWith('title:'));
+});
+
+Deno.test('a past shoot gets no new open tickets (full re-sync stays quiet)', () => {
+  const f = shootFacts(page({ Stage: status('Tentative') }));
+  assertEquals(planTickets(f, [], people, '2026-12-13').create, []);
+  assertEquals(planTickets(f, [], people, '2026-12-12').create.length, 2);
 });

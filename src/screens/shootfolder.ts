@@ -1,23 +1,29 @@
 // Shoot page: the "Footage folder" section (0035). Crew on the shoot get Open in MEGA once
 // the folder is made, and the subfolder names as a hint. Owner / partner also see the status
 // (Made / Queued / Error with the text / Dry run) and the client link (04 Final); Zuhayr gets
-// "Make folders now" and can show the client link to the crew.
+// "Make folders now", "Rename folder" (0036, done on the server by the folder's handle so the
+// links keep working) and can show the client link to the crew.
 import '../styles/mega.css';
 import { h } from '../lib/dom';
-import { queueFolders, shareFinal, storageStatus, SUBFOLDERS, type ShootFolder } from '../lib/mega';
+import { folderLeaf, folderPath, queueFolders, renameFolder, shareFinal, storageStatus, SUBFOLDERS, type ShootFolder } from '../lib/mega';
 import { ago } from '../lib/when';
+import { doneUploadingBtn, moveToClient, uploadSteps } from './upload';
 import type { Ctx } from '../modules/types';
 
-export function folderSection(f: ShootFolder | null, shootId: string, shootStatus: string, ctx: Ctx): HTMLElement | null {
+export function folderSection(f: ShootFolder | null, shootId: string, shootStatus: string, ctx: Ctx, clients?: string[]): HTMLElement | null {
   if (!f) return null;
   const owner = ctx.me.role === 'owner';
   const sec = h('section', { class: 'section mega', id: 'sec-folder' }, h('h3', {}, 'Footage folder'));
 
   if (f.folder_url) {
     sec.append(
-      h('a', { class: 'btn primary mega-open', href: f.folder_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in MEGA'),
-      h('p', { class: 'meta muted mega-hint' }, 'Inside: ' + SUBFOLDERS.join(', ') + '. Upload raw footage to 01 Raw.'));
-    if (!f.lead) sec.append(h('p', { class: 'meta muted' }, 'To upload, open the shared Ninety9 Crew folder in your MEGA app. This link is view only.'));
+      h('div', { class: 'up-row' },
+        h('a', { class: 'btn primary mega-open', href: f.folder_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in MEGA'),
+        f.edits_url ? h('a', { class: 'btn small', href: f.edits_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open 03 Edits') : null,
+        // Crew on the shoot: Done uploading tells Zuhayr and moves Home's button to Log hours (0036).
+        f.lead ? null : doneUploadingBtn(ctx, f.uploaded_at, null, shootId)),
+      h('p', { class: 'meta muted mega-hint' }, 'Inside: ' + SUBFOLDERS.join(', ') + '.'),
+      uploadSteps(['shoot', 'final', 'first']));
   } else {
     sec.append(h('p', { class: 'empty' }, f.lead ? 'No folder yet.' : 'The folder shows here once it is made.'));
   }
@@ -35,8 +41,11 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
   const when = f.status === 'made' && f.made_at ? ' ' + ago(f.made_at) : '';
   sec.append(h('div', { class: 'mega-status' },
     h('span', { class: 'chip ' + st.tone }, st.text), h('span', { class: 'meta muted' }, when.trim()),
-    f.folder_name ? h('div', { class: 'meta mono mega-name' }, 'Ninety9 Crew / ' + f.folder_name) : null));
-  if (f.status === 'error' && f.error) sec.append(h('p', { class: 'mega-err' }, f.error));
+    f.folder_name ? h('div', { class: 'meta mono mega-name' }, folderPath(f.folder_name)) : null));
+  if (f.rename_to) sec.append(h('p', { class: 'meta muted' }, `Renaming to "${f.rename_to}" within a few minutes.`));
+  if (clients) { const mv = moveToClient(ctx, f.folder_name ?? null, f.status === 'made' ? 'shoot' : null, shootId, clients, f.move_to); if (mv) sec.append(mv); }
+  // An error shows on a made folder too (a rename that didn't go through).
+  if (f.error && (f.status === 'error' || f.status === 'made')) sec.append(h('p', { class: 'mega-err' }, f.error));
   if (f.status === 'dry-run') sec.append(h('p', { class: 'meta muted' }, 'MEGA login is not set up yet, so nothing was made. Add MEGA_EMAIL and MEGA_PASSWORD in Supabase.'));
   if (f.status === 'queued') sec.append(h('p', { class: 'meta muted' }, 'Folders are made within a few minutes.'));
 
@@ -49,6 +58,9 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
         ctx.refresh((await queueFolders(shootId)) ?? 'Queued. Folders are made within a few minutes.');
       }) as EventListener }, f.status === 'made' ? 'Check folders again' : 'Make folders now'));
     }
+    if (f.status === 'made' && f.folder_name && !f.rename_to) {
+      row.append(h('button', { type: 'button', class: 'btn small', onclick: (() => renameBox(sec, shootId, folderLeaf(f.folder_name!), ctx)) as EventListener }, 'Rename folder'));
+    }
     if (f.status === 'made' && f.final_url) {
       const box = h('input', { type: 'checkbox', 'aria-label': 'Crew can see the client link' }) as HTMLInputElement;
       box.checked = !!f.final_shared;
@@ -58,4 +70,23 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
     if (row.childNodes.length) sec.insertBefore(row, sec.querySelector('.mega-share'));
   }
   return sec;
+}
+
+/** Inline rename: the shoot folder's name only (the client folder stays). */
+function renameBox(sec: HTMLElement, shootId: string, current: string, ctx: Ctx): void {
+  if (sec.querySelector('.mega-rename')) return;
+  const input = h('input', { type: 'text', maxlength: '120', value: current, 'aria-label': 'New folder name' }) as HTMLInputElement;
+  const msg = h('p', { class: 'msg' });
+  const save = h('button', { type: 'button', class: 'btn small primary', onclick: (async (e: Event) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    if (!input.value.trim()) { msg.className = 'msg err'; msg.textContent = 'Type a name.'; return; }
+    b.disabled = true;
+    const err = await renameFolder(shootId, input.value.trim());
+    if (err) { b.disabled = false; msg.className = 'msg err'; msg.textContent = err; return; }
+    ctx.refresh('Renaming. The links stay the same.');
+  }) as EventListener }, 'Save name');
+  const box = h('div', { class: 'mega-rename stack mt8' }, input, h('div', { class: 'actions' }, save,
+    h('button', { type: 'button', class: 'btn small', onclick: (() => box.remove()) as EventListener }, 'Cancel')), msg);
+  sec.append(box);
+  input.focus();
 }

@@ -1,0 +1,14 @@
+/* Upload steps and folder actions on ticket cards and the shoot page (0036). Theme tokens only. */
+.up-steps { margin: 8px 0 0; padding-left: 18px; color: var(--text2); font-size: 14px; line-height: 1.4; }
+.up-steps li { margin: 2px 0; }
+.up-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.up-move { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.up-move select { min-height: var(--touch-min); font-size: 16px; }
+.up-path { margin-top: 6px; word-break: break-word; }
+.sortbar { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.sortbar select { min-height: var(--touch-min); font-size: 16px; }
+.jobs-h { margin: 16px 0 8px; }
+.review-box { display: grid; gap: 8px; margin-top: 8px; }
+.review-box input { font-size: 16px; min-height: var(--touch-min); }
+.up-how { margin-top: 8px; }
+.up-how summary { min-height: var(--touch-min); cursor: pointer; color: var(--text2); font-size: 14px; }

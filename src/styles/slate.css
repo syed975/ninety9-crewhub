@@ -270,12 +270,18 @@ dialog { color: var(--text); }
 .look .auto[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* ------------------------------------------------------------ style textures */
-/* slate: clapper stripe band on the one hero card. */
-html[data-style="slate"] .hero { overflow: hidden; padding-top: 26px; }
-html[data-style="slate"] .hero::before {
-  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 7px;
-  background: repeating-linear-gradient(-45deg, var(--text) 0 9px, var(--bg) 9px 18px);
+/* slate: 45° bone/ink clapper band on the one hero card. A background layer, not ::before:
+   .hero isn't positioned, so an absolute ::before drew the band on the page, not the card. */
+html[data-style="slate"] .hero {
+  padding-top: 26px;
+  background: repeating-linear-gradient(-45deg, var(--text) 0 9px, var(--bg) 9px 18px) top / 100% 7px no-repeat, var(--surface);
 }
+/* slate: the red dot pulses (1.6s) on live labels (Now) and unread notes; still under reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-style="slate"] .live::before,
+  html[data-style="slate"] .note.unread .note-dot { animation: sl-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes sl-pulse { 50% { opacity: .35; } }
 /* glass: frosted bars only; content stays opaque; capsule buttons. */
 html[data-style="glass"] :is(.tabbar, .topbar) { background: var(--glass-bg); backdrop-filter: var(--glass-filter); -webkit-backdrop-filter: var(--glass-filter); }
 html[data-style="glass"] :is(.card, .job, .hx-p, .row, .needs-list) { border-color: transparent; }

@@ -14,7 +14,7 @@
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { admin, logSync } from './db.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
-import { crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { clientFromTitle, crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
 import { syncBookingIntake } from './booking.ts';
@@ -53,17 +53,49 @@ async function shootNews(people: Person[], personId: string | null, title: strin
   await dmPerson(people, personId, dmText, 'shoot');
 }
 
-/** Client NAME from Notion (we only ever read the title; prices are never read or stored). */
-async function clientId(notionIds: string[]): Promise<string | null> {
-  const nid = notionIds[0];
-  if (!nid) return null;
+/**
+ * Client NAME for a Shoot page (we only ever read the title; prices are never read or stored).
+ * 1. the Client relation; 2. if it's empty (or that page can't be read), the name in the Shoot
+ * title (clientFromTitle, stored with notion_id "title:<name>" so it's one row per name).
+ */
+async function clientId(notionIds: string[], shootTitle: string): Promise<string | null> {
   const db = admin();
-  const { data } = await db.from('clients').select('id').eq('notion_id', nid).maybeSingle();
-  if (data) return data.id;
-  const page = await getPage(nid);
-  const { data: ins, error } = await db.from('clients').upsert({ notion_id: nid, name: titleOf(page) || 'Client' }, { onConflict: 'notion_id' }).select('id').single();
+  const nid = notionIds[0];
+  if (nid) {
+    const { data } = await db.from('clients').select('id').eq('notion_id', nid).maybeSingle();
+    if (data) return data.id;
+    try {
+      const page = await getPage(nid);
+      const { data: ins, error } = await db.from('clients').upsert({ notion_id: nid, name: titleOf(page) || 'Client' }, { onConflict: 'notion_id' }).select('id').single();
+      if (error) throw error;
+      return ins.id;
+    } catch (e) {
+      await logSync('notion', false, `client ${nid}: ${(e as Error).message}; using the shoot title`);
+    }
+  }
+  const c = clientFromTitle(shootTitle);
+  if (!c) return null;
+  const { data: hit } = await db.from('clients').select('id').eq('notion_id', c.key).maybeSingle();
+  if (hit) return hit.id;
+  const { data: ins, error } = await db.from('clients').upsert({ notion_id: c.key, name: c.name }, { onConflict: 'notion_id' }).select('id').single();
   if (error) throw error;
   return ins.id;
+}
+
+/**
+ * Created once: if the webhook and the 5-minute job synced the same page at the same moment,
+ * both may have made the open parts. Keep the oldest open part of each kind made in the last
+ * 2 minutes and cancel the twins (never posted, nobody holds them). Older open parts are left
+ * alone: two open shoot parts can be real (two crew gave theirs back).
+ */
+async function dropTwins(shootId: string): Promise<void> {
+  const db = admin();
+  const since = new Date(Date.now() - 120e3).toISOString();
+  const { data } = await db.from('tickets').select('id, part, created_at').eq('shoot_id', shootId).eq('status', 'open')
+    .is('person_id', null).is('posted_at', null).gte('created_at', since).order('created_at').order('id');
+  const seen = new Set<string>();
+  const twins = (data ?? []).filter((t) => (seen.has(t.part) ? true : (seen.add(t.part), false))).map((t) => t.id);
+  if (twins.length) await db.from('tickets').update({ status: 'cancelled' }).in('id', twins);
 }
 
 // ---------------------------------------------------------------- one Shoot page
@@ -79,7 +111,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
   const facts = `${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`;
   const tell = (pid: string | null, title: string, detail: string, text: string) =>
     quiet ? Promise.resolve() : shootNews(people, pid, title, detail, text, 'shoot:' + f.notionId);
-  const client_id = await clientId(f.clientNotionIds);
+  const client_id = await clientId(f.clientNotionIds, f.title);
   // Marketplace bookings (Thumbtack etc.) are private clients: crew see the job type only.
   if (client_id && PRIVATE_SOURCE.test(f.title)) await db.from('clients').update({ private: true }).eq('id', client_id);
 
@@ -99,7 +131,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     .eq('shoot_id', shoot.id);
   if (tErr) throw tErr;
 
-  const plan = planTickets(f, existing as ExistingTicket[], people);
+  const plan = planTickets(f, existing as ExistingTicket[], people, centralToday());
   const group_id = existing?.[0]?.group_id ?? crypto.randomUUID();
 
   if (plan.create.length) {
@@ -110,6 +142,12 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
       grab_announced_at: d.status === 'grabbed' ? new Date().toISOString() : null,
     }));
     const { error } = await db.from('tickets').insert(rows);
+    if (error) throw error;
+    await dropTwins(shoot.id);
+  }
+  // Tickets made before the shoot had a client (or before the title fallback) get it now.
+  if (client_id) {
+    const { error } = await db.from('tickets').update({ client_id }).eq('shoot_id', shoot.id).or(`client_id.is.null,client_id.neq.${client_id}`);
     if (error) throw error;
   }
   for (const u of plan.update) {
@@ -410,6 +448,21 @@ export async function slackStragglersOnce(): Promise<string> {
   return `stragglers: removed ${removed}`;
 }
 
+/**
+ * One quiet full re-sync of every Shoot page, once per version (F18, 12/11): gives existing
+ * shoots their client from the title and opens tickets for uncrewed Tentative shoots.
+ * Quiet = no "you're on" DMs. Bump the version to run it again.
+ */
+const RESYNC_VERSION = '2026-12-11-f18';
+export async function resyncOnce(): Promise<string> {
+  const db = admin();
+  const { data: done } = await db.from('app_config').select('value').eq('key', 'notion_resync_version').maybeSingle();
+  if (done?.value === RESYNC_VERSION) return 'resync: already done';
+  await db.from('sync_state').update({ last_synced: null }).eq('source', 'notion');
+  await db.from('app_config').upsert({ key: 'notion_resync_version', value: RESYNC_VERSION, updated_at: new Date().toISOString() });
+  return 'resync: full re-sync this run';
+}
+
 // ---------------------------------------------------------------- full run
 
 /** Everything the 5-minute job does. Each step logs on its own so one failure doesn't stop the rest. */
@@ -426,6 +479,9 @@ export async function runSync(): Promise<Record<string, string>> {
   // Shoot offers (0020): mark offers past the shoot start expired (alerts go through notify()).
   try { out.offers = await expireOffers(); }
   catch (e) { out.offers = `error: ${(e as Error).message}`; await logSync('offers', false, out.offers); }
+
+  try { out.resync = await resyncOnce(); }
+  catch (e) { out.resync = `error: ${(e as Error).message}`; await logSync('notion', false, out.resync); }
 
   try {
     const { data: st } = await db.from('sync_state').select('last_synced').eq('source', 'notion').maybeSingle();

@@ -16,6 +16,8 @@ import { when } from './tickets';
 import { ticketStatus } from '../lib/status';
 import { emptyState } from './ui';
 import { ask } from '../lib/ask';
+import { savedSort, sortBy, sortMenu, type SortBy } from '../lib/sort';
+import '../styles/upload.css';
 
 type Refresh = (msg?: string) => void;
 
@@ -95,9 +97,17 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
     !live && me.role !== 'owner' ? h('span', { class: 'chip' }, t.status === 'done' ? ticketStatus(t.status) : 'Past') : null,
   );
 
+  // Owner / partner: sort by client, date, status or person, kept on this device (0036).
+  let by: SortBy = savedSort('schedule-list', 'date');
+  const listBox = h('div', { class: 'list' });
+  const draw = () => listBox.replaceChildren(...sortBy(upcoming, by, (t) => ({
+    client: t.clients?.name ?? 'No client', date: t.day, status: t.status, person: t.person_id ? nameOf(t.person_id) : '',
+  })).map((t) => card(t, true)));
+  draw();
   return h('div', {},
     h('div', { class: 'section' }, h('h2', {}, crew ? 'Your shoots' : 'Shoots'),
-      upcoming.length ? h('div', { class: 'list' }, ...upcoming.map((t) => card(t, true)))
+      !crew && upcoming.length ? sortMenu('schedule-list', by, (b) => { by = b; draw(); }) : null,
+      upcoming.length ? listBox
         : crew ? emptyState('No shoots booked.', ['Grab a job', () => ctx.go('jobs')]) : emptyState('No upcoming shoots.', ['Open jobs', () => ctx.go('jobs')])),
     h('div', { class: 'section' }, h('h3', {}, 'Past'),
       past.length ? h('div', { class: 'list' }, ...past.map((t) => card(t, false))) : h('p', { class: 'empty' }, 'No past shoots yet.')),

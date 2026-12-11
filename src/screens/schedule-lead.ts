@@ -15,7 +15,7 @@ import '../styles/lanes.css';
 export type LeadView = 'master' | 'lanes' | 'load';
 
 const SVG = 'http://www.w3.org/2000/svg';
-const NOBODY = '#8a8a8a';
+const NOBODY = 'currentColor'; // no color set: the token color from CSS (.ev-bg, .sw)
 // Kept while the app is open.
 let monthOffset = 0;      // Master: 0 = this month, 1 = next month
 let masterPick = '';      // Master: the day whose shoots are listed under the grid
@@ -76,7 +76,7 @@ function ev(r: LaneRow, open: (id: string) => void, tag: 'button' | 'span'): HTM
 }
 
 function key3(): HTMLElement {
-  const sw = (isQuoted: boolean, clash: boolean) => h('span', { class: 'ev key-ev' + (isQuoted ? ' q' : '') + (clash ? ' x' : '') }, evBack('#9a9aa0', isQuoted));
+  const sw = (isQuoted: boolean, clash: boolean) => h('span', { class: 'ev key-ev' + (isQuoted ? ' q' : '') + (clash ? ' x' : '') }, evBack(NOBODY, isQuoted));
   return h('p', { class: 'lane-key' },
     h('span', {}, sw(false, false), 'Confirmed'), h('span', {}, sw(true, false), 'Quoted'), h('span', {}, sw(false, true), 'Double-booked'));
 }

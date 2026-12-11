@@ -1,4 +1,4 @@
-// CrewHub service worker. Plain JS on purpose (no build step) so it's easy to read.
+// Slate (CrewHub) service worker. Plain JS on purpose (no build step) so it's easy to read.
 //
 // What it does:
 //   - App files (index.html, /assets/*, icons): served from cache, refreshed in the background
@@ -9,8 +9,9 @@
 //   - Push: shows the notification and opens the app on tap.
 //
 // Bump VERSION when this file changes so old caches are cleared.
-const VERSION = 'crewhub-v2';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const VERSION = 'crewhub-v3'; // v3: Slate icons and fonts
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png',
+  '/fonts/inter-latin-400-normal.woff2', '/fonts/inter-latin-600-normal.woff2', '/fonts/archivo-latin-900-normal.woff2'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -28,7 +29,7 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // Supabase and fonts go straight to the network
+  if (url.origin !== self.location.origin) return; // Supabase goes straight to the network
 
   // Page loads: try the network, fall back to the cached app when offline.
   if (req.mode === 'navigate') {
@@ -64,7 +65,7 @@ self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = { body: event.data && event.data.text() }; }
   event.waitUntil(
-    self.registration.showNotification(data.title || 'CrewHub', {
+    self.registration.showNotification(data.title || 'Slate', {
       body: data.body || '',
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',

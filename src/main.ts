@@ -1,4 +1,7 @@
 // Entry point: decide which screen to show, and redraw when sign-in state changes.
+// Tokens first (every color lives there), then layout, then each screen's CSS (imported by the
+// screens), then the Slate components last so they sit on top.
+import './styles/themes.css';
 import './styles/app.css';
 import { configured } from './lib/supabase';
 import { getSession, loadMe, onAuthChange } from './lib/auth';
@@ -14,8 +17,7 @@ import { peek } from './lib/offline';
 import { h } from './lib/dom';
 import type { Person } from './lib/auth';
 import { bootTheme, syncTheme } from './lib/theme';
-// The look goes last so it sits on top of app.css and every screen's CSS.
-import './styles/theme/index.css';
+import './styles/slate.css';
 
 // This phone's last look, before anything is drawn.
 bootTheme();

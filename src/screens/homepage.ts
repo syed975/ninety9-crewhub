@@ -33,6 +33,7 @@ import { openTicketsView } from './tickets';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { needsYou, plural } from './needs';
+import { folded, frame, frameSkeleton, type Act } from './homeframe';
 
 // ---------------------------------------------------------------- cards
 
@@ -45,7 +46,6 @@ interface CardDef {
   /** Draw the body. null = nothing to show, the card is left out (offers, onboarding). */
   body: (d: HomeData, c: Ctx, act: Act) => HTMLElement | null;
 }
-type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
 const CARDS: Record<string, CardDef> = {
   // ---------------------------------------------- crew and partner
@@ -68,7 +68,7 @@ const CARDS: Record<string, CardDef> = {
   sched: { title: 'Next 7 days', size: 'm', to: ['schedule'], body: schedCard },
   intake: { title: 'Booking intake', size: 's', to: ['booking'], body: intakeCard },
   // ---------------------------------------------- owner
-  needs: { title: 'Needs you', size: 's', to: ['dash'], body: needsCard },
+  needs: { title: 'Everything open', size: 's', to: ['dash'], body: needsCard },
   nums: { title: 'Numbers', size: 'l', to: ['pay'], body: numsCard },
   otoday: { title: 'Today', size: 'm', to: ['schedule'], body: (d, c) => daysCard(d, c, true) },
   onext: { title: 'Next 7 days', size: 'm', to: ['schedule'], body: (d, c) => daysCard(d, c, false) },
@@ -115,19 +115,21 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   let offline = false;
 
   const draw = () => {
-    if (!data) { head.replaceChildren(greeting(me.name.split(' ')[0], null, false)); cards.replaceChildren(...skeletons(DEFAULTS[me.role])); return; }
-    head.replaceChildren(greeting(data.first || me.name.split(' ')[0], data.at, offline));
+    if (!data) { head.replaceChildren(frameSkeleton(null, ctx)); cards.replaceChildren(...skeletons(DEFAULTS[me.role].slice(0, 2))); return; }
+    // The "Now, Next, Needs you" frame on top (homeframe.ts), every other card under it.
+    head.replaceChildren(frame(data, ctx, act, offline), asOf(data.at, offline));
     myColor(data.color);
     if (editing) { cards.replaceChildren(editor(data, ctx, () => { editing = false; draw(); })); return; }
     const { order, hidden } = arrange(data, layoutFor(me.id, data.layout));
-    const shown = order.filter((k) => !hidden.has(k));
+    const skip = folded(data);
+    const shown = order.filter((k) => !hidden.has(k) && !skip.includes(k));
     const els = shown.map((k) => card(k, data!, ctx, act));
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
     cards.replaceChildren(...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
         quiet.length ? h('p', { class: 'meta muted' }, `Nothing right now in ${quiet.join(', ')}.`) : null,
         h('div', { class: 'row-line' },
-          h('button', { type: 'button', class: 'btn small', onclick: (() => { editing = true; draw(); }) as EventListener }, 'Edit home'),
+          h('button', { type: 'button', class: 'btn small', onclick: (() => { editing = true; draw(); }) as EventListener }, 'Edit home layout'),
           hidden.size ? h('span', { class: 'meta muted' }, `${hidden.size} hidden by you`) : null)));
     window.dispatchEvent(new CustomEvent('crewhub:badges', { detail: homeBadges(data) }));
   };
@@ -169,17 +171,14 @@ function myColor(c: string | null | undefined): void {
   else document.documentElement.style.removeProperty('--me');
 }
 
-// "Hi Adam · Thu, Dec 10" (Central), and how fresh the data is.
-function greeting(first: string, at: string | null, offline: boolean): HTMLElement {
-  const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric' });
+// How fresh the data is, one quiet line under the frame ("Offline · saved 7:02 AM" offline).
+function asOf(at: string | null, offline: boolean): HTMLElement {
   const time = at ? new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null;
-  return h('div', { class: 'home-hi' },
-    h('p', { class: 'home-name' }, 'Hi ', h('span', { class: 'home-first' }, first), h('span', { class: 'home-date' }, ` · ${today}`)),
-    h('p', { class: 'home-asof' + (offline ? ' warn' : '') }, !time ? 'Loading' : offline ? `Offline. As of ${time}` : `Updated ${time}`));
+  return h('p', { class: 'home-asof' + (offline ? ' warn' : '') }, !time ? 'Loading' : offline ? `Offline · saved ${time}` : `Updated ${time}`);
 }
 
 function skeletons(keys: string[]): HTMLElement[] {
-  return keys.slice(0, 5).map((k) => h('div', { class: `hcard hx-p sz-${CARDS[k]?.size ?? 'm'} hskel`, 'aria-busy': 'true', 'aria-label': 'Loading' },
+  return keys.slice(0, 5).map((k) => h('div', { class: `hcard sz-${CARDS[k]?.size ?? 'm'} hskel`, 'aria-busy': 'true', 'aria-label': 'Loading' },
     h('div', { class: 'skel-row' }), h('div', { class: 'skel-row short' })));
 }
 
@@ -193,7 +192,7 @@ function card(key: string, d: HomeData, ctx: Ctx, act: Act): HTMLElement | null 
   const to = typeof def.to === 'function' ? def.to(d) : def.to;
   const open = to ? h('button', { type: 'button', class: 'hcard-open', 'aria-label': `Open ${def.title}`, onclick: (() => ctx.go(to[0], to[1])) as EventListener }, 'Open', icon('chevron', 'chev')) : null;
   const size = body.classList.contains('hquiet') ? 's' : def.size; // a one-line card doesn't keep its full height
-  return h('section', { class: `hcard hx-p sz-${size}`, id: 'sec-' + (SECTION[key] ?? key), 'data-card': key },
+  return h('section', { class: `hcard sz-${size}`, id: 'sec-' + (SECTION[key] ?? key), 'data-card': key },
     h('div', { class: 'hcard-head' }, h('h2', {}, def.title), open), body);
 }
 
@@ -211,7 +210,7 @@ function editor(d: HomeData, ctx: Ctx, done: () => void): HTMLElement {
       h('button', { type: 'button', class: 'btn small', 'aria-pressed': hidden.has(k) ? 'true' : 'false', onclick: (() => { if (hidden.has(k)) hidden.delete(k); else hidden.add(k); drawList(); }) as EventListener }, hidden.has(k) ? 'Show' : 'Hide')))));
   drawList();
   const save = async (l: Layout | null, msg: string) => { const err = await saveLayout(me, l); done(); ctx.refresh(err ?? msg); };
-  return h('section', { class: 'hcard hx-p hedit', id: 'sec-edit' },
+  return h('section', { class: 'hcard hedit', id: 'sec-edit' },
     h('div', { class: 'hcard-head' }, h('h2', {}, 'Edit home')),
     h('p', { class: 'meta muted' }, 'Move cards up or down, or hide the ones you don\'t use. Saved on this phone and your profile.'),
     list,

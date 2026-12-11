@@ -1,14 +1,14 @@
 /* Gear (src/screens/gear.ts). Panels, chips and buttons come from the theme (components.css);
    this file only lays the sections out and styles the small check-out / return forms. */
-.gx h3 em { margin-left: auto; font-style: normal; font-family: var(--f-mono); color: var(--g); }
+.gx h3 em { margin-left: auto; font-style: normal; font-family: var(--font-mono); color: var(--accent-text); }
 .gx-item { display: grid; gap: 6px; }
-.gx-item.late { border-color: var(--err); }
+.gx-item.late { border-color: var(--danger); }
 .gx-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .gx-item .actions { align-items: flex-start; }
 .gx-act { flex: 1 1 100%; }
 .gx-act > summary { display: inline-flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; min-height: 44px; }
 .gx-act > summary::-webkit-details-marker { display: none; }
-.gx-act[open] > summary { border-color: var(--g); }
+.gx-act[open] > summary { border-color: var(--accent); }
 .gx-act label { display: grid; gap: 4px; font-size: 13px; }
 .gx-act input, .gx-act select, .gx-act .btn { width: 100%; }
 .gx-item .btn.ghost { flex: 0 0 auto; }

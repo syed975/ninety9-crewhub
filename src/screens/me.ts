@@ -5,7 +5,7 @@ import { addNeed, myNeeds, myProfile } from '../lib/data';
 import { reviews } from '../lib/crew';
 import { linkSlack, mySlackId, slackInviteLink } from '../lib/claims';
 import { notifyPrefsSection } from './notify-prefs';
-import { lookSection } from './look';
+import { appearanceSection } from './appearance';
 
 const KINDS = ['Gear', 'Shoot details', 'Edit help', 'Pay or hours', 'Time off', 'Other'];
 
@@ -56,7 +56,7 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
         h('div', { class: 'grow' }, h('b', {}, r.shoots?.title ?? 'Shoot'), r.note ? h('div', { class: 'meta' }, r.note) : null),
         h('span', { class: 'chip on' }, `${r.stars ?? '–'} / 5`))))) : null,
     prefs,
-    lookSection(me.id),
+    appearanceSection(me.id),
     h('div', { class: 'section' }, h('h2', {}, 'This phone'),
       h('button', { type: 'button', class: 'btn', onclick: openInstall as EventListener }, 'Install and notifications')),
     h('button', { type: 'button', class: 'btn', onclick: (() => { void signOut(); }) as EventListener }, 'Sign out'),

@@ -12,7 +12,7 @@ import { money as usd } from './fmt';
 import { moduleRows, saveModule, setPartnerMoney, setSlackInvite, type ModuleRow } from '../lib/hub';
 import { MODULES } from '../modules';
 import type { Ctx } from '../modules/types';
-import { teamLookSection } from './look';
+import { teamAppearanceSection } from './appearance';
 
 const ROLES: [Role, string][] = [['owner', 'Zuhayr'], ['partner', 'Partner'], ['crew', 'Crew']];
 const SLOT_NAMES: Record<string, string> = { owner: 'Zuhayr', partner: 'Partner', crew: 'Crew', editor: 'Editors' };
@@ -20,7 +20,7 @@ const SLOT_NAMES: Record<string, string> = { owner: 'Zuhayr', partner: 'Partner'
 export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Settings are Zuhayr\'s.');
-  const [rows, s, dflt, look] = await Promise.all([moduleRows(), settings(), defaultRate(), teamLookSection(refresh)]);
+  const [rows, s, dflt, look] = await Promise.all([moduleRows(), settings(), defaultRate(), teamAppearanceSection(refresh)]);
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
 
   // Registry entries with no row yet (e.g. a module whose migration hasn't run) show as "not in the table".

@@ -1,6 +1,8 @@
-# CrewHub
+# CrewHub (Slate)
 
-The Ninety9 Studios crew app, live at **crewhub.ninety9studios.com**.
+The Ninety9 Studios crew app, live at **crewhub.ninety9studios.com**. People see it as **Slate**
+(app name, icon, sign-in, emails, Slack messages); the repo, database, domain and Notion column
+keep the CrewHub name.
 
 Crew use it on their phones to see their shoots, grab tickets, set availability, track edits and log hours. It runs on its own: no Claude, no Mac, no AI needed. Zuhayr is the owner and Huzaifa is the partner and code reviewer.
 
@@ -27,8 +29,9 @@ src/
   modules/index.ts   the modules registry: tab key -> screen (see "How to add a module")
   lib/hub.ts         reads/writes for the HUB System screens
   styles/app.css     layout and base rules
-  styles/theme/      the look (Command Center HUD): tokens, palettes, shared components, one file per style
-  lib/theme.ts       style + color picker logic; saved per person (profiles.ui_style/ui_color, 0026)
+  styles/themes.css  Slate tokens: 4 styles x 3 palettes, fonts. The only file with color values
+  styles/slate.css   Slate components (cards, buttons, chips, nav, skeletons), loaded last
+  lib/theme.ts       look picker logic; saved per person (profiles.ui_style/ui_palette, 0033)
 public/              manifest, icon, robots.txt (no indexing)
 supabase/
   migrations/        numbered SQL files, run in order
@@ -238,11 +241,17 @@ The Quotes tab prices a lead from the brain's price book. Owner; partner only wh
 - **Offers** (`ticket_offers`): from an open spot on a shoot page, owner/partner pick a person (free people that day first, from Availability) and tap Offer (`offer_ticket()`). The person gets an `offer` notification (Inbox + push + Slack DM if linked, through `notify()`, 0021) and sees it at the top of Hub. Accept grabs it through `grab_ticket()`, the same path as the Grab button (`respond_offer()`); Decline frees it. Offers expire when the shoot starts (`shoot_start_at()`: start time in Central, end of the day if there's no time); the 5-minute sync marks them expired (`_shared/offers.ts`). Not for Quoted shoots.
 - **Schedule** tab (`schedule`, all roles, group Work, in More on phones): Agenda (default on phones), Week, Month (default on laptops). Crew see their shoots plus confirmed ones they can grab; owner/partner see all with crew colors and, in Week/Month, "Who's free" for the picked day (`who_is_free()`, partner doesn't get Zuhayr's row).
 
-## Look (styles and colors)
+## Look (Slate)
 
-CrewHub uses the same look as the Command Center dashboard: the same 14 styles (Neon Tokyo is the default) and the same color swatches. Everyone picks theirs on **Me → Look**; it is saved on the phone and on their profile row (0026), so it follows them. Zuhayr sets the team default for new people in **Settings → Team look** (`settings.ui_style`, read by `team_style()`).
+Slate has 12 looks: 4 styles (Slate, Glass, Grid, Call Sheet) x 3 palettes each, plus Auto (Call Sheet / Paper & Red when the phone is in light mode, Slate / Ink & Red when dark). Default: Slate / Ink & Red. Everyone picks theirs on **Me → Appearance**; it is saved on the phone and on their own profile row (`profiles.ui_style` + `ui_palette`, 0033), so it follows them. Zuhayr sets the team default in **Settings → Team look** (`settings.ui_style` + `ui_palette`, read by `team_look()`).
 
-- Everything is CSS classes on `<html>`: `st-<style>` and `pal-<color>`. No inline styles (CSP).
-- `src/styles/theme/base.css` has the variables (`--g --g2 --g3 --gd --ln --tx --mu --rgb` plus fonts and effects). The old names (`--accent`, `--panel`, `--line`, `--text`, `--muted`) map to them, so older screen CSS follows the theme.
-- `components.css` styles the shared classes (`.section`, `h2`, `h3`, `.row`, `.job`, `.stat`, `.btn`, `.chip`, `.cal-day` ...). New screens should use those, or the `hx-*` helpers, and colors from the variables, never fixed hex values.
-- Fonts are self-hosted from `@fontsource` (latin, woff2). Neon Tokyo's are in the main bundle; each other style's CSS and fonts load only when someone picks it.
+- `<html data-style="slate|glass|grid|callsheet" data-palette="...">`, set by `src/lib/theme.ts`. No inline styles (CSP).
+- `src/styles/themes.css` (from the Slate design package in the brain) holds every color, font and radius token: `--bg --surface --surface2 --border --control-border --text --text2 --text3 --accent --accent-text --on-accent --success --warning --danger --info`, motion `--dur-* --ease-*`, `--touch-min` (44px, 52px in Call Sheet). It is the only CSS file with color values. Old names (`--panel --line --muted --err --radius`) are aliased.
+- `src/styles/slate.css` draws the shared classes (`.card`, `.row`, `.job`, `.btn`, `.chip`, `.tabs`, nav, sheet, toast, skeletons) and each style's texture (Slate: clapper band on `.hero`; Glass: frosted bars; Grid: chamfers and `[ ]` labels; Call Sheet: 2px rules, outlined status chips). Screens use the tokens; no hex values in screen CSS or `src/screens/*.ts`.
+- Status is a word plus a color: `.chip.ok` / `.wn` / `.dg` / `.in` (and `.chip.on` for done states).
+- Loading uses stripe-shimmer skeletons (`.skel-row`, `.skel-block`), never spinners. Reduced motion turns them off.
+- Fonts are self-hosted in `public/fonts` (Inter, Archivo, JetBrains Mono). No Google Fonts; the CSP allows `'self'` only.
+
+## Home: Now, Next, Needs you
+
+Home (`src/screens/homepage.ts` + `homeframe.ts`) opens first. Same frame for every role: glance header (date, Synced / Offline · saved, greeting, avatar), one hero card, three shortcuts, **Needs you** (max 3 rows by urgency, "See all (n)"), a context block (week strip for crew and owner, edit queue for the partner) and a smart button pinned above the tab bar. Crew's smart button follows the day: Call sheet → Directions (2h before call) → Check in (15 min before) → Upload footage (after wrap) → Log hours, else the top Needs you item or Grab a job. Every other Home card draws under the frame and keeps Edit home layout. Data: `home_dashboard()` (0030) and `home_frame()` (0033: 7-day strip, owner-only booked $, my next shoot's shot count / upload / hours state, empty availability, edit queue and next delivery for owner/partner).

@@ -1,166 +1,126 @@
-// The app's look: a named style (layout, fonts, effects) and a color palette, the same set as
-// Zuhayr's Command Center dashboard. Both are plain CSS classes on <html>:
-//   st-<style>  from src/styles/theme/st-<style>.css (tokyo is in the main bundle, the rest load
-//               on demand so the first paint stays small)
-//   pal-<name>  from src/styles/theme/palettes.css ("auto" = no class: the style's own colors)
-// No style strings are built at runtime (the site's CSP blocks inline styles).
+// Slate looks: 4 styles x 3 palettes = 12 themes, plus Auto (Call Sheet / Paper & Red when the
+// phone is in light mode, Slate / Ink & Red when dark). Default: Slate / Ink & Red.
+// Sets data-style + data-palette on <html>; src/styles/themes.css has the tokens for each pair.
 //
 // Where the choice is kept: this phone (localStorage, applied before the first paint), and the
-// person's profile row (profiles.ui_style / ui_color, 0026) so it follows them to other devices.
-// People who never picked one get the team default Zuhayr sets in Settings (team_style()).
+// person's own profile row (profiles.ui_style / ui_palette, 0033) so it follows them to other
+// devices. People who never picked one get the team default Zuhayr sets in Settings
+// (team_look(), 0033). Swatch colors below are the palette's bg / surface / text / accent,
+// for the picker only (drawn as SVG fills; the CSP blocks inline styles).
 import { supabase } from './supabase';
 
-export interface StyleDef { id: string; name: string; group: string; bg: string }
+export type StyleId = 'slate' | 'glass' | 'grid' | 'callsheet';
+export interface Palette { id: string; name: string; mode: 'light' | 'dark'; sw: string[] }
+export interface Theme { style: StyleId; palette: string }
+export type Choice = Theme | 'auto';
 
-// Same ids, names and groups as the Command Center's kept styles. bg = browser bar color.
-export const STYLES: StyleDef[] = [
-  { id: 'tokyo', name: 'Neon Tokyo', group: 'Favorites', bg: '#07020f' },
-  { id: 'blackout', name: 'Blackout', group: 'Favorites', bg: '#000000' },
-  { id: 'y2k', name: 'Y2K chrome', group: 'Dark', bg: '#05060b' },
-  { id: 'pe', name: 'PE terminal', group: 'Dark', bg: '#020507' },
-  { id: 'hudviolet', name: 'HUD violet', group: 'Dark', bg: '#07040d' },
-  { id: 'dropday', name: 'Drop day (streetwear)', group: 'Dark', bg: '#0e0e0e' },
-  { id: 'coderain', name: 'Code rain', group: 'Dark', bg: '#010a03' },
-  { id: 'observatory', name: 'Observatory', group: 'Dark', bg: '#05070f' },
-  { id: 'nightgarden', name: 'Night garden', group: 'Dark', bg: '#07100b' },
-  { id: 'cognac', name: 'Cognac lounge', group: 'Dark', bg: '#0f0a07' },
-  { id: 'abyss', name: 'Abyss', group: 'Dark', bg: '#00070b' },
-  { id: 'concrete', name: 'Concrete + safety orange', group: 'Dark', bg: '#161616' },
-  { id: 'basicdark', name: 'Basic dark', group: 'Basic', bg: '#121212' },
-  { id: 'basicblue', name: 'Basic blue', group: 'Basic', bg: '#0f1420' },
-];
-
-// Color swatches (Command Center THEMES). "auto" uses the style's own colors.
-export const COLORS: { id: string; name: string }[] = [
-  { id: 'auto', name: "Style's own colors" }, { id: 'corpo', name: 'Corpo gold' }, { id: 'hazardy', name: 'Hazard yellow' },
-  { id: 'hazard', name: 'Hazard green' }, { id: 'purple', name: 'Purple' }, { id: 'green', name: 'Green' },
-  { id: 'blue', name: 'Blue' }, { id: 'red', name: 'Red' }, { id: 'gold', name: 'Gold' }, { id: 'white', name: 'White' },
-];
-
-export const DEFAULT_STYLE = 'tokyo';
-export const DEFAULT_COLOR = 'auto';
-
-// Each non-default style's CSS (and its fonts) is its own chunk, fetched when first used.
-const LOADERS: Record<string, () => Promise<unknown>> = {
-  blackout: () => import('../styles/theme/st-blackout.css'),
-  y2k: () => import('../styles/theme/st-y2k.css'),
-  pe: () => import('../styles/theme/st-pe.css'),
-  hudviolet: () => import('../styles/theme/st-hudviolet.css'),
-  dropday: () => import('../styles/theme/st-dropday.css'),
-  coderain: () => import('../styles/theme/st-coderain.css'),
-  observatory: () => import('../styles/theme/st-observatory.css'),
-  nightgarden: () => import('../styles/theme/st-nightgarden.css'),
-  cognac: () => import('../styles/theme/st-cognac.css'),
-  abyss: () => import('../styles/theme/st-abyss.css'),
-  concrete: () => import('../styles/theme/st-concrete.css'),
-  basicdark: () => import('../styles/theme/st-basicdark.css'),
-  basicblue: () => import('../styles/theme/st-basicblue.css'),
+export const STYLE_NAMES: Record<StyleId, string> = { slate: 'Slate', glass: 'Glass', grid: 'Grid', callsheet: 'Call Sheet' };
+export const PALETTES: Record<StyleId, Palette[]> = {
+  slate: [
+    { id: 'ink-red', name: 'Ink & Red', mode: 'dark', sw: ['#121418', '#1A1D22', '#F3EEE4', '#FF3B3B'] },
+    { id: 'tungsten', name: 'Tungsten', mode: 'dark', sw: ['#141312', '#1C1B19', '#F3EEE4', '#FFB020'] },
+    { id: 'night-shoot', name: 'Night Shoot', mode: 'dark', sw: ['#0E1320', '#151C2C', '#F3EEE4', '#FF4D4D'] },
+  ],
+  glass: [
+    { id: 'classic', name: 'Classic', mode: 'light', sw: ['#F2F2F7', '#FFFFFF', '#000000', '#D70015'] },
+    { id: 'graphite', name: 'Graphite', mode: 'dark', sw: ['#0B0B0D', '#1C1C1E', '#F5F5F7', '#FF453A'] },
+    { id: 'sand', name: 'Sand', mode: 'light', sw: ['#F4F1EC', '#FFFFFF', '#1C1A17', '#B53A0B'] },
+  ],
+  grid: [
+    { id: 'terminal', name: 'Terminal', mode: 'dark', sw: ['#0A0C10', '#10141B', '#E6FFF6', '#3CFF9E'] },
+    { id: 'synthwave', name: 'Synthwave', mode: 'dark', sw: ['#0D0A14', '#140F1E', '#F4EEFF', '#FF3EDB'] },
+    { id: 'ice', name: 'Ice', mode: 'dark', sw: ['#081018', '#0D1824', '#E8F8FF', '#2EE6FF'] },
+  ],
+  callsheet: [
+    { id: 'paper-red', name: 'Paper & Red', mode: 'light', sw: ['#FAF8F3', '#FFFFFF', '#121418', '#C8102E'] },
+    { id: 'hi-vis', name: 'Hi-Vis', mode: 'light', sw: ['#FFFFFF', '#F0F0F0', '#0A0A0A', '#FF6A00'] },
+    { id: 'blueprint', name: 'Blueprint', mode: 'light', sw: ['#F4F7FB', '#FFFFFF', '#0B2545', '#0B57D0'] },
+  ],
 };
 
-const KEY_STYLE = 'crewhub-style';
-const KEY_COLOR = 'crewhub-color';
-const okStyle = (s: unknown): s is string => typeof s === 'string' && STYLES.some((x) => x.id === s);
-const okColor = (c: unknown): c is string => typeof c === 'string' && COLORS.some((x) => x.id === c);
+export const DEFAULT: Theme = { style: 'slate', palette: 'ink-red' };
+const AUTO_LIGHT: Theme = { style: 'callsheet', palette: 'paper-red' };
+const KEY = 'slate-theme';
 
-let cur = { style: DEFAULT_STYLE, color: DEFAULT_COLOR };
-let applying = 0;
+/** A stored style + palette pair, checked against the list. 'auto' is its own choice. */
+export function toChoice(style: unknown, palette: unknown): Choice | null {
+  if (style === 'auto') return 'auto';
+  if (typeof style !== 'string' || !(style in PALETTES)) return null;
+  const s = style as StyleId;
+  return PALETTES[s].some((p) => p.id === palette) ? { style: s, palette: palette as string } : null;
+}
+const same = (a: Choice, b: Choice) => (a === 'auto' || b === 'auto' ? a === b : a.style === b.style && a.palette === b.palette);
+const parts = (c: Choice) => (c === 'auto' ? { ui_style: 'auto', ui_palette: null } : { ui_style: c.style, ui_palette: c.palette });
 
-export const currentTheme = () => ({ ...cur });
-
-function local(): { style: string | null; color: string | null } {
-  try { return { style: localStorage.getItem(KEY_STYLE), color: localStorage.getItem(KEY_COLOR) }; } catch { return { style: null, color: null }; }
+function local(): Choice | null {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw === 'auto') return 'auto';
+    const t = raw ? (JSON.parse(raw) as Theme) : null;
+    return t ? toChoice(t.style, t.palette) : null;
+  } catch { return null; } // private mode or a bad value
+}
+function remember(c: Choice): void {
+  try { localStorage.setItem(KEY, c === 'auto' ? 'auto' : JSON.stringify(c)); } catch { /* private mode */ }
 }
 
-/** Put a look on the page. The class switches only once the style's CSS has arrived. */
-export async function applyTheme(style: string, color: string): Promise<void> {
-  const s = okStyle(style) ? style : DEFAULT_STYLE;
-  const c = okColor(color) ? color : DEFAULT_COLOR;
-  cur = { style: s, color: c };
-  const n = ++applying;
-  try { await LOADERS[s]?.(); } catch { /* offline and never loaded: keep the current look */ }
-  if (n !== applying) return; // a newer choice won
+let cur: Choice = DEFAULT;
+/** What this person picked (Auto stays Auto). */
+export const savedChoice = (): Choice => cur;
+
+function resolve(c: Choice): Theme {
+  if (c !== 'auto') return c;
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? AUTO_LIGHT : DEFAULT;
+}
+
+/** Put a look on the page: two attributes on <html>, and the browser bar color. */
+export function applyTheme(c: Choice): void {
+  cur = c;
+  const t = resolve(c);
   const root = document.documentElement;
-  for (const k of [...root.classList]) if (k.startsWith('st-') || k.startsWith('pal-')) root.classList.remove(k);
-  root.classList.add('st-' + s);
-  if (c !== 'auto') root.classList.add('pal-' + c);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', STYLES.find((x) => x.id === s)!.bg);
-  rain(s === 'coderain');
+  root.dataset.style = t.style;
+  root.dataset.palette = t.palette;
+  const bg = PALETTES[t.style].find((p) => p.id === t.palette)?.sw[0];
+  if (bg) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', bg);
 }
 
-/** Before the first paint: whatever this phone last used. */
+let watching = false;
+/** Before the first paint: whatever this phone last used. Auto follows light/dark live. */
 export function bootTheme(): void {
-  const l = local();
-  void applyTheme(l.style ?? DEFAULT_STYLE, l.color ?? DEFAULT_COLOR);
-}
-
-function remember(style: string, color: string): void {
-  try { localStorage.setItem(KEY_STYLE, style); localStorage.setItem(KEY_COLOR, color); } catch { /* private mode */ }
+  applyTheme(local() ?? DEFAULT);
+  if (watching) return;
+  watching = true;
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if (cur === 'auto') applyTheme('auto'); });
 }
 
 /** Signed in: the profile's pick wins (it follows the person), else the team default. */
 export async function syncTheme(personId: string): Promise<void> {
   const [mine, team] = await Promise.all([
-    supabase.from('profiles').select('ui_style, ui_color').eq('person_id', personId).maybeSingle(),
-    supabase.rpc('team_style'),
+    supabase.from('profiles').select('ui_style, ui_palette').eq('person_id', personId).maybeSingle(),
+    supabase.rpc('team_look'),
   ]);
-  const p = mine.data as { ui_style: string | null; ui_color: string | null } | null;
-  const t = (Array.isArray(team.data) ? team.data[0] : team.data) as { ui_style: string | null; ui_color: string | null } | null;
   if (mine.error && team.error) return; // offline: keep this phone's look
-  const l = local();
-  let next: { style: string; color: string } | null = null;
-  if (okStyle(p?.ui_style)) next = { style: p!.ui_style!, color: okColor(p?.ui_color) ? p!.ui_color! : DEFAULT_COLOR };
-  else if (!l.style && okStyle(t?.ui_style)) next = { style: t!.ui_style!, color: okColor(t?.ui_color) ? t!.ui_color! : DEFAULT_COLOR };
-  if (next && (next.style !== cur.style || next.color !== cur.color)) { remember(next.style, next.color); await applyTheme(next.style, next.color); }
+  const p = mine.data as { ui_style: string | null; ui_palette: string | null } | null;
+  const t = (Array.isArray(team.data) ? team.data[0] : team.data) as { ui_style: string | null; ui_palette: string | null } | null;
+  const next = toChoice(p?.ui_style, p?.ui_palette) ?? (local() ? null : toChoice(t?.ui_style, t?.ui_palette));
+  if (next && !same(next, cur)) { remember(next); applyTheme(next); }
 }
 
-/** Me: pick a look. Shows at once, saved on this phone and on the person's profile. */
-export async function saveMyTheme(personId: string, style: string, color: string): Promise<string | null> {
-  remember(style, color);
-  await applyTheme(style, color);
-  const { error } = await supabase.from('profiles').upsert({ person_id: personId, ui_style: style, ui_color: color }, { onConflict: 'person_id' });
+/** Me → Appearance: shows at once, saved on this phone and on the person's own profile row. */
+export async function saveMyTheme(personId: string, c: Choice): Promise<string | null> {
+  remember(c);
+  applyTheme(c);
+  const { error } = await supabase.from('profiles').upsert({ person_id: personId, ...parts(c) }, { onConflict: 'person_id' });
   return error ? 'Saved on this phone only. ' + (navigator.onLine ? 'Try again later.' : 'You are offline.') : null;
 }
 
-/** Settings (owner): the look new people start with. */
-export async function teamTheme(): Promise<{ style: string; color: string }> {
-  const { data } = await supabase.rpc('team_style');
-  const t = (Array.isArray(data) ? data[0] : data) as { ui_style: string | null; ui_color: string | null } | null;
-  return { style: okStyle(t?.ui_style) ? t!.ui_style! : DEFAULT_STYLE, color: okColor(t?.ui_color) ? t!.ui_color! : DEFAULT_COLOR };
+/** Settings (owner): the look people start with until they pick their own. */
+export async function teamTheme(): Promise<Choice> {
+  const { data } = await supabase.rpc('team_look');
+  const t = (Array.isArray(data) ? data[0] : data) as { ui_style: string | null; ui_palette: string | null } | null;
+  return toChoice(t?.ui_style, t?.ui_palette) ?? DEFAULT;
 }
-export async function saveTeamTheme(style: string, color: string): Promise<string | null> {
-  const { error } = await supabase.from('settings').update({ ui_style: style, ui_color: color }).eq('id', 1);
+export async function saveTeamTheme(c: Choice): Promise<string | null> {
+  const { error } = await supabase.from('settings').update(parts(c)).eq('id', 1);
   return error ? 'That didn\'t save. Try again.' : null;
-}
-
-// ------------------------------------------------------------ Code rain (coderain style only)
-// A canvas behind the app, ~14 frames a second. Off with reduced motion and in other styles.
-let rainStop: (() => void) | null = null;
-function rain(on: boolean): void {
-  rainStop?.(); rainStop = null;
-  if (!on || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const c = document.createElement('canvas');
-  c.className = 'n9rain';
-  c.setAttribute('aria-hidden', 'true');
-  document.body.prepend(c);
-  const ctx = c.getContext('2d');
-  if (!ctx) { c.remove(); return; }
-  const chars = 'ナインティ9ニ01アカサタハマヤラワ';
-  let cols: number[] = [];
-  const size = () => {
-    c.width = window.innerWidth; c.height = window.innerHeight;
-    cols = Array.from({ length: Math.ceil(c.width / 16) }, () => Math.random() * c.height);
-  };
-  size();
-  window.addEventListener('resize', size);
-  let raf = 0, last = 0;
-  const frame = (t: number) => {
-    raf = requestAnimationFrame(frame);
-    if (t - last < 70 || document.hidden) return;
-    last = t;
-    ctx.fillStyle = 'rgba(1,10,3,.14)'; ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = '#33ff77'; ctx.font = '14px monospace';
-    cols.forEach((y, i) => { ctx.fillText(chars[Math.floor(Math.random() * chars.length)], i * 16, y); cols[i] = y > c.height && Math.random() > 0.97 ? 0 : y + 16; });
-  };
-  raf = requestAnimationFrame(frame);
-  rainStop = () => { cancelAnimationFrame(raf); window.removeEventListener('resize', size); c.remove(); };
 }

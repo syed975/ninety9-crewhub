@@ -1,4 +1,4 @@
-import { h } from '../lib/dom';
+import { h, brandMark } from '../lib/dom';
 import { sendEmailLink, signInWithGoogle } from '../lib/auth';
 
 /** slackCode: they came from "Link my Slack"; say so, the link happens after sign-in. */
@@ -35,8 +35,8 @@ export function loginScreen(slackCode = false): HTMLElement {
   }, 'Continue with Google');
 
   return h('section', { class: 'card login' },
-    h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, 'Ninety9 Studios')),
-    h('h1', {}, 'Sign in to CrewHub'),
+    h('div', { class: 'brand' }, brandMark(), h('span', {}, 'Slate · Ninety9 Studios')),
+    h('h1', {}, 'Sign in to Slate'),
     slackCode ? h('p', { class: 'muted' }, 'Sign in to link your Slack.') : null,
     google,
     h('div', { class: 'or' }, h('span', {}, 'or')),

@@ -23,7 +23,12 @@ export function dot(color: string | null | undefined): SVGSVGElement {
   const c = document.createElementNS(ns, 'circle');
   c.setAttribute('cx', '5'); c.setAttribute('cy', '5'); c.setAttribute('r', '5');
   const ok = color && /^(#[0-9a-f]{3,8}|[a-z]{3,20})$/i.test(color.trim());
-  c.setAttribute('fill', ok ? color!.trim() : '#9a9aa0');
+  c.setAttribute('fill', ok ? color!.trim() : 'currentColor');
   svg.append(c);
   return svg;
+}
+
+/** The Slate app icon (S-clapper), for the sign-in, setup and install cards. */
+export function brandMark(): HTMLElement {
+  return h('img', { class: 'mark', src: '/icons/icon-192.png', alt: '', width: '40', height: '40' });
 }

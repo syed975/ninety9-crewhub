@@ -1,0 +1,357 @@
+/* Slate themes (design package, BRAIN 2, 12/10). 4 styles x 3 palettes = 12 themes.
+   Set on <html>: data-style="slate|glass|grid|callsheet" and data-palette="..." (src/lib/theme.ts).
+   This file is the only place in the app with color values. Every other CSS file uses these
+   tokens; src/styles/slate.css draws the components with them. Fonts are self-hosted from
+   /fonts (CSP: font-src 'self'). Old app names (--panel, --line, --muted, --err, --radius)
+   are aliased at the bottom for any screen CSS that still uses them. */
+@font-face { font-family: 'Inter'; font-weight: 400; font-display: swap; src: url('/fonts/inter-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 500; font-display: swap; src: url('/fonts/inter-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 600; font-display: swap; src: url('/fonts/inter-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 700; font-display: swap; src: url('/fonts/inter-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 800; font-display: swap; src: url('/fonts/inter-latin-800-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Archivo'; font-weight: 700; font-display: swap; src: url('/fonts/archivo-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Archivo'; font-weight: 800; font-display: swap; src: url('/fonts/archivo-latin-800-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Archivo'; font-weight: 900; font-display: swap; src: url('/fonts/archivo-latin-900-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 400; font-display: swap; src: url('/fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 500; font-display: swap; src: url('/fonts/jetbrains-mono-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-weight: 700; font-display: swap; src: url('/fonts/jetbrains-mono-latin-700-normal.woff2') format('woff2'); }
+
+:root {
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+  --text-caption: 12px; --text-footnote: 13px; --text-body: 16px; --text-headline: 17px; --text-title3: 20px; --text-title2: 24px; --text-title1: 30px; --text-display: 40px;
+  --touch-min: 44px;
+  --dur-instant: 100ms; --dur-fast: 160ms; --dur-normal: 240ms; --dur-slow: 420ms;
+  --ease-standard: cubic-bezier(.2,0,0,1); --ease-out: cubic-bezier(.2,.8,.2,1); --ease-spring: cubic-bezier(.32,.72,0,1);
+  --glass-bg: transparent; --glass-filter: none;
+  /* Dimmed layer behind sheets and dialogs, and the lift under the pinned smart button. */
+  --scrim: rgba(0,0,0,.55); --lift: 0 8px 24px rgba(0,0,0,.35);
+  /* Default theme before theme.ts runs: slate / ink-red */
+  --font-display: 'Archivo', 'Inter', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --display-weight: 900;
+  --display-case: none;
+  --display-track: -0.01em;
+  --r-card: 18px;
+  --r-control: 14px;
+  --r-chip: 999px;
+  --border-w: 1px;
+  --shadow: none;
+  --bg: #121418;
+  --surface: #1A1D22;
+  --surface2: #23272E;
+  --border: #2E333B;
+  --control-border: #6E737C;
+  --text: #F3EEE4;
+  --text2: #BDB7AC;
+  --text3: #8F8A81;
+  --accent: #FF3B3B;
+  --on-accent: #121418;
+  --accent2: #F3EEE4;
+  --success: #3DDC84;
+  --warning: #FFB547;
+  --danger: #FF5A5A;
+  --info: #8AB4FF;
+  --accent-text: #FF3B3B;
+  color-scheme: dark;
+}
+@media (prefers-reduced-motion: reduce) { :root { --dur-fast: 0ms; --dur-normal: 0ms; --dur-slow: 0ms; } }
+
+/* ---------- styles: type, shape, motion ---------- */
+html[data-style="slate"] {
+  --font-display: 'Archivo', 'Inter', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --display-weight: 900;
+  --display-case: none;
+  --display-track: -0.01em;
+  --r-card: 18px;
+  --r-control: 14px;
+  --r-chip: 999px;
+  --border-w: 1px;
+  --shadow: none;
+}
+html[data-style="glass"] {
+  --font-display: -apple-system, 'SF Pro Display', 'Inter', system-ui, sans-serif;
+  --font-body: -apple-system, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', monospace;
+  --display-weight: 700;
+  --display-case: none;
+  --display-track: -0.02em;
+  --r-card: 26px;
+  --r-control: 999px;
+  --r-chip: 999px;
+  --border-w: 0.5px;
+  --shadow: 0 8px 24px rgba(0,0,0,.08);
+}
+html[data-style="grid"] {
+  --font-display: 'JetBrains Mono', ui-monospace, monospace;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --display-weight: 700;
+  --display-case: uppercase;
+  --display-track: 0.06em;
+  --r-card: 2px;
+  --r-control: 2px;
+  --r-chip: 2px;
+  --border-w: 1px;
+  --shadow: none;
+}
+html[data-style="callsheet"] {
+  --font-display: 'Inter', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --display-weight: 800;
+  --display-case: none;
+  --display-track: -0.02em;
+  --r-card: 12px;
+  --r-control: 12px;
+  --r-chip: 8px;
+  --border-w: 2px;
+  --shadow: none;
+}
+html[data-style="callsheet"] { --text-body: 17px; --touch-min: 52px; --text-display: 48px; }
+html[data-style="grid"] { --dur-fast: 120ms; --dur-normal: 120ms; --ease-out: linear; }
+
+/* ---------- palettes: colors ---------- */
+html[data-style="slate"][data-palette="ink-red"] {
+  --bg: #121418;
+  --surface: #1A1D22;
+  --surface2: #23272E;
+  --border: #2E333B;
+  --control-border: #6E737C;
+  --text: #F3EEE4;
+  --text2: #BDB7AC;
+  --text3: #8F8A81;
+  --accent: #FF3B3B;
+  --on-accent: #121418;
+  --accent2: #F3EEE4;
+  --success: #3DDC84;
+  --warning: #FFB547;
+  --danger: #FF5A5A;
+  --info: #8AB4FF;
+  --accent-text: #FF3B3B;
+  color-scheme: dark;
+}
+html[data-style="slate"][data-palette="tungsten"] {
+  --bg: #141312;
+  --surface: #1C1B19;
+  --surface2: #262421;
+  --border: #34312C;
+  --control-border: #77716A;
+  --text: #F3EEE4;
+  --text2: #C2BBB0;
+  --text3: #958E84;
+  --accent: #FFB020;
+  --on-accent: #141312;
+  --accent2: #FF5A4F;
+  --success: #4ADE80;
+  --warning: #FFB020;
+  --danger: #FF5A4F;
+  --info: #93C5FD;
+  --accent-text: #FFB020;
+  color-scheme: dark;
+}
+html[data-style="slate"][data-palette="night-shoot"] {
+  --bg: #0E1320;
+  --surface: #151C2C;
+  --surface2: #1E2739;
+  --border: #2A3550;
+  --control-border: #67749A;
+  --text: #F3EEE4;
+  --text2: #B8BFCC;
+  --text3: #8C95A8;
+  --accent: #FF4D4D;
+  --on-accent: #0E1320;
+  --accent2: #8DB8FF;
+  --success: #3DDC97;
+  --warning: #FFC453;
+  --danger: #FF6B6B;
+  --info: #8DB8FF;
+  --accent-text: #FF4D4D;
+  color-scheme: dark;
+}
+html[data-style="glass"][data-palette="classic"] {
+  --bg: #F2F2F7;
+  --surface: #FFFFFF;
+  --surface2: #E5E5EA;
+  --border: #C6C6C8;
+  --control-border: #8A8A8E;
+  --text: #000000;
+  --text2: #3C3C43;
+  --text3: #6C6C70;
+  --accent: #D70015;
+  --on-accent: #FFFFFF;
+  --accent2: #0058CC;
+  --success: #1F7A35;
+  --warning: #B25000;
+  --danger: #D70015;
+  --info: #0040DD;
+  --accent-text: #D70015;
+  color-scheme: light;
+}
+html[data-style="glass"][data-palette="graphite"] {
+  --bg: #0B0B0D;
+  --surface: #1C1C1E;
+  --surface2: #2C2C2E;
+  --border: #38383A;
+  --control-border: #8E8E93;
+  --text: #F5F5F7;
+  --text2: #C7C7CC;
+  --text3: #9A9AA1;
+  --accent: #FF453A;
+  --on-accent: #0B0B0D;
+  --accent2: #409CFF;
+  --success: #30D158;
+  --warning: #FF9F0A;
+  --danger: #FF6961;
+  --info: #64D2FF;
+  --accent-text: #FF453A;
+  color-scheme: dark;
+}
+html[data-style="glass"][data-palette="sand"] {
+  --bg: #F4F1EC;
+  --surface: #FFFFFF;
+  --surface2: #E8E3DA;
+  --border: #D6CFC3;
+  --control-border: #8A8275;
+  --text: #1C1A17;
+  --text2: #4A453D;
+  --text3: #6B6459;
+  --accent: #B53A0B;
+  --on-accent: #FFFFFF;
+  --accent2: #1E5BB8;
+  --success: #1E7A3A;
+  --warning: #94570A;
+  --danger: #B42318;
+  --info: #1E5BB8;
+  --accent-text: #B53A0B;
+  color-scheme: light;
+}
+html[data-style="grid"][data-palette="terminal"] {
+  --bg: #0A0C10;
+  --surface: #10141B;
+  --surface2: #161C25;
+  --border: #1F2A36;
+  --control-border: #4A6A7A;
+  --text: #E6FFF6;
+  --text2: #9FB8B0;
+  --text3: #6E857E;
+  --accent: #3CFF9E;
+  --on-accent: #0A0C10;
+  --accent2: #22D3EE;
+  --success: #3CFF9E;
+  --warning: #FFD23F;
+  --danger: #FF4D4D;
+  --info: #22D3EE;
+  --accent-text: #3CFF9E;
+  color-scheme: dark;
+}
+html[data-style="grid"][data-palette="synthwave"] {
+  --bg: #0D0A14;
+  --surface: #140F1E;
+  --surface2: #1C1529;
+  --border: #2C2240;
+  --control-border: #6A5A90;
+  --text: #F4EEFF;
+  --text2: #BCB2D2;
+  --text3: #9086A8;
+  --accent: #FF3EDB;
+  --on-accent: #0D0A14;
+  --accent2: #22D3EE;
+  --success: #5BFFB0;
+  --warning: #FFD23F;
+  --danger: #FF5C7A;
+  --info: #22D3EE;
+  --accent-text: #FF3EDB;
+  color-scheme: dark;
+}
+html[data-style="grid"][data-palette="ice"] {
+  --bg: #081018;
+  --surface: #0D1824;
+  --surface2: #132233;
+  --border: #1D3247;
+  --control-border: #4A7898;
+  --text: #E8F8FF;
+  --text2: #A3BFCC;
+  --text3: #7A94A4;
+  --accent: #2EE6FF;
+  --on-accent: #081018;
+  --accent2: #FFD23F;
+  --success: #4BFFA5;
+  --warning: #FFD23F;
+  --danger: #FF5A5A;
+  --info: #2EE6FF;
+  --accent-text: #2EE6FF;
+  color-scheme: dark;
+}
+html[data-style="callsheet"][data-palette="paper-red"] {
+  --bg: #FAF8F3;
+  --surface: #FFFFFF;
+  --surface2: #EFEBE2;
+  --border: #121418;
+  --control-border: #121418;
+  --text: #121418;
+  --text2: #3A3D44;
+  --text3: #5A5E66;
+  --accent: #C8102E;
+  --on-accent: #FFFFFF;
+  --accent2: #121418;
+  --success: #0B7A3E;
+  --warning: #9A5B00;
+  --danger: #C8102E;
+  --info: #0B57D0;
+  --accent-text: #C8102E;
+  color-scheme: light;
+}
+html[data-style="callsheet"][data-palette="hi-vis"] {
+  --bg: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface2: #F0F0F0;
+  --border: #0A0A0A;
+  --control-border: #0A0A0A;
+  --text: #0A0A0A;
+  --text2: #2E2E2E;
+  --text3: #505050;
+  --accent: #FF6A00;
+  --on-accent: #0A0A0A;
+  --accent2: #0A0A0A;
+  --success: #0A7A36;
+  --warning: #8A4B00;
+  --danger: #C4001D;
+  --info: #0047B3;
+  --accent-text: #B34700;
+  color-scheme: light;
+}
+html[data-style="callsheet"][data-palette="blueprint"] {
+  --bg: #F4F7FB;
+  --surface: #FFFFFF;
+  --surface2: #E3EAF4;
+  --border: #0B2545;
+  --control-border: #0B2545;
+  --text: #0B2545;
+  --text2: #33465F;
+  --text3: #4F607A;
+  --accent: #0B57D0;
+  --on-accent: #FFFFFF;
+  --accent2: #C8102E;
+  --success: #0B7A3E;
+  --warning: #8F5500;
+  --danger: #C8102E;
+  --info: #0B57D0;
+  --accent-text: #0B57D0;
+  color-scheme: light;
+}
+html[data-style="glass"][data-palette="classic"], html[data-style="glass"][data-palette="sand"] { --glass-bg: rgba(255,255,255,.62); --glass-filter: blur(24px) saturate(180%); }
+html[data-style="glass"][data-palette="graphite"] { --glass-bg: rgba(30,30,32,.62); --glass-filter: blur(24px) saturate(180%); }
+
+/* ---------- old app.css names -> new tokens (keeps every current screen working) ---------- */
+:root, html[data-style] {
+  --panel: var(--surface);
+  --line: var(--border);
+  --muted: var(--text2);
+  --err: var(--danger);
+  --radius: var(--r-card);
+  --ok: var(--success);
+  --warn: var(--warning);
+}

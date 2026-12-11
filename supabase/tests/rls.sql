@@ -2916,6 +2916,70 @@ begin
   perform pg_temp.rls_expect($q$select public.shoot_confirm('00000000-0000-0000-0000-000000005a31')$q$, 'permission denied');
 end $$;
 
+-- 33. Slate (0033): each person saves only their own style + palette; the team default is
+-- owner-only and readable through team_look(); home_frame() is for the caller only and
+-- carries booked $ for the owner alone.
+reset role;
+update public.settings set ui_style = 'slate', ui_palette = 'ink-red' where id = 1;
+insert into public.quote_bookings (id, title, day, price, status) values
+  ('00000000-0000-0000-0000-00000000b033', 'RLS slate booking', public.central_today() + 1, 1234, 'confirmed')
+  on conflict (id) do nothing;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare n int; f jsonb;
+begin
+  insert into public.profiles (person_id, ui_style, ui_palette) values ('00000000-0000-0000-0000-0000000000c1', 'callsheet', 'paper-red')
+    on conflict (person_id) do update set ui_style = excluded.ui_style, ui_palette = excluded.ui_palette;
+  if (select ui_palette from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c1') <> 'paper-red' then
+    raise exception 'FAIL: crew cannot save their own palette'; end if;
+  update public.profiles set ui_palette = 'hi-vis' where person_id = '00000000-0000-0000-0000-0000000000c2';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed another person''s palette'; end if;
+  update public.settings set ui_palette = 'hi-vis' where id = 1;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed the team default palette'; end if;
+  if (select ui_palette from public.team_look()) is distinct from 'ink-red' then
+    raise exception 'FAIL: crew cannot read the team default look'; end if;
+  begin
+    update public.profiles set ui_palette = 'Bad Value!' where person_id = '00000000-0000-0000-0000-0000000000c1';
+    raise exception 'FAIL: a palette id with odd characters was saved';
+  exception when check_violation then null;
+  end;
+  f := public.home_frame();
+  if f is null or jsonb_array_length(f -> 'strip') <> 7 then raise exception 'FAIL: crew home_frame has no 7-day strip'; end if;
+  if f ? 'booked' or f ? 'queue' or f ? 'delivery' then raise exception 'FAIL: crew home_frame carries money or team edits'; end if;
+  if not (f ? 'avail') then raise exception 'FAIL: crew home_frame has no availability flag'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb := public.home_frame();
+begin
+  if f ? 'booked' then raise exception 'FAIL: partner home_frame carries booked $'; end if;
+  if not (f ? 'queue') then raise exception 'FAIL: partner home_frame has no edit queue'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb := public.home_frame();
+begin
+  if coalesce((f ->> 'booked')::numeric, 0) < 1234 then raise exception 'FAIL: owner home_frame misses booked $'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select public.team_look()', 'permission denied');
+  perform pg_temp.rls_expect('select public.home_frame()', 'permission denied');
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

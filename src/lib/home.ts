@@ -55,6 +55,19 @@ export interface HomeData {
   decisions?: HDecision[];
   crewnow?: { checked_in: { name: string; shoot: string; at: string }[]; clocked_in: { name: string; since: string }[]; on_today: number };
   sync?: { state: { source: string; last: string | null; error: string | null }[]; errors_24h: number };
+  /** Home frame extras from home_frame() (0033); null when that call failed or isn't there yet. */
+  frame?: HFrame | null;
+}
+
+/** home_frame() (0033). booked $ comes for the owner only; crew never get queue or delivery. */
+export interface HFrame {
+  v: number;
+  strip: { day: D; n: number }[];
+  booked?: number;
+  mine?: { shoot_id: string; shots: number; hours: number; answer: string | null; uploaded: boolean; logged: boolean };
+  avail?: boolean;
+  queue?: { start: number; editing: number; review: number; delivered: number };
+  delivery?: { id: string; title: string; due: D | null; status: string; who: string; review_link: string | null; version: number } | null;
 }
 
 const key = (personId: string) => `home:${personId}`;
@@ -72,11 +85,13 @@ export async function savedHome(personId: string): Promise<HomeData | null> {
 /** True when the copy in memory is under `ms` old (skip the fetch). */
 export const homeIsFresh = (personId: string, ms = 5000) => !!mem && mem.pid === personId && Date.now() - mem.got < ms;
 
-/** Ask the server (one request). Returns null when offline or it failed; the saved copy stays. */
+/** Ask the server (two calls side by side: the cards and the frame). Returns null when offline
+ *  or the cards failed; the saved copy stays. A failed frame call only leaves d.frame null. */
 export async function fetchHome(personId: string): Promise<HomeData | null> {
-  const { data, error } = await supabase.rpc('home_dashboard');
+  const [main, fr] = await Promise.all([supabase.rpc('home_dashboard'), supabase.rpc('home_frame')]);
+  const { data, error } = main;
   if (error || !data) return null;
-  const d = data as HomeData;
+  const d = { ...(data as HomeData), frame: fr.error ? null : (fr.data as HFrame | null) };
   mem = { pid: personId, data: d, got: Date.now() };
   await remember(key(personId), d, null);
   return d;

@@ -1,4 +1,0 @@
-/* Work Sans: latin, woff2 only (from @fontsource/work-sans). */
-@font-face { font-family: 'Work Sans'; font-style: normal; font-weight: 400; font-display: swap; src: url('@fontsource/work-sans/files/work-sans-latin-400-normal.woff2') format('woff2'); }
-@font-face { font-family: 'Work Sans'; font-style: normal; font-weight: 500; font-display: swap; src: url('@fontsource/work-sans/files/work-sans-latin-500-normal.woff2') format('woff2'); }
-@font-face { font-family: 'Work Sans'; font-style: normal; font-weight: 700; font-display: swap; src: url('@fontsource/work-sans/files/work-sans-latin-700-normal.woff2') format('woff2'); }

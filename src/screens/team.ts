@@ -22,7 +22,7 @@ export function avatar(c: Pick<Card, 'name' | 'color' | 'photo_url'>, size: 'sm'
   svg.setAttribute('aria-hidden', 'true');
   const circle = document.createElementNS(ns, 'circle');
   circle.setAttribute('cx', '20'); circle.setAttribute('cy', '20'); circle.setAttribute('r', '20');
-  circle.setAttribute('fill', c.color && SAFE_COLOR.test(c.color.trim()) ? c.color.trim() : '#3a3a40');
+  circle.setAttribute('fill', c.color && SAFE_COLOR.test(c.color.trim()) ? c.color.trim() : 'currentColor');
   const t = document.createElementNS(ns, 'text');
   t.setAttribute('x', '20'); t.setAttribute('y', '21'); t.setAttribute('text-anchor', 'middle'); t.setAttribute('dominant-baseline', 'middle');
   t.setAttribute('class', 'av-initial');

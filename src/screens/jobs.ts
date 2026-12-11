@@ -1,8 +1,8 @@
 // Jobs (0032, Slate; split by work in 0036): one tab for work to take and work I hold.
-//   To shoot  my shoot tickets, each with its MEGA folder, the 01 Raw upload steps and Done
+//   To shoot  my shoot tickets, each with its MEGA folder, the Raw / Delivery steps and Done
 //             uploading; then shoot jobs open to grab (tickets.ts). The server refuses a grab
 //             that overlaps one of my shoots ("Clashes with <shoot>", 0032 trigger).
-//   To edit   my edit / design tickets, each with its folder opening at 03 Edits, the steps,
+//   To edit   my edit / design tickets, each with Open Raw, Open Delivery/<its folder>, Delivered, the steps,
 //             the review link filled in from that folder and Send for review; then edit jobs
 //             open to grab. Uploads always go to that ticket's own folder.
 //   Tasks     my tasks (0036). Offers, My gear as before.
@@ -32,9 +32,9 @@ import { listTasks } from '../lib/tasks';
 import { myTasks, teamTasks } from './tasks';
 import { clientNames } from '../lib/data';
 import { editBoard as loadBoard, sendForReview, startEdit, type BoardEdit } from '../lib/editboard';
-import { taskFolders, ticketFolders, type TicketFolder } from '../lib/mega';
+import { deliveryLink, taskFolders, ticketFolders, type TicketFolder } from '../lib/mega';
 import { savedSort, sortBy, sortMenu, type SortBy } from '../lib/sort';
-import { doneUploadingBtn, moveToClient, openLink, pathLine, uploadSteps } from './upload';
+import { deliveredBtn, doneUploadingBtn, megaLinks, moveToClient, pathLine, uploadSteps } from './upload';
 
 type Seg = 'shoot' | 'edit' | 'tasks' | 'offers' | 'gear' | 'all' | 'booking' | 'quotes';
 let seg: Seg = 'shoot'; // kept while the app is open
@@ -152,7 +152,7 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
 const held = (t: Ticket) => ['grabbed', 'in_progress'].includes(t.status) && t.is_current !== false;
 const isShootJob = (t: Ticket) => t.part === 'shoot';
 
-/** My shoot tickets (folder, 01 Raw steps, Done uploading), then shoot jobs open to grab. */
+/** My shoot tickets (Raw and Delivery links, steps, Done uploading), then shoot jobs open to grab. */
 async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   const lead = ctx.me.role !== 'crew';
   const mine = tickets.filter((t) => t.person_id === ctx.me.id && isShootJob(t) && held(t))
@@ -165,8 +165,10 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
         t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!, 'jobs')) as EventListener }, t.title) : h('b', {}, t.title),
         h('span', { class: 'chip ' + statusTone(t.status) }, ticketStatus(t.status))),
       h('div', { class: 'meta muted' }, [when(t), t.place].filter(Boolean).join(' · ')),
+      // Footage → Raw, then Done uploading. The Delivery link is there too (edit parts deliver there).
       f?.folder_url ? uploadSteps(['shoot', 'first']) : h('p', { class: 'meta muted' }, 'The MEGA folder shows here once it is made.'),
-      h('div', { class: 'up-row' }, openLink(f?.folder_url), f?.folder_url ? doneUploadingBtn(ctx, f.uploaded_at ?? t.uploaded_at, t.id) : null));
+      h('div', { class: 'up-row' }, megaLinks(f?.raw_url ?? f?.folder_url, f?.folder_url ? deliveryLink(f) : null),
+        f?.folder_url ? doneUploadingBtn(ctx, f.uploaded_at ?? t.uploaded_at, t.id) : null));
   });
   const open = tickets.filter((t) => isOpenGroup(tickets, t, true));
   let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead);
@@ -184,7 +186,7 @@ function isOpenGroup(all: Ticket[], t: Ticket, wantShoot: boolean): boolean {
   return wantShoot ? hasShoot : !hasShoot;
 }
 
-/** My edit tickets: folder at 03 Edits, steps, review link filled in, Send for review. */
+/** My edit tickets: Raw and Delivery links, steps, Delivered (fills the review link). */
 async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   const lead = ctx.me.role !== 'crew';
   const mine = tickets.filter((t) => t.person_id === ctx.me.id && !isShootJob(t) && held(t));
@@ -206,11 +208,12 @@ async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
 
 function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, f: TicketFolder | undefined): HTMLElement {
   const title = e?.title ?? t.title.replace(/ [–-] edit$/i, '');
-  const url = f?.edits_url ?? f?.folder_url ?? null;
+  const dl = deliveryLink(f);
+  const url = dl.url;
   const msg = h('p', { class: 'msg' });
   let review: HTMLElement | null = null;
   if (e && (e.status === 'Not started' || e.status === 'In progress')) {
-    // The review link starts as this ticket's 03 Edits folder; a Frame.io or Drive link works too.
+    // The review link starts as this ticket's Delivery folder; a Frame.io or Drive link works too.
     const link = h('input', { type: 'url', value: e.review_link ?? url ?? '', placeholder: 'Review link (MEGA, Frame.io, Drive)', 'aria-label': 'Review link' }) as HTMLInputElement;
     const send = h('button', { type: 'button', class: 'btn small primary', onclick: (async (ev: Event) => {
       const b = ev.currentTarget as HTMLButtonElement;
@@ -220,15 +223,18 @@ function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, f: TicketFolder
       if (err) { b.disabled = false; msg.className = 'msg err'; msg.textContent = err; return; }
       ctx.refresh(`${title}: sent for review`);
     }) as EventListener }, 'Send for review');
-    review = h('div', { class: 'review-box' }, link, h('div', { class: 'actions' }, send));
+    // Delivered is the usual way; this is for a Frame.io / Drive link instead.
+    review = h('details', { class: 'review-box' }, h('summary', { class: 'linkbtn' }, 'Send another link instead'),
+      link, h('div', { class: 'actions' }, send));
   }
   return h('div', { class: 'job', id: 'job-' + t.id },
     h('div', { class: 'row-line' },
       e ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openEditCard(ctx, e.id)) as EventListener }, title) : h('b', {}, title),
       h('span', { class: 'chip ' + statusTone(e?.status ?? t.status) }, e ? editStatus(e.status) : ticketStatus(t.status))),
     h('div', { class: 'meta muted' }, [partLabel(t), e?.client ?? t.clients?.name, (e?.due ?? t.due) ? 'Due ' + shortDate((e?.due ?? t.due)!) : 'No due date'].filter(Boolean).join(' · ')),
-    url ? uploadSteps(['edit', 'final'], title) : h('p', { class: 'meta muted' }, 'The MEGA folder shows here once it is made.'),
-    h('div', { class: 'up-row' }, openLink(url, f?.edits_url ? 'Open 03 Edits' : 'Open in MEGA')),
+    url ? uploadSteps(['shoot', 'edit'], dl.label) : h('p', { class: 'meta muted' }, 'The MEGA folder shows here once it is made.'),
+    // Raw for any footage; Delivered tells Zuhayr and fills the review link (0037).
+    h('div', { class: 'up-row' }, megaLinks(f?.raw_url, url ? dl : null), url ? deliveredBtn(ctx, f?.delivered_at, t.id) : null),
     review, e?.status === 'In review' ? h('p', { class: 'meta muted' }, 'Sent. Waiting on Zuhayr or Huzaifa.') : null, msg);
 }
 
@@ -252,9 +258,9 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
       t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!, 'jobs')) as EventListener }, t.title) : h('b', {}, t.title),
       h('span', { class: 'chip ' + statusTone(t.status) }, ticketStatus(t.status)));
     const meta = h('div', { class: 'meta muted' }, [partLabel(t), when(t), t.clients?.name ?? NO_CLIENT, t.status === 'open' ? null : nameOf(t.person_id),
-      t.uploaded_at ? 'Uploaded' : null].filter(Boolean).join(' · '));
+      t.uploaded_at ? 'Uploaded' : null, f?.delivered_at ? 'Delivered' : null].filter(Boolean).join(' · '));
     const folder = h('div', {}, pathLine(f?.folder_name),
-      f?.folder_url ? h('div', { class: 'up-row' }, openLink(t.part === 'shoot' ? f.folder_url : f.edits_url ?? f.folder_url, t.part === 'shoot' ? 'Open in MEGA' : 'Open 03 Edits')) : null,
+      f?.folder_url ? h('div', { class: 'up-row' }, megaLinks(f.raw_url ?? f.folder_url, deliveryLink(f))) : null,
       f?.status === 'error' && f.error ? h('p', { class: 'mega-err' }, f.error) : null,
       moveToClient(ctx, f?.folder_name ?? null, f?.store ?? null, f?.ref ?? null, clients));
     if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, folder);

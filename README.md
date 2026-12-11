@@ -90,6 +90,7 @@ Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply
 | `price-book` | nightly 11:07 PM Central, by hand, or `repository_dispatch` `price-book` | copies the brain's `Pricing/price-book.json` into `price_book` (staging until released; then set repo variable `PRICE_BOOK_TARGET=both`) | `BRAIN_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
 | `brain-sync` | hourly 8 AM–11 PM Central, or by hand (~17 runs a day, about 520 Actions minutes a month at most; unchanged hours write nothing) | brain → `brain_snapshot` for Office (staging until released; then set repo variable `BRAIN_SYNC_TARGET=both`); writes Zuhayr's Office ticks and answers back to the brain from **prod only** (four `.tools/state/crewhub-*.json` files + new `Handoffs/` notes to Chief of Staff, nothing else); a staging run never writes to the brain | `BRAIN_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
 | `health` | daily 8:23 AM Central | calls the `health` function; fails the job if not ok | none |
+| `mega-sorter` | `repository_dispatch` from `mega-folders`, every 2 hours 8 AM–10 PM Central, by hand | MEGA folder sorter (0037): exits at once when nothing is queued | `MEGA_EMAIL`, `MEGA_PASSWORD`, `SUPABASE_ACCESS_TOKEN` |
 
 Secrets are set in GitHub → Settings → Secrets → Actions (names only shown here). Every workflow can also be run by hand from the Actions tab (Run workflow).
 
@@ -113,7 +114,7 @@ Edge Functions in `supabase/functions` (shared code in `_shared/`):
 | `slack-actions` | Slack buttons | Grab shoot + edit / shoot / edit |
 | `calendar` | Calendar apps | `/calendar/<calendar_token>.ics`, the person's own items |
 | `dashboard-feed` | Ops dashboard artifact | JSON summary; needs `x-crewhub-key` |
-| `mega-folders` | `mega_kick()` from the 5-minute sync, `mega_queue()` (pg_net) | Makes booked shoots' MEGA folders and links (0035) |
+| `mega-folders` | `mega_kick()` from the 5-minute sync, owner buttons (pg_net) | Dispatches the `mega-sorter` GitHub Actions workflow, which makes the MEGA folders and links (0035, 0037). Needs `GH_DISPATCH_TOKEN` |
 | `health` | GitHub Actions, pg_cron | Self-check; `?post=ops` posts the daily status to #ops (14:23 UTC) |
 
 Rules the sync follows: Notion wins for shoot facts (title, date, time, place); CrewHub wins for grabs, status and hours. Nothing is deleted in Notion or CrewHub; cancelled work is marked cancelled. Client prices are never read. Money only goes to #ops.
@@ -135,7 +136,7 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data)
 
-Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`, and optionally `MEGA_EMAIL`, `MEGA_PASSWORD` (MEGA folders, 0035). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
+Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`, and `GH_DISPATCH_TOKEN` (starts the MEGA sorter workflow, 0037). `MEGA_EMAIL` / `MEGA_PASSWORD` live in GitHub Actions secrets, not Supabase. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
 
 ### Deploys
 `deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`. Pull requests get the preview address above from `preview.yml` (same Netlify site, never `--prod`).
@@ -244,36 +245,46 @@ The Quotes tab prices a lead from the brain's price book. Owner; partner only wh
 - **Offers** (`ticket_offers`): from an open spot on a shoot page, owner/partner pick a person (free people that day first, from Availability) and tap Offer (`offer_ticket()`). The person gets an `offer` notification (Inbox + push + Slack DM if linked, through `notify()`, 0021) and sees it at the top of Hub. Accept grabs it through `grab_ticket()`, the same path as the Grab button (`respond_offer()`); Decline frees it. Offers expire when the shoot starts (`shoot_start_at()`: start time in Central, end of the day if there's no time); the 5-minute sync marks them expired (`_shared/offers.ts`). Not for Quoted shoots.
 - **Schedule** tab (`schedule`, all roles, group Work, in More on phones): Agenda (default on phones), Week, Month (default on laptops). Crew see their shoots plus confirmed ones they can grab; owner/partner see all with crew colors and, in Week/Month, "Who's free" for the picked day (`who_is_free()`, partner doesn't get Zuhayr's row).
 
-## MEGA folders (0035)
+## MEGA folders (0035, folder sorter 0037)
 
-When a shoot is booked, the app makes its MEGA folders and links in one dedicated Ninety9 MEGA account:
+When a job is booked, the app makes its MEGA folders and puts the right links on each ticket, so crew upload and deliver in the right place and the link reaches Zuhayr. The app never reads files.
 
-Every job has a place (0036). Names sort by themselves: ISO date first, subfolders 01-04, the exact client name, cleaned of `/ \ : * ? " < > |`.
+**Account:** Zuhayr's main MEGA account (56 TB, 2-step off). `Ninety9 Crew` sits in its own Cloud Drive and he shares it once with each crew member's MEGA account (read and write). The F18 helper path still works if ever needed: the worker looks for `Ninety9 Crew` in the account's own drive first, then among its incoming shares.
+
+**Layout** (`placeOf()` in `supabase/functions/_shared/mega.ts`):
 
 ```
-/Ninety9 Crew/<Client>/<YYYY-MM-DD> <Shoot>/            01 Raw  02 Selects  03 Edits  04 Final
-/Ninety9 Crew/<Client>/<YYYY-MM-DD> <Project> - Edit/   03 Edits  04 Final        (edit tickets with no shoot)
-/Ninety9 Crew/_Tasks/<YYYY-MM-DD> <title>/                                        (tasks with "Needs a folder")
-/Ninety9 Crew/_Inbox/...                                                          (no client yet)
+/Ninety9 Crew/Retainers/<Client>/<YYYY-MM>/<YYYY-MM-DD> <Job>/     retainer clients
+/Ninety9 Crew/Marketplace jobs/<Client>/<YYYY-MM-DD> <Job>/        marketplace clients (real client name)
+/Ninety9 Crew/_Inbox/<YYYY-MM-DD> <Job>/                           no client yet (Move to client)
+/Ninety9 Crew/_Tasks/<YYYY-MM-DD> <title>/                         tasks with "Needs a folder"
+
+inside every job folder:
+  Raw/                      footage, flat, don't rename
+  Delivery/Photos/
+  Delivery/Video/Short form/
+  Delivery/Video/Long form/
+  Delivery/Graphics/
 ```
 
-Private clients (Thumbtack etc.) go under `Private clients` with the public title. Zuhayr moves an `_Inbox` folder with **Move to client** (shoot page, Jobs → All tickets): `mega_move()` queues it and the function moves it by handle, so its links keep working. Links are kept per job: `shoot_storage` (shoots) and `job_storage` (edit-only tickets, tasks), each with the team link, the `03 Edits` link and the `04 Final` link. Crew read them only for their own tickets (`ticket_folders()`, `task_folders()`, `shoot_folder()`).
+Edit tickets on a shoot use the shoot's folder. Edit-only tickets get `<YYYY-MM-DD> <Project>` under the same client (and month) with the same tree. Private clients use their real name in MEGA (only Zuhayr and the crew on the job get links); the app still shows public titles to other crew.
 
-**Account (option B, used):** Zuhayr's main MEGA (56 TB) owns `Ninety9 Crew` and shares it with **full access** to a free helper account. `MEGA_EMAIL` / `MEGA_PASSWORD` are the helper's. The function finds `Ninety9 Crew` in the helper's own Cloud Drive first, then among its incoming shares, and makes everything inside it. If the helper can't write there (read-only share, or MEGA refuses links on someone else's nodes), every job shows **Helper can't write to the shared folder** on the shoot page and in All tickets.
-**Fallback (option A):** set `MEGA_EMAIL` / `MEGA_PASSWORD` to the main account instead. `Ninety9 Crew` is then in its own Cloud Drive, and Zuhayr shares it with the crew from there. Nothing else changes.
+**Client kind:** `clients.kind` is `retainer` or `marketplace` (0037). The 5-minute sync works it out (`_shared/client_kind.ts`): it finds the client's Notion lead by business name (best effort; the match is kept in `lead_id` / `lead_match`). The lead's **Deal type** comes first when set (Retainer → retainer, One-off → marketplace; mirrored as `leads_mirror.deal_type`), then its Source: Thumbtack, Craigslist, GigSalad, Yelp, Nextdoor, Eventective, Bark, Google LSA and Facebook Marketplace mean marketplace; any other source means retainer. With neither, private clients are marketplace and the rest retainer. Zuhayr can set it on **Clients** (Office, owner only, `set_client_kind()`); his pick wins over the sync, and **Auto** hands it back. Changing a client's kind moves its folders on the next MEGA run.
 
-**Upload steps** show on every ticket card and the shoot page next to Open in MEGA (`src/screens/upload.ts`). Crew tap **Done uploading**: it sets `tickets.uploaded_at`, tells Zuhayr (`upload` notification) and moves Home's button from Upload footage to Log hours.
+**Links on the ticket:** every ticket card (Jobs → To shoot / To edit, All tickets) and the shoot page show **Open Raw** and **Open Delivery/<folder>**. Which Delivery folder is picked from the ticket (`delivery_slot()` in SQL, `deliverySlot()` in TS, same rule): photo shoots and photo edits → Photos; reels, shorts, TikToks → Video/Short form; long videos and recaps → Video/Long form; graphics and flyers (and design tickets) → Graphics; anything else → Delivery. Crew get links for their own tickets only (`ticket_links()`, `shoot_folder()`). Steps on the card: "Footage → Raw (flat, don't rename)" and "Finished work → Delivery/<folder>, then tap Delivered."
+- **Done uploading** (shoot tickets) is as before (`done_uploading()`).
+- **Delivered** (edit and design tickets, `mark_delivered()`): sets `tickets.delivered_at`, fills the edit's review link with the Delivery link (the edit moves to In review), and tells Zuhayr (and Huzaifa for crew edits) with the link (`delivered` notification). "Send another link instead" stays for Frame.io / Drive.
 
-- **Who makes them:** the `mega-folders` Edge Function (`_shared/mega.ts`, live side in `_shared/mega_live.ts`, megajs 1.3.10 pinned). Never the browser. The 5-minute sync has one step (`_shared/mega_step.ts` → `mega_kick()`) that starts it through pg_net when a shoot needs folders, so a slow MEGA login never holds up the Notion sync. Zuhayr's **Make folders now** on a shoot page calls `mega_queue()`, which queues the shoot and starts the function the same way.
-- **Which shoots:** status scheduled (Booked), a date in the next 60 days, no folder yet (`mega_todo()`); or queued by Zuhayr. Up to 8 shoots a run, a short pause between them, busy / rate-limit errors retried with back-off (1s, 2s, 4s). One shoot failing is marked `error` with the text and the rest go on; errors retry hourly, 5 times, or when queued again. Rows are locked while a run works on them (`mega_claim()`), so two runs never make the same folder.
-- **Idempotent:** the saved folder handle is reused first, then a folder with the same name; nothing is made twice. Two different shoots with the same name get `(2)`.
-- **Rename or move:** links follow the folder's node handle, so renaming or moving a shoot folder inside MEGA keeps the app's links working and no new folder is made. Zuhayr can also tap **Rename folder** on the shoot page: `mega_rename()` (owner only) queues the name, and the function renames it in MEGA by handle (service role). The app never talks to MEGA from the browser.
-- **Links:** an export link to the shoot folder (team view, `folder_url`) and one to `04 Final` (client delivery, `final_url`), both kept in `shoot_storage` with the node handles and the status (`queued`, `made`, `error`, `dry-run`).
-- **Who sees what:** owner and partner read `shoot_storage`. Crew on the shoot get `folder_url` only, through `shoot_folder()`, `my_footage_folders()` and `edit_folders()`; `final_url` only after Zuhayr ticks **Crew can see the client link** on the shoot page (`mega_share_final()`). Only the service role writes.
-- **In the app:** shoot page **Footage folder** (Open in MEGA, the subfolder names; owner/partner also see the status, error text and client link). Crew Home's **Upload footage** button opens the folder. Edits: **Use shoot folder** fills the review link; Approve is filled in with the client link, and approving with an empty link uses it on the server (`edit_review()`, same link rules as before).
-- **Uploading:** MEGA export links are view only. Crew upload through the top **Ninety9 Crew** folder, which Zuhayr shares once with each crew member's own MEGA account (read and write). Every new shoot folder sits inside it, so it shows up in their MEGA app with upload rights. A crew member without a MEGA account makes a free one, accepts the share invite, then uploads in the shared folder. megajs can't make MEGA "file requests" (upload-only links), so there is no upload link without an account.
-- **Secrets:** `MEGA_EMAIL` and `MEGA_PASSWORD` (Supabase → Edge Functions → Secrets), typed in by Zuhayr. Never in the repo, a chat or a log; error text has them blanked out. Without them every run is a **dry run**: it logs what it would make (`sync_log`, source `mega`), marks the shoot `dry-run` and makes nothing in MEGA. Once the secrets are set, dry-run shoots are picked up within the hour.
-- **Limits:** the whole account's file tree is loaded at each login, so keep this account for crew folders only. Two-step verification on the account blocks the login (megajs needs a code each time), so leave it off on this dedicated account and use a long random password. The function has about 150 seconds a run; 8 shoots a run keeps well inside it.
+**Who does the MEGA work: a GitHub Actions worker, not an Edge Function.** megajs loads and decrypts the whole account tree at login, and the main 56 TB account is too big for the Edge Functions' 2 s CPU / 256 MB limits.
+- `.github/workflows/mega-sorter.yml` runs `scripts/mega-sorter/run.ts` (Node 22, `--experimental-strip-types`, megajs 1.3.10 pinned in `scripts/mega-sorter/package.json`). It reuses `_shared/mega.ts` and `_shared/mega_worker.ts`, which Deno tests with a fake MEGA account.
+- Started by `repository_dispatch` (`mega-sorter`). The `mega-folders` Edge Function is now only a dispatcher: `mega_kick()` in the 5-minute sync calls it only when jobs are queued (`mega_pending()`), at most every 10 minutes; **Make folders now**, **Rename folder**, **Move to client** and a client kind change call it at once. Fallback cron every 2 hours, 8 AM to 10 PM Central.
+- Cheap on minutes: the first step checks the queue with plain fetch (no npm install, no MEGA login) and the job ends there when nothing waits. 8 fallback runs a day at 1 billed minute each (about 225-240 minutes a month), plus one run per batch of work.
+- Each run that does work logs one `mega_runs` row: ok / failed, login time, total time, memory, item count. Zuhayr sees "MEGA last run: ok, 42s" on **Clients** and on each shoot page (owner only, RLS).
+- **Old folders:** F17/F18 folders (01 Raw ... 04 Final) are moved once, by handle, into the new path (`layout` 1 → 2). Their links keep working; the old 01-04 subfolders stay inside, untouched. Nothing outside `Ninety9 Crew` is ever moved, and nothing is deleted.
+- **Idempotent:** the saved folder handle is reused first, then a folder with the same name; nothing is made twice. Two jobs with the same name get `(2)`. Rows are locked while a run works on them, so two runs never make the same folder.
+- **Errors:** one job failing is marked `error` with the text and the rest go on; errors retry hourly, 5 times, or when queued again. A re-sort that fails keeps the old links working and shows "Not re-sorted: ..." to Zuhayr.
+- **Secrets:** GitHub → Settings → Secrets → Actions: `MEGA_EMAIL`, `MEGA_PASSWORD` (typed in by Zuhayr; never printed, error text has them blanked out). `SUPABASE_ACCESS_TOKEN` (already there) lets the worker find each project's service key, which is masked in the log. Supabase → Edge Functions → Secrets: `GH_DISPATCH_TOKEN`, a fine-grained GitHub token for `syed975/ninety9-crewhub` with **Contents: read and write** (what `repository_dispatch` needs). Without the MEGA secrets every run is a dry run (logs what it would make, makes nothing).
+- **Uploading:** MEGA export links are view only. Crew upload through the shared `Ninety9 Crew` folder in their own MEGA app. megajs can't make MEGA "file requests" (upload-only links).
 
 ## Look (Slate)
 

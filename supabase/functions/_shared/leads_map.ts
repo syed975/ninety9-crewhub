@@ -11,6 +11,7 @@ export const LEAD_PROPS = {
   warm: 'Warm',                // checkbox (the "Warm leads" view filters on it)
   jobValue: 'Job value',       // number ($)
   source: 'Source',            // select
+  dealType: 'Deal type',       // select: One-off / Retainer (client kind for MEGA folders, 0037)
   followUp: 'Next follow-up',  // date
   dealStage: 'Deal stage',     // select (Deal Desk): Warm / Quoted / Yes / Approved / Signed / Deposit / Booked / Delivered / Closed-out / Lost
   ownerChat: 'Owner chat',     // select
@@ -27,7 +28,7 @@ export const LEAD_PROPS = {
 
 export type LeadRow = {
   notion_id: string; business: string; stage: number | null; status: string | null; warm: boolean;
-  job_value: number | null; source: string | null; next_follow_up: string | null; url: string;
+  job_value: number | null; source: string | null; deal_type: string | null; next_follow_up: string | null; url: string;
   deal_stage: string | null; owner_chat: string | null; deal_date: string | null; crew: string | null;
   next_move: string | null; move_due: string | null; pay_status: string | null; deposit: number | null;
   pay_due: string | null; collected: number | null; paid_on: string | null; edited_at: string;
@@ -48,6 +49,7 @@ export function leadRow(page: NotionPage, P = LEAD_PROPS): LeadRow {
     warm: p[P.warm]?.type === 'checkbox' ? Boolean(p[P.warm].checkbox) : false,
     job_value: numberOf(p[P.jobValue]),
     source: txt(plain(p[P.source]), 60),
+    deal_type: txt(plain(p[P.dealType]), 40),
     next_follow_up: dayOf(p[P.followUp]),
     url: page.url ?? `https://www.notion.so/${page.id.replace(/-/g, '')}`,
     deal_stage: txt(plain(p[P.dealStage]), 40),

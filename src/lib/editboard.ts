@@ -58,7 +58,7 @@ export async function sendForReview(id: string, link: string): Promise<string | 
 }
 
 /** Approve. An empty link is fine when the shoot has MEGA folders: the server uses its
- *  04 Final link (0035); otherwise it answers BAD_LINK. */
+ *  Delivery link (0035, 0037); otherwise it answers BAD_LINK. */
 export async function approveEdit(id: string, link: string, note = ''): Promise<string | null> {
   if (link.trim() && !linkOk(link)) return MSG.BAD_LINK;
   return fail((await supabase.rpc('edit_review', { edit: id, decision: 'approved', note: note.trim() || null, link: link.trim() || null })).error);

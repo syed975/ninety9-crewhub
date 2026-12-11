@@ -1,13 +1,13 @@
-// Shoot page: the "Footage folder" section (0035). Crew on the shoot get Open in MEGA once
-// the folder is made, and the subfolder names as a hint. Owner / partner also see the status
-// (Made / Queued / Error with the text / Dry run) and the client link (04 Final); Zuhayr gets
+// Shoot page: the "Footage folder" section (0035; Raw / Delivery layout 0037). Crew on the shoot
+// get Open Raw (footage) and Open Delivery once the folder is made. Owner / partner also see the status
+// (Made / Queued / Error with the text / Dry run) and the client link (Delivery); Zuhayr gets
 // "Make folders now", "Rename folder" (0036, done on the server by the folder's handle so the
 // links keep working) and can show the client link to the crew.
 import '../styles/mega.css';
 import { h } from '../lib/dom';
-import { folderLeaf, folderPath, queueFolders, renameFolder, shareFinal, storageStatus, SUBFOLDERS, type ShootFolder } from '../lib/mega';
+import { folderLeaf, folderPath, megaLastRun, queueFolders, renameFolder, runLine, shareFinal, storageStatus, type ShootFolder } from '../lib/mega';
 import { ago } from '../lib/when';
-import { doneUploadingBtn, moveToClient, uploadSteps } from './upload';
+import { doneUploadingBtn, megaLinks, moveToClient, uploadSteps } from './upload';
 import type { Ctx } from '../modules/types';
 
 export function folderSection(f: ShootFolder | null, shootId: string, shootStatus: string, ctx: Ctx, clients?: string[]): HTMLElement | null {
@@ -17,13 +17,13 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
 
   if (f.folder_url) {
     sec.append(
-      h('div', { class: 'up-row' },
-        h('a', { class: 'btn primary mega-open', href: f.folder_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in MEGA'),
-        f.edits_url ? h('a', { class: 'btn small', href: f.edits_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open 03 Edits') : null,
+      h('a', { class: 'btn primary mega-open', href: f.folder_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in MEGA'),
+      h('div', { class: 'up-row mt8' },
+        megaLinks(f.raw_url ?? f.folder_url, f.delivery_url ? { url: f.delivery_url, label: 'Delivery' } : null),
         // Crew on the shoot: Done uploading tells Zuhayr and moves Home's button to Log hours (0036).
         f.lead ? null : doneUploadingBtn(ctx, f.uploaded_at, null, shootId)),
-      h('p', { class: 'meta muted mega-hint' }, 'Inside: ' + SUBFOLDERS.join(', ') + '.'),
-      uploadSteps(['shoot', 'final', 'first']));
+      h('p', { class: 'meta muted mega-hint' }, 'Inside: Raw, Delivery (Photos, Video/Short form, Video/Long form, Graphics).'),
+      uploadSteps(['shoot', 'first']));
   } else {
     sec.append(h('p', { class: 'empty' }, f.lead ? 'No folder yet.' : 'The folder shows here once it is made.'));
   }
@@ -31,7 +31,7 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
   // Client link: owner / partner, or crew once Zuhayr shares it.
   if (f.final_url) {
     sec.append(h('div', { class: 'mega-final' },
-      h('div', { class: 'grow' }, h('b', {}, 'Client link'), h('div', { class: 'meta muted' }, '04 Final, for delivery')),
+      h('div', { class: 'grow' }, h('b', {}, 'Client link'), h('div', { class: 'meta muted' }, 'Delivery folder')),
       h('a', { class: 'btn small', href: f.final_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open')));
   }
 
@@ -46,10 +46,15 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
   if (clients) { const mv = moveToClient(ctx, f.folder_name ?? null, f.status === 'made' ? 'shoot' : null, shootId, clients, f.move_to); if (mv) sec.append(mv); }
   // An error shows on a made folder too (a rename that didn't go through).
   if (f.error && (f.status === 'error' || f.status === 'made')) sec.append(h('p', { class: 'mega-err' }, f.error));
-  if (f.status === 'dry-run') sec.append(h('p', { class: 'meta muted' }, 'MEGA login is not set up yet, so nothing was made. Add MEGA_EMAIL and MEGA_PASSWORD in Supabase.'));
+  if (f.status === 'dry-run') sec.append(h('p', { class: 'meta muted' }, 'MEGA login is not set up yet, so nothing was made. Add MEGA_EMAIL and MEGA_PASSWORD in GitHub.'));
+  if (f.status === 'made' && f.layout === 1) sec.append(h('p', { class: 'meta muted' }, 'Old layout. It moves into the new place on the next MEGA run; the links stay the same.'));
   if (f.status === 'queued') sec.append(h('p', { class: 'meta muted' }, 'Folders are made within a few minutes.'));
 
   if (owner) {
+    // The worker's last run (GitHub Actions, 0037), filled in when it loads.
+    const last = h('p', { class: 'meta muted mega-run' });
+    sec.append(last);
+    void megaLastRun().then((r) => { last.textContent = r ? runLine(r) : 'MEGA has not run yet.'; if (r && !r.ok) last.className = 'meta mega-err mega-run'; });
     const booked = shootStatus === 'scheduled' || shootStatus === 'booked';
     const row = h('div', { class: 'actions mt8' });
     if (booked) {

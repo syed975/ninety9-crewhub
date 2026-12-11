@@ -1,0 +1,9 @@
+{
+  "name": "crewhub-mega-sorter",
+  "private": true,
+  "type": "module",
+  "description": "The MEGA folder sorter worker's one dependency. Installed only when jobs are queued (mega-sorter.yml).",
+  "dependencies": {
+    "megajs": "1.3.10"
+  }
+}

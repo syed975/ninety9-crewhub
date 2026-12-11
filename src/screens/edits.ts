@@ -123,7 +123,7 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     return h('div', { class: 'eb-review' },
       h('details', { class: 'eb-act' }, h('summary', { class: 'btn small primary' }, 'Approve'),
         h('div', { class: 'stack mt8' }, link,
-          !e.delivery_link && folderOf(e.id)?.final_url ? h('p', { class: 'meta muted' }, "Filled in with the shoot's client link (04 Final).") : null,
+          !e.delivery_link && folderOf(e.id)?.final_url ? h('p', { class: 'meta muted' }, "Filled in with the job's Delivery folder.") : null,
           h('button', { type: 'button', class: 'btn primary', onclick: (async () => {
             if (!(await ask(`Approve ${ver}${e.title}?`, 'Approve and deliver', 'It is marked Delivered and the editor is told.'))) return;
             await act(() => approveEdit(e.id, link.value), `${e.title}: v${v.current || 1} approved`);

@@ -116,9 +116,9 @@ function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: st
       h('li', {}, h('span', {}, partLabel(p)), h('small', { class: 'muted' }, p.est_hours ? `~${p.est_hours}h` : '')))),
     j.lead.note ? h('p', { class: 'muted' }, j.lead.note) : null,
     j.lead.is_test ? h('p', {}, h('span', { class: 'chip' }, 'Test ticket')) : null,
-    // Where the files go once it's yours (0036): the steps for each part, folded.
+    // Where the files go once it's yours (0037): Raw for footage, Delivery for finished work.
     h('details', { class: 'up-how' }, h('summary', { class: 'linkbtn' }, 'How uploads work'),
-      uploadSteps([...(shoot ? ['shoot' as const] : []), ...(edit ? ['edit' as const] : []), 'final'], j.title)),
+      uploadSteps([...(shoot ? ['shoot' as const] : []), ...(edit ? ['edit' as const] : [])])),
     h('div', { class: 'actions' }, ...buttons),
     msg,
   );

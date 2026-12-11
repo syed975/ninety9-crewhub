@@ -39,17 +39,25 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
     return s;
   };
 
-  // Edit queue: step, holder, due, revisions.
+  // Edit queue: step, holder, due, revisions. Approving and asking for changes happen on the
+  // edit board (Edits tab, 0028), so the history and the editor's notification stay in one place.
+  // The step picker here can't mark an edit Delivered (that needs the delivery link).
   const editRow = (e: QueueEdit) => {
     const due = h('input', { type: 'date', value: e.due ?? '', 'aria-label': 'Due for ' + e.project, class: 'small' }) as HTMLInputElement;
     due.onchange = () => act(() => updateQueueEdit(e.id, { due: due.value || null }), 'Due date saved.');
+    const late = !!e.due && e.due < t0;
     return h('div', { class: 'job' },
       h('div', { class: 'row-line' }, h('b', {}, e.project), h('span', { class: 'meta muted' }, e.people?.name ?? '')),
       h('div', { class: 'meta muted' }, [e.client_name, e.due ? 'Due ' + shortDate(e.due) : 'No due date', `${e.revisions} revision${e.revisions === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+      late || e.changes_requested ? h('div', { class: 'actions mt8' },
+        late ? h('span', { class: 'chip late' }, 'Late') : null,
+        e.changes_requested ? h('span', { class: 'chip eb-flag' }, 'Changes requested') : null) : null,
       h('div', { class: 'actions mt8' },
-        select(STEPS, e.status, 'Step for ' + e.project, (v) => act(() => updateQueueEdit(e.id, { status: v }), `${e.project}: ${v}`)),
+        select(STEPS.filter((s) => s !== 'Delivered'), e.status, 'Step for ' + e.project, (v) => act(() => updateQueueEdit(e.id, { status: v }), `${e.project}: ${v}`)),
         due,
-        h('button', { type: 'button', class: 'btn small', onclick: (() => act(() => updateQueueEdit(e.id, { revisions: e.revisions + 1 }), 'Revision added.')) as EventListener }, '+ Revision')));
+        h('button', { type: 'button', class: e.status === 'In review' ? 'btn small primary' : 'btn small',
+          onclick: (() => ctx.go('edits', e.status === 'In review' ? 'review' : undefined)) as EventListener },
+          e.status === 'In review' ? 'Review' : 'Open board')));
   };
 
   // Schedule: Confirmed = Scheduled in Notion, Quoted = Tentative.

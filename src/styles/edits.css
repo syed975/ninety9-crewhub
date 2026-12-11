@@ -1,0 +1,45 @@
+/* Edit board (src/screens/edits.ts). Panels, chips, tabs and buttons come from the theme
+   (components.css: .job, .chip, .tabs, .btn, .fold); this file only lays out the board. */
+.eb .row-line { flex-wrap: wrap; }
+.eb .eb-view { margin: 0; }
+.eb-view button { min-height: 44px; }
+.eb-steps button { min-height: 44px; }
+.eb-steps .n { margin-left: 8px; }
+
+/* Phone: one step at a time (the tabs pick it). Laptop: four columns, tabs hidden. */
+.eb-col { display: none; }
+.eb-col.on { display: block; }
+.eb-col > h3 { margin-top: 4px; }
+.eb-col > h3 em { margin-left: auto; }
+@media (min-width: 900px) {
+  .eb-steps { display: none; }
+  .eb-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .eb-col { display: block; min-width: 0; }
+  .eb-card { padding: 12px; }
+}
+
+.eb-card { display: grid; gap: 6px; }
+.eb-card.late { border-color: var(--err); }
+.eb-title { overflow-wrap: anywhere; }
+.eb-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+span.chip.eb-flag { color: var(--warn); border-color: var(--warn); }
+.eb-note { margin: 0; padding: 8px 10px; border-left: 2px solid var(--warn); color: var(--tx); font-size: 14px; }
+.eb-card .actions .btn { flex: 0 1 auto; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* Send / Approve / Request changes: a button that opens its small form. */
+.eb-review { display: flex; flex-wrap: wrap; gap: 8px; }
+.eb-review .eb-act { flex: 1 1 100%; }
+.eb-act > summary { display: inline-flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; min-height: 44px; }
+.eb-act > summary::-webkit-details-marker { display: none; }
+.eb-act[open] > summary { border-color: var(--g); }
+.eb-act textarea, .eb-act input { width: 100%; }
+.eb-act .btn { width: 100%; }
+
+.eb-hist summary { font-size: 12px; }
+.eb-hist ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+
+/* Phone: the title on its own line, the Board / List switch under it; the step tabs say the step. */
+@media (max-width: 899px) {
+  .eb .eb-head h2 { flex: 1 1 100%; margin-bottom: 8px; }
+  .eb-col > h3 { display: none; }
+}

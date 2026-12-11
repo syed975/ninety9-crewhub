@@ -20,6 +20,7 @@ import { pendingClaimCount } from '../lib/claims';
 import { HOME, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
 import { markRead, unreadCount } from '../lib/notify';
 import { jobs } from './tickets';
+import { clearShootLink } from '../lib/shootlink';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -69,7 +70,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { viewing = null; current = has(key) ? key : has(HOME[navRole]) ? HOME[navRole] : tabs[0].key; saveTab(me.id, current); closeSheet(); void draw(undefined, section); },
+    go: (key, section) => { clearShootLink(); viewing = null; current = has(key) ? key : has(HOME[navRole]) ? HOME[navRole] : tabs[0].key; saveTab(me.id, current); closeSheet(); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },

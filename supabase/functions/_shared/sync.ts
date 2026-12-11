@@ -5,6 +5,7 @@
 //   CrewHub        → Notion Shoots "CrewHub" text (who has what, status, hours; never dollars)
 //   CrewHub        → Slack (#tickets posts with Grab buttons, #shoots, #edits, DMs)
 //   Name claims    → Zuhayr (Slack DM + push), approvals → the claimant (push); claim_alerts.ts
+//   Shoot offers   → expired offers marked (offers.ts); the offer itself is a notify() row (0020)
 //
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { admin, logSync } from './db.ts';
@@ -13,6 +14,7 @@ import { crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, se
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
 import { notify, resetPrefs, sendNotifications, slackAllowed, type Kind } from './notify.ts';
+import { expireOffers } from './offers.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -411,6 +413,10 @@ export async function runSync(): Promise<Record<string, string>> {
   // First, because it's quick: tell Zuhayr about new name claims (backup for the instant trigger).
   try { out.claims = await claimAlerts(); }
   catch (e) { out.claims = `error: ${(e as Error).message}`; await logSync('claims', false, out.claims); }
+
+  // Shoot offers (0020): mark offers past the shoot start expired (alerts go through notify()).
+  try { out.offers = await expireOffers(); }
+  catch (e) { out.offers = `error: ${(e as Error).message}`; await logSync('offers', false, out.offers); }
 
   try {
     const { data: st } = await db.from('sync_state').select('last_synced').eq('source', 'notion').maybeSingle();

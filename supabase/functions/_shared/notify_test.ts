@@ -15,3 +15,7 @@ Deno.test('slack text links into the app', () => {
 Deno.test('hours never go to Slack', () => {
   assertEquals(SLACK_HERE.includes('hours'), false);
 });
+
+Deno.test('shoot offers (0020) get a Slack DM', () => {
+  assertEquals(SLACK_HERE.includes('offer'), true);
+});

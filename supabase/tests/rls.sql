@@ -1256,6 +1256,197 @@ begin
   end;
 end $$;
 
+-- 13. Shoot pages, comments, check-ins and offers (0020). Test rows by fixed id.
+-- Shoot 5a4 is today with one open shoot part (f20); crew A holds 5a0 (2b), crew B holds the
+-- private shoot 5a3 (f8). Comments: Zuhayr on 5a0, B on 5a3.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, place, status) values
+  ('00000000-0000-0000-0000-0000000005a4', '00000000-0000-0000-0000-00000000c11e', 'Offer shoot', 'Video', public.central_today(), 'Frisco', 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-00000000aa20', '00000000-0000-0000-0000-0000000005a4', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Offer shoot', 'Video', public.central_today(), 'open');
+insert into public.shoot_comments (id, shoot_id, person_id, body) values
+  ('00000000-0000-0000-0000-00000000cc01', '00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-0000000000a1', 'Park in back'),
+  ('00000000-0000-0000-0000-00000000cc02', '00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-0000000000c2', 'Private thread');
+do $$
+begin
+  if public.public_title('Swapnil – event photos (Thumbtack SC)', false, null) <> 'Event photos' then raise exception 'FAIL: public_title marketplace'; end if;
+  if public.public_title('Smith proposal', true, 'Photo') <> 'Photo job' then raise exception 'FAIL: public_title private'; end if;
+  if public.public_title('MAS Dallas', false, 'Video') <> 'MAS Dallas' then raise exception 'FAIL: public_title plain'; end if;
+  if public.shoot_start_at('2026-01-05', '2 PM') <> '2026-01-05 14:00:00 America/Chicago'::timestamptz then raise exception 'FAIL: shoot_start_at 2 PM'; end if;
+  if public.shoot_start_at('2026-01-05', '9:30am') <> '2026-01-05 09:30:00 America/Chicago'::timestamptz then raise exception 'FAIL: shoot_start_at 9:30am'; end if;
+  if public.shoot_start_at('2026-01-05', null) <> '2026-01-06 00:00:00 America/Chicago'::timestamptz then raise exception 'FAIL: shoot_start_at no time'; end if;
+end $$;
+
+-- 13a. Owner and partner make offers; crew can't.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare a uuid; b uuid;
+begin
+  a := public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c1');
+  b := public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c1');
+  if a is distinct from b then raise exception 'FAIL: offering twice made two open offers'; end if;
+  begin
+    perform public.offer_ticket('00000000-0000-0000-0000-0000000000f6', '00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: offered a part on a Quoted (tentative) shoot';
+  exception when others then if sqlerrm not like '%SHOOT_ON_HOLD%' then raise; end if;
+  end;
+  if (public.shoot_page('00000000-0000-0000-0000-0000000005a3') ->> 'title') <> 'Smith proposal' then raise exception 'FAIL: owner does not get the real title'; end if;
+  if (select count(*) from public.schedule_shoots(public.central_today(), public.central_today() + 7)
+       where shoot_id in ('00000000-0000-0000-0000-0000000005a2', '00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-0000000005a4')) <> 3 then
+    raise exception 'FAIL: owner schedule misses test shoots'; end if;
+  if (select count(*) from public.who_is_free(public.central_today()) where person_id = '00000000-0000-0000-0000-0000000000a1') <> 1 then
+    raise exception 'FAIL: owner not in who_is_free'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c2');
+  if (select count(*) from public.ticket_offers where ticket_id = '00000000-0000-0000-0000-000000000f20') <> 2 then
+    raise exception 'FAIL: partner cannot read offers'; end if;
+  if (select count(*) from public.shoot_comments where id in ('00000000-0000-0000-0000-00000000cc01', '00000000-0000-0000-0000-00000000cc02')) <> 2 then
+    raise exception 'FAIL: partner cannot read shoot threads'; end if;
+  if exists (select 1 from public.who_is_free(public.central_today()) where person_id = '00000000-0000-0000-0000-0000000000a1') then
+    raise exception 'FAIL: partner sees Zuhayr in who_is_free'; end if;
+  update public.ticket_offers set status = 'accepted' where ticket_id = '00000000-0000-0000-0000-000000000f20';
+  if exists (select 1 from public.ticket_offers where ticket_id = '00000000-0000-0000-0000-000000000f20' and status <> 'offered') then
+    raise exception 'FAIL: partner changed an offer directly'; end if;
+end $$;
+
+-- 13b. Crew A: threads only on their shoots; no direct offers or check-in times; sees own offer only.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare p jsonb;
+begin
+  if not exists (select 1 from public.shoot_comments where id = '00000000-0000-0000-0000-00000000cc01') then
+    raise exception 'FAIL: crew cannot read the thread of a shoot they are on'; end if;
+  if exists (select 1 from public.shoot_comments where id = '00000000-0000-0000-0000-00000000cc02') then
+    raise exception 'FAIL: crew reads the thread of a shoot they are not on'; end if;
+  insert into public.shoot_comments (shoot_id, person_id, body) values ('00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-0000000000c1', 'On my way');
+  begin
+    insert into public.shoot_comments (shoot_id, person_id, body) values ('00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-0000000000c1', 'hi');
+    raise exception 'FAIL: crew posted on a shoot they are not on';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.shoot_comments (shoot_id, person_id, body) values ('00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-0000000000c2', 'as B');
+    raise exception 'FAIL: crew posted as someone else';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.ticket_offers (ticket_id, person_id, expires_at) values ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-0000000000c1', now() + interval '1 day');
+    raise exception 'FAIL: crew wrote an offer';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: crew made an offer';
+  exception when others then if sqlerrm not like '%NOT_ALLOWED%' then raise; end if;
+  end;
+  if (select count(*) from public.ticket_offers where ticket_id = '00000000-0000-0000-0000-000000000f20') <> 1 then
+    raise exception 'FAIL: crew sees offers made to others'; end if;
+  if (select count(*) from public.my_offers() where ticket_id = '00000000-0000-0000-0000-000000000f20') <> 1 then
+    raise exception 'FAIL: my_offers misses my offer'; end if;
+  -- The offer made an in-app notification (0021 notify()), pointing at the offers on Hub, no place.
+  if not exists (select 1 from public.notifications where kind = 'offer' and link = '?tab=hub&section=offers'
+                  and body like 'Offer shoot%' and body not like '%Frisco%') then
+    raise exception 'FAIL: no offer notification for the person offered'; end if;
+  begin
+    update public.rsvps set checked_in_at = now() where shoot_id = '00000000-0000-0000-0000-0000000005a0';
+    raise exception 'FAIL: crew set a check-in time directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.check_in('00000000-0000-0000-0000-0000000005a0');
+    raise exception 'FAIL: checked in on a day that is not the shoot day';
+  exception when others then if sqlerrm not like '%NOT_TODAY%' then raise; end if;
+  end;
+  -- Pages: private shoot B holds is hidden; own page has no phones and no other people's offers.
+  if public.shoot_page('00000000-0000-0000-0000-0000000005a3') is not null then raise exception 'FAIL: crew opens a private shoot they are not on'; end if;
+  if public.shoot_page('00000000-0000-0000-0000-0000000005a2') is not null then raise exception 'FAIL: crew opens a Quoted shoot'; end if;
+  p := public.shoot_page('00000000-0000-0000-0000-0000000005a0');
+  if p is null then raise exception 'FAIL: crew cannot open their own shoot page'; end if;
+  if exists (select 1 from jsonb_array_elements(p -> 'crew') c where c ->> 'phone' is not null) then raise exception 'FAIL: crew sees phone numbers'; end if;
+  p := public.shoot_page('00000000-0000-0000-0000-0000000005a4');
+  if jsonb_array_length(p -> 'offers') <> 1 or jsonb_array_length(p -> 'comments') <> 0 then
+    raise exception 'FAIL: crew sees other offers or a thread before being on the shoot'; end if;
+  if exists (select 1 from public.schedule_shoots(public.central_today() - 1, public.central_today() + 30)
+             where shoot_id in ('00000000-0000-0000-0000-0000000005a2', '00000000-0000-0000-0000-0000000005a3')) then
+    raise exception 'FAIL: crew schedule shows a Quoted shoot or a private shoot they are not on'; end if;
+  if (select count(*) from public.who_is_free(public.central_today())) <> 0 then raise exception 'FAIL: crew reads who_is_free'; end if;
+end $$;
+
+-- 13c. Crew B: private shoot by job type; declines. Then A accepts (grabs) and checks in.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+declare p jsonb;
+begin
+  p := public.shoot_page('00000000-0000-0000-0000-0000000005a3');
+  if p ->> 'title' <> 'Photo job' or p ->> 'client' is not null or p ->> 'place' is null then
+    raise exception 'FAIL: private shoot page for crew on it: title %, client %', p ->> 'title', p ->> 'client'; end if;
+  if jsonb_array_length(p -> 'comments') <> 1 then raise exception 'FAIL: crew on the shoot cannot read its thread'; end if;
+  if public.respond_offer((select offer_id from public.my_offers() where ticket_id = '00000000-0000-0000-0000-000000000f20'), false) <> 'declined' then
+    raise exception 'FAIL: decline'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.respond_offer((select offer_id from public.my_offers() where ticket_id = '00000000-0000-0000-0000-000000000f20'), true) <> 'accepted' then
+    raise exception 'FAIL: accept'; end if;
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-000000000f20' and person_id = public.my_person_id() and status = 'grabbed') then
+    raise exception 'FAIL: accepting did not grab the ticket'; end if;
+  if public.check_in('00000000-0000-0000-0000-0000000005a4') is null then raise exception 'FAIL: check_in'; end if;
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-000000000f20' and status = 'in_progress') then
+    raise exception 'FAIL: check_in did not start the shoot part'; end if;
+end $$;
+-- An offer past the shoot start can't be accepted.
+reset role;
+insert into public.tickets (id, group_id, part, title, day, status) values
+  ('00000000-0000-0000-0000-000000000f21', '00000000-0000-0000-0000-00000000aa21', 'shoot', 'Old offer', public.central_today(), 'open');
+insert into public.ticket_offers (id, ticket_id, person_id, expires_at) values
+  ('00000000-0000-0000-0000-00000000ff21', '00000000-0000-0000-0000-000000000f21', '00000000-0000-0000-0000-0000000000c1', now() - interval '1 minute');
+set local role authenticated;
+do $$
+begin
+  if public.respond_offer('00000000-0000-0000-0000-00000000ff21', true) <> 'expired' then raise exception 'FAIL: expired offer accepted'; end if;
+  if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-000000000f21' and person_id is not null) then
+    raise exception 'FAIL: expired offer grabbed the ticket'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select (c ->> 'checked_in_at') from jsonb_array_elements(public.shoot_page('00000000-0000-0000-0000-0000000005a4') -> 'crew') c
+       where c ->> 'person_id' = '00000000-0000-0000-0000-0000000000c1') is null then
+    raise exception 'FAIL: owner does not see who checked in'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.shoot_comments limit 1;
+    raise exception 'FAIL: anon can query shoot_comments';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.ticket_offers limit 1;
+    raise exception 'FAIL: anon can query ticket_offers';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.shoot_page('00000000-0000-0000-0000-0000000005a0');
+    raise exception 'FAIL: anon can call shoot_page';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

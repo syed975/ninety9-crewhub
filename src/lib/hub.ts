@@ -40,7 +40,7 @@ export async function setPartnerMoney(on: boolean): Promise<string | null> {
 export interface HubBlock { key: string; title: string; body: string; sort: number }
 export interface ScheduleRow { shoot_id: string; day: string; start_time: string | null; end_time: string | null; title: string; kind: string | null; place: string | null; client: string | null; crew: string | null }
 export interface TeamMember { id: string; name: string; role: Role; skills: string[]; color: string | null }
-export interface Post { id: string; body: string; pinned: boolean; created_at: string }
+export interface Post { id: string; body: string; pinned: boolean; created_at: string; author_id: string | null }
 
 export async function hubBlocks(): Promise<HubBlock[]> {
   const { data, error } = await supabase.from('hub_blocks').select('key, title, body, sort').order('sort');
@@ -64,7 +64,7 @@ export async function teamList(): Promise<TeamMember[]> {
 }
 
 export async function posts(limit = 8): Promise<Post[]> {
-  const { data, error } = await supabase.from('board').select('id, body, pinned, created_at')
+  const { data, error } = await supabase.from('board').select('id, body, pinned, created_at, author_id')
     .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(limit);
   return remember('board', error ? null : (data as Post[]) ?? [], []);
 }

@@ -12,6 +12,7 @@ import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updateP
 import { crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
+import { notify, resetPrefs, sendNotifications, slackAllowed, type Kind } from './notify.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -26,9 +27,19 @@ export async function loadPeople(): Promise<Person[]> {
   return data as Person[];
 }
 
-async function dmPerson(people: Person[], personId: string | null, text: string): Promise<void> {
+/** Slack DM to a person. With a kind, only if they haven't turned Slack off for it on Me (0021). */
+async function dmPerson(people: Person[], personId: string | null, text: string, kind?: Kind): Promise<void> {
   const p = people.find((x) => x.id === personId);
-  if (p?.slack_id) await dm(p.slack_id, text);
+  if (!p?.slack_id) return;
+  if (kind && !(await slackAllowed(p.id, kind))) return;
+  await dm(p.slack_id, text);
+}
+
+/** Shoot news: Slack DM (as before) + an in-app notification (0021) with the same words. */
+async function shootNews(people: Person[], personId: string | null, title: string, detail: string, dmText: string, ref: string): Promise<void> {
+  if (!personId) return;
+  await notify(personId, 'shoot', title, detail, '?tab=shoots', ref);
+  await dmPerson(people, personId, dmText, 'shoot');
 }
 
 /** Client NAME from Notion (we only ever read the title; prices are never read or stored). */
@@ -52,8 +63,11 @@ async function clientId(notionIds: string[]): Promise<string | null> {
  */
 export async function syncShootPage(page: NotionPage, people: Person[], quiet = false): Promise<string> {
   const db = admin();
-  const tell = (pid: string | null, text: string) => quiet ? Promise.resolve() : dmPerson(people, pid, text);
   const f = shootFacts(page);
+  // "<title> · <day> <time> · <place>" for DMs and notifications.
+  const facts = `${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`;
+  const tell = (pid: string | null, title: string, detail: string, text: string) =>
+    quiet ? Promise.resolve() : shootNews(people, pid, title, detail, text, 'shoot:' + f.notionId);
   const client_id = await clientId(f.clientNotionIds);
   // Marketplace bookings (Thumbtack etc.) are private clients: crew see the job type only.
   if (client_id && PRIVATE_SOURCE.test(f.title)) await db.from('clients').update({ private: true }).eq('id', client_id);
@@ -93,7 +107,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     // Date/time/place changed on a ticket someone holds → tell them.
     const t = existing!.find((x) => x.id === u.id);
     if (t?.person_id && ['day', 'start_time', 'place'].some((k) => k in u.fields)) {
-      await tell(t.person_id, `Shoot changed: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`);
+      await tell(t.person_id, 'Shoot changed', facts, `Shoot changed: ${facts}`);
     }
   }
   if (plan.cancel.length) {
@@ -101,11 +115,12 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     if (error) throw error;
     for (const id of plan.cancel) {
       const t = existing!.find((x) => x.id === id);
-      if (t?.person_id) await tell(t.person_id, `Cancelled: ${f.title}${f.day ? ' · ' + f.day : ''}. Nothing to do on this one`);
+      const what = `${f.title}${f.day ? ' · ' + f.day : ''}`;
+      if (t?.person_id) await tell(t.person_id, 'Cancelled', what, `Cancelled: ${what}. Nothing to do on this one`);
     }
   }
   for (const pid of plan.assignedPeople) {
-    await tell(pid, `You're on: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}. It's on your CrewHub page`);
+    await tell(pid, "You're on", facts, `You're on: ${facts}. It's on your CrewHub page`);
   }
 
   // "Booked" line in #shoots once a confirmed shoot has crew (no prices). Tentative stays quiet.
@@ -156,7 +171,7 @@ export async function processInbox(people: Person[]): Promise<number> {
           if (!s) { status = 'Rejected'; note = 'No CrewHub tickets for that shoot'; }
           else {
             const { data: ts } = await db.from('tickets').update({ status: 'cancelled' }).eq('shoot_id', s.id).not('status', 'in', '(done,cancelled)').select('person_id, title');
-            for (const t of ts ?? []) if (t.person_id) await dmPerson(people, t.person_id, `Cancelled: ${t.title}. Nothing to do on this one`);
+            for (const t of ts ?? []) if (t.person_id) await shootNews(people, t.person_id, 'Cancelled', t.title, `Cancelled: ${t.title}. Nothing to do on this one`, 'shoot:' + s.id);
             note = `Cancelled ${ts?.length ?? 0} ticket(s)`;
           }
         }
@@ -259,7 +274,8 @@ export async function slackSweep(people: Person[]): Promise<string> {
     }
     const who = people.find((p) => p.id === t.person_id);
     if (who) {
-      await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your CrewHub page`);
+      // The in-app "It's yours" comes from the tickets trigger (0021); Slack only if allowed.
+      await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your CrewHub page`, 'grab');
       if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${publicTitle(t.title, false)}`);
     }
     await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('id', t.id);
@@ -390,6 +406,7 @@ export async function runSync(): Promise<Record<string, string>> {
   const db = admin();
   const out: Record<string, string> = {};
   const people = await loadPeople();
+  resetPrefs();
 
   // First, because it's quick: tell Zuhayr about new name claims (backup for the instant trigger).
   try { out.claims = await claimAlerts(); }
@@ -423,6 +440,10 @@ export async function runSync(): Promise<Record<string, string>> {
 
   try { out.tidy = await slackTidy(); }
   catch (e) { out.tidy = `error: ${(e as Error).message}`; await logSync('slack', false, out.tidy); }
+
+  // Backup for the instant notify-send call (0021): anything not sent yet goes now.
+  try { out.notify = await sendNotifications(); }
+  catch (e) { out.notify = `error: ${(e as Error).message}`; await logSync('notify', false, out.notify); }
 
   try { out.slack = await slackSweep(people); await logSync('slack', true, out.slack, true); }
   catch (e) { out.slack = `error: ${(e as Error).message}`; await logSync('slack', false, out.slack); }

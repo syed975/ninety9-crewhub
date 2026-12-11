@@ -983,6 +983,161 @@ begin
   end;
 end $$;
 
+-- 11. Notifications, settings and board receipts (0021).
+-- Each person reads only their own notifications and can only set read_at; nobody inserts
+-- from the app. Prefs: own row only. Board reads: own rows; owner/partner read receipts.
+reset role;
+insert into public.notification_prefs (person_id, off_push) values ('00000000-0000-0000-0000-0000000000c2', '{board}')
+  on conflict (person_id) do update set off_push = excluded.off_push;
+insert into public.tickets (id, group_id, part, title, status) values
+  ('00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-00000000aa09', 'edit', 'RLS notify job', 'open');
+set local role authenticated;
+-- Owner: posts to the board (everyone else gets a notification), replies to A's request,
+-- approves another of A's hours (merges into A's unread "Hours approved").
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  insert into public.board (id, author_id, body) values
+    ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000a1', 'RLS post');
+  update public.needs set reply = 'On the shelf', replied_by = '00000000-0000-0000-0000-0000000000a1'
+   where id = '00000000-0000-0000-0000-0000000000a9';
+  insert into public.hours_pay (hours_id, status) values ('00000000-0000-0000-0000-0000000000e2', 'approved')
+    on conflict (hours_id) do update set status = 'approved';
+  if exists (select 1 from public.notifications) then
+    raise exception 'FAIL: owner reads other people''s notifications'; end if;
+end $$;
+-- Partner moves B's edit along: B is told.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  update public.edits set status = 'In review' where project = 'B edit';
+end $$;
+-- Crew A.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare n int;
+begin
+  perform public.grab_ticket('00000000-0000-0000-0000-0000000000f9', false);
+  if exists (select 1 from public.notifications where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew reads someone else''s notifications'; end if;
+  if not exists (select 1 from public.notifications where kind = 'board' and ref = 'board:00000000-0000-0000-0000-0000000000b9') then
+    raise exception 'FAIL: a board post did not notify crew'; end if;
+  if not exists (select 1 from public.notifications where kind = 'reply' and title = 'Test replied' and body = 'On the shelf') then
+    raise exception 'FAIL: a reply did not notify the person who asked'; end if;
+  if (select count(*) from public.notifications where kind = 'grab' and ref = 'grab:00000000-0000-0000-0000-00000000aa01') <> 1 then
+    raise exception 'FAIL: a shoot + edit grab should be one notification'; end if;
+  if not exists (select 1 from public.notifications where kind = 'grab' and ref = 'grab:00000000-0000-0000-0000-00000000aa09' and link = '?tab=edits') then
+    raise exception 'FAIL: grab_ticket did not notify'; end if;
+  if (select body from public.notifications where kind = 'hours' and ref = 'hours:approved') <> '2 entries' then
+    raise exception 'FAIL: hours approved together should merge into one notification'; end if;
+  if exists (select 1 from public.notifications where body ~ '\$|25') then
+    raise exception 'FAIL: a notification shows money'; end if;
+  -- read_at is the only thing crew can change.
+  update public.notifications set read_at = now() where kind = 'reply';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FAIL: crew cannot mark a notification read'; end if;
+  begin
+    update public.notifications set title = 'hacked';
+    raise exception 'FAIL: crew can change a notification''s text';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.notifications (person_id, kind, title) values ('00000000-0000-0000-0000-0000000000c1', 'board', 'fake');
+    raise exception 'FAIL: crew can insert notifications';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.notify('00000000-0000-0000-0000-0000000000c2', 'board', 'spam');
+    raise exception 'FAIL: crew can call notify()';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform * from public.take_notifications(5);
+    raise exception 'FAIL: crew can call take_notifications()';
+  exception when insufficient_privilege then null;
+  end;
+  -- Prefs: own row only.
+  insert into public.notification_prefs (person_id, off_slack) values ('00000000-0000-0000-0000-0000000000c1', '{grab}');
+  if (select count(*) from public.notification_prefs) <> 1 then raise exception 'FAIL: crew reads someone else''s notification settings'; end if;
+  begin
+    insert into public.notification_prefs (person_id) values ('00000000-0000-0000-0000-0000000000c2')
+      on conflict (person_id) do update set off_push = '{}';
+    raise exception 'FAIL: crew can write someone else''s notification settings';
+  exception when insufficient_privilege then null;
+  end;
+  -- Board: seen marks the notification read; Got it; no receipts for crew.
+  perform public.board_seen(array['00000000-0000-0000-0000-0000000000b9']::uuid[]);
+  if exists (select 1 from public.notifications where kind = 'board' and read_at is null) then
+    raise exception 'FAIL: seeing a post did not mark its notification read'; end if;
+  perform public.board_got_it('00000000-0000-0000-0000-0000000000b9');
+  if (select got_it_at from public.board_reads where board_id = '00000000-0000-0000-0000-0000000000b9') is null then
+    raise exception 'FAIL: Got it was not saved'; end if;
+  if (select count(*) from public.board_receipts(array['00000000-0000-0000-0000-0000000000b9']::uuid[])) <> 0 then
+    raise exception 'FAIL: crew reads board receipts'; end if;
+  begin
+    insert into public.board_reads (board_id, person_id) values ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000c2');
+    raise exception 'FAIL: crew can mark a post seen for someone else';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+-- Crew B (only has an auth account, reads their own): the edit change reached them.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.notifications where kind = 'edit' and title = 'B edit' and body like 'Status: In review%') then
+    raise exception 'FAIL: an edit status change by the partner did not notify the editor'; end if;
+  if exists (select 1 from public.board_reads) then raise exception 'FAIL: crew reads someone else''s board reads'; end if;
+end $$;
+-- Partner: receipts with names, out of everyone but the author.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare r record;
+begin
+  select * into r from public.board_receipts(array['00000000-0000-0000-0000-0000000000b9']::uuid[]);
+  if r.seen <> 1 or not ('Test' = any (r.seen_by)) or not ('Test' = any (r.got_it_by)) or r.total < 3 then
+    raise exception 'FAIL: board receipts wrong (seen %, total %)', r.seen, r.total; end if;
+  if exists (select 1 from public.notification_prefs) then raise exception 'FAIL: partner reads crew notification settings'; end if;
+end $$;
+-- Server: take_notifications() hands out each row once and follows the settings.
+reset role;
+set local role service_role;
+do $$
+declare b_push boolean;
+begin
+  select push into b_push from public.take_notifications(200)
+   where person_id = '00000000-0000-0000-0000-0000000000c2' and kind = 'board';
+  if b_push is distinct from false then raise exception 'FAIL: push sent for a kind the person turned off'; end if;
+  if exists (select 1 from public.take_notifications(200) where person_id in
+             ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2')) then
+    raise exception 'FAIL: take_notifications() handed out a row twice'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.notifications limit 1;
+    raise exception 'FAIL: anon can query notifications';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.board_reads limit 1;
+    raise exception 'FAIL: anon can query board_reads';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.notification_prefs limit 1;
+    raise exception 'FAIL: anon can query notification_prefs';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

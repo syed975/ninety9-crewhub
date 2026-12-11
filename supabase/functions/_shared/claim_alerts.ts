@@ -2,8 +2,8 @@
 // database trigger calls the moment a claim is made or decided.
 //
 //   New pending claim → Zuhayr: Slack DM + Web Push. Marks alerted_at.
-//   Claim approved    → the claimant: Web Push, if their phone is subscribed (often not yet;
-//                       the waiting screen tells them to come back). Marks decided_alerted_at.
+//   Claim approved    → the claimant gets an in-app notification + push from notify-send
+//                       (0021). Here it's only marked decided_alerted_at.
 //   Rejected / cancelled → nothing is sent (the person row isn't theirs, so its phones aren't
 //                       either). Marked so it isn't looked at again.
 //
@@ -61,11 +61,8 @@ export async function claimAlerts(): Promise<string> {
   if (dErr) throw dErr;
   for (const c of done ?? []) {
     if (!(await take(c.id, 'decided_alerted_at'))) continue;
-    if (c.status === 'approved') {
-      // Approval linked their login to person_id, so that person's phones are theirs.
-      try { await sendPush([c.person_id], { title: "You're approved", body: 'Open CrewHub to finish setup.', url: APP_URL }); }
-      catch (_) { /* best effort: the app shows the result when they open it */ }
-    }
+    // Approved: the "You're approved" push now goes out as a notification (0021: the
+    // name_claims trigger makes it, notify-send pushes it), so nothing is sent here.
     decided++;
   }
   return `claims told ${told}, decided ${decided}`;

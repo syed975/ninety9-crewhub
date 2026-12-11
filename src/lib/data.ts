@@ -217,8 +217,8 @@ export async function myNeeds(personId: string): Promise<{ id: string; kind: str
   return remember(`needs:${personId}`, error ? null : data ?? [], []);
 }
 
-export async function postBoard(personId: string, body: string): Promise<string | null> {
-  const { error } = await supabase.from('board').insert({ author_id: personId, body });
+export async function postBoard(personId: string, body: string, pinned = false): Promise<string | null> {
+  const { error } = await supabase.from('board').insert({ author_id: personId, body, pinned });
   return fail(error);
 }
 

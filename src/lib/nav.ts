@@ -46,3 +46,14 @@ export function takeDeepLink(): { tab: string; section?: string } | null {
   history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
   return { tab, section };
 }
+
+/** ?n=<id> from a push tap (0021): the notification to mark read. Read once, then removed. */
+export function takeNoteId(): string | null {
+  const q = new URLSearchParams(window.location.search);
+  const n = q.get('n');
+  if (!n) return null;
+  q.delete('n');
+  const rest = q.toString();
+  history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+  return /^[0-9a-f-]{36}$/i.test(n) ? n : null;
+}

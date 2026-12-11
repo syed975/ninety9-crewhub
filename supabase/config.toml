@@ -31,3 +31,7 @@ verify_jwt = false
 # claim-alerts is called by the name_claims trigger (0014) through pg_net with x-cron-secret.
 [functions.claim-alerts]
 verify_jwt = false
+
+# notify-send is called by the notifications trigger (0021) through pg_net with x-cron-secret.
+[functions.notify-send]
+verify_jwt = false

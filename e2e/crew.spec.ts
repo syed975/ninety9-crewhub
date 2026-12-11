@@ -15,14 +15,14 @@ test('crew logs hours and asks Zuhayr; owner replies and approves the hours', as
     const log = crew.locator('#sec-log');
     await log.locator('summary').click(); // "Log hours by hand" is folded
     await log.getByLabel('Hours', { exact: true }).fill('1.5');
-    await log.getByLabel('Note', { exact: true }).fill(note);
+    await log.getByLabel('What you did', { exact: true }).fill(note);
     await log.getByRole('button', { name: 'Log hours' }).click();
     await expect(toast(crew)).toContainText('Logged 1.5h.');
     await expect(crew.locator('#sec-week .sheet-entry', { hasText: note })).toContainText('Pending');
 
     await goTab(crew, 'Me', phone);
-    await crew.getByLabel('Type', { exact: true }).selectOption('Gear');
-    await crew.getByLabel('Request', { exact: true }).fill(ask);
+    await crew.getByLabel("What it's about", { exact: true }).selectOption('Gear');
+    await crew.getByLabel('What do you need?', { exact: true }).fill(ask);
     await crew.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(toast(crew)).toContainText('Sent to Zuhayr.');
 

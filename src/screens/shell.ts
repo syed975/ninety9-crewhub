@@ -104,7 +104,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { if (key === current && !viewing && !section) scrollMemo.delete(current); clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); if (section) askSeg(current, section); saveTab(me.id, current); void draw(undefined, section); },
+    // Tapping the open tab goes to its top; Back from a shoot page (?shoot= still set) keeps the scroll.
+    go: (key, section) => { if (key === current && !viewing && !section && !shootParam()) scrollMemo.delete(current); clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); if (section) askSeg(current, section); saveTab(me.id, current); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },

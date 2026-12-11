@@ -3330,6 +3330,9 @@ insert into public.edits (id, ticket_id, person_id, project, status, review_link
 insert into public.shoot_storage (shoot_id, status, folder_handle, folder_url, final_handle, final_url, made_at) values
   ('00000000-0000-0000-0000-000000005a35', 'made', 'rlsH35a', 'https://mega.nz/folder/rls35a#k1', 'rlsF35a', 'https://mega.nz/folder/rls35final#k2', now()),
   ('00000000-0000-0000-0000-000000005a36', 'made', 'rlsH36a', 'https://mega.nz/folder/rls36a#k1', 'rlsF36a', 'https://mega.nz/folder/rls36final#k2', now());
+-- Already in the 0037 layout (layout 1 rows are moved by the sorter and so count as work).
+update public.shoot_storage set layout = 2
+ where shoot_id in ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-000000005a36');
 
 -- Crew A: no rows; own shoot's folder_url only; nothing on other shoots; no writes, no owner or server calls.
 set local role authenticated;
@@ -3665,6 +3668,130 @@ begin
   if (select move_to from public.job_storage where id = j) <> 'IANT' then raise exception 'FAIL: mega_move'; end if;
 end $$;
 reset role;
+
+-- 37. Folder sorter (0037). clients.kind: only the owner sets it (set_client_kind); crew and the
+-- partner can't, and crew can't write clients at all. Crew get the Raw / Delivery links of
+-- their OWN tickets only (ticket_links). mark_delivered: own edit tickets only, fills the
+-- edit's review link with the right Delivery folder and tells Zuhayr. mega_runs: owner only.
+-- The worker's lists (mega_pending, mega_claim) are service role only. Own rows by fixed id.
+reset role;
+do $$
+begin
+  if public.delivery_slot('edit', 'Editing', 'Ramadan reel – edit') is distinct from 'short' then raise exception 'FAIL: slot reel'; end if;
+  if public.delivery_slot('shoot', 'Photo', 'ICF dinner') is distinct from 'photos' then raise exception 'FAIL: slot photo'; end if;
+  if public.delivery_slot('edit', 'Video', 'Gala recap') is distinct from 'long' then raise exception 'FAIL: slot recap'; end if;
+  if public.delivery_slot('design', null, 'Poster') is distinct from 'graphics' then raise exception 'FAIL: slot design'; end if;
+  if public.delivery_slot('shoot', 'Photo + video', 'Wedding') is not null then raise exception 'FAIL: slot mixed'; end if;
+  if public.delivery_slot('edit', null, 'History night') is not null then raise exception 'FAIL: slot story word'; end if;
+end $$;
+update public.shoot_storage set raw_url = 'https://mega.nz/folder/rls37raw#k', delivery_url = 'https://mega.nz/folder/rls37del#k', layout = 2
+ where shoot_id = '00000000-0000-0000-0000-000000005a35';
+update public.job_storage set raw_url = 'https://mega.nz/folder/rls37jraw#k', delivery_url = 'https://mega.nz/folder/rls37jdel#k',
+       short_url = 'https://mega.nz/folder/rls37short#k', layout = 2
+ where ticket_id in ('00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000f36b');
+insert into public.edits (id, ticket_id, person_id, project, status) values
+  ('00000000-0000-0000-0000-0000000ed37a', '00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-0000000000c1', 'RLS 37 reel', 'In progress');
+insert into public.mega_runs (ok, login_ms, total_ms, mem_mb, message, trigger) values (true, 41000, 52000, 310, 'RLS 37 run', 'rls');
+
+-- Crew A: can't change kind; own links only; Delivered on own edit ticket only.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare r record; l text;
+begin
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'marketplace')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$update public.clients set kind = 'marketplace' where id = '00000000-0000-0000-0000-00000000c11e'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.clients (name) values ('RLS 37 crew client')$q$, 'permission denied');
+  select * into r from public.ticket_links(array['00000000-0000-0000-0000-00000000f36a']::uuid[]);
+  if r.raw_url is distinct from 'https://mega.nz/folder/rls37jraw#k' or r.short_url is distinct from 'https://mega.nz/folder/rls37short#k' or r.slot is distinct from 'short' then
+    raise exception 'FAIL: crew own ticket links (%, %, %)', r.raw_url, r.short_url, r.slot; end if;
+  if exists (select 1 from public.ticket_links(array['00000000-0000-0000-0000-00000000f36b']::uuid[])) then raise exception 'FAIL: crew reads B''s Raw / Delivery links'; end if;
+  if not exists (select 1 from public.ticket_links(array['00000000-0000-0000-0000-00000000f35a']::uuid[]) where raw_url = 'https://mega.nz/folder/rls37raw#k') then
+    raise exception 'FAIL: crew shoot ticket Raw link'; end if;
+  if (public.shoot_folder('00000000-0000-0000-0000-000000005a36')) is not null then raise exception 'FAIL: crew gets a shoot folder they are not on'; end if;
+  if exists (select 1 from public.mega_runs) then raise exception 'FAIL: crew reads mega_runs'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36b')$q$, 'NOT_YOURS');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f35a')$q$, 'NOT_EDIT');
+  l := public.mark_delivered('00000000-0000-0000-0000-00000000f36a');
+  if l is distinct from 'https://mega.nz/folder/rls37short#k' then raise exception 'FAIL: mark_delivered link %', l; end if;
+  perform pg_temp.rls_expect('select * from public.mega_sort_claim(5, false)', 'permission denied');
+  perform pg_temp.rls_expect('select public.mega_pending(false)', 'permission denied');
+end $$;
+reset role;
+do $$
+begin
+  if (select delivered_at from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') is null then raise exception 'FAIL: delivered_at not set'; end if;
+  if (select status || ' ' || review_link from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In review https://mega.nz/folder/rls37short#k' then
+    raise exception 'FAIL: Delivered did not fill the edit'; end if;
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'delivered'
+                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a' and body like '%rls37short%') then raise exception 'FAIL: Zuhayr not told with the link'; end if;
+end $$;
+
+-- Partner: can't set kind or read mega_runs.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'marketplace')$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.mega_runs) then raise exception 'FAIL: partner reads mega_runs'; end if;
+end $$;
+reset role;
+
+-- Owner: sets kind (wins over the sync, re-sorts that client's folders), back to auto; reads the last run.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'marketplace');
+  if (select kind || '/' || kind_source from public.clients where id = '00000000-0000-0000-0000-00000000c11e') <> 'marketplace/owner' then
+    raise exception 'FAIL: set_client_kind'; end if;
+  if (select layout from public.shoot_storage where shoot_id = '00000000-0000-0000-0000-000000005a35') <> 1 then
+    raise exception 'FAIL: kind change did not queue the re-sort'; end if;
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'weekly')$q$, 'BAD_KIND');
+  if not exists (select 1 from public.mega_runs where message = 'RLS 37 run') then raise exception 'FAIL: owner does not read mega_runs'; end if;
+end $$;
+reset role;
+
+-- The sync (service role) skips owner picks: same filter as client_kind_step.ts.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r record;
+begin
+  update public.clients set kind = 'retainer', kind_source = 'notion'
+   where id = '00000000-0000-0000-0000-00000000c11e' and (kind_source is null or kind_source <> 'owner');
+  if (select kind from public.clients where id = '00000000-0000-0000-0000-00000000c11e') <> 'marketplace' then raise exception 'FAIL: sync overwrote the owner pick'; end if;
+  if public.mega_pending(false) < 1 then raise exception 'FAIL: mega_pending misses the re-sort'; end if;
+  select * into r from public.mega_sort_claim(25, false) c where c.shoot_id = '00000000-0000-0000-0000-000000005a35';
+  if not found or not r.relayout or r.client_kind <> 'marketplace' or r.client <> 'RLS Test Client' then
+    raise exception 'FAIL: mega_claim re-sort row (%)', r; end if;
+end $$;
+reset role;
+
+-- Owner: back to auto.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'auto');
+  if (select kind_source from public.clients where id = '00000000-0000-0000-0000-00000000c11e') is not null then raise exception 'FAIL: auto keeps owner'; end if;
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.mega_runs', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'retainer')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36a')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.ticket_links(array['00000000-0000-0000-0000-00000000f36a']::uuid[])$q$, 'permission denied');
+end $$;
 
 reset role;
 select 'RLS OK' as result;

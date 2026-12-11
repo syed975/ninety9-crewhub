@@ -12,3 +12,5 @@
 .review-box input { font-size: 16px; min-height: var(--touch-min); }
 .up-how { margin-top: 8px; }
 .up-how summary { min-height: var(--touch-min); cursor: pointer; color: var(--text2); font-size: 14px; }
+/* Open Raw / Open Delivery (0037). */
+.up-links { display: inline-flex; flex-wrap: wrap; gap: 8px; }

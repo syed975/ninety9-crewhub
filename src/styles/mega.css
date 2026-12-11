@@ -11,3 +11,4 @@
 .mega .mega-name { word-break: normal; }
 .mega .mega-share { min-height: var(--touch-min); }
 .mega .mega-share input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin: 0; }
+.mega .mega-run { margin-top: 8px; }

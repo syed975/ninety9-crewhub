@@ -1,0 +1,102 @@
+# MEGA folder sorter (F19, 0037): makes each job's MEGA folders and links, moves old-layout
+# folders by handle, and does Zuhayr's Rename / Move to client. scripts/mega-sorter/run.ts does
+# the work; the shared logic is supabase/functions/_shared/mega.ts (Deno-tested).
+#
+# Why Actions and not an Edge Function: megajs loads and decrypts the whole MEGA account tree
+# at login. Zuhayr's main 56 TB account is too big for the edge's 2 s CPU / 256 MB limits.
+#
+# When:
+#   * repository_dispatch "mega-sorter", sent by the mega-folders Edge Function (a thin
+#     dispatcher). mega_kick() in the 5-minute sync calls it only when jobs are queued, at
+#     most every 10 minutes; Zuhayr's buttons (Make folders now, Rename, Move to client,
+#     client kind) call it at once. client_payload.ref = the project with the work.
+#   * Fallback cron every 30 minutes, 8 AM–11 PM Central (both projects), in case a dispatch
+#     was lost.
+#   * By hand (Run workflow).
+# Cheap on minutes: the first step checks the queue with the runner's own Node (no npm, no
+# MEGA login) and the job ends there when nothing waits. Only real work installs megajs.
+# Rough cost: ~30 fallback runs a day at 1 billed minute each (~900 min/month) plus one run
+# per batch of booked jobs. If minutes run short, make the cron hourly.
+#
+# Secrets (Settings → Secrets and variables → Actions): MEGA_EMAIL, MEGA_PASSWORD (Zuhayr's
+# main MEGA login, 2-step off; typed in by him, never printed), SUPABASE_ACCESS_TOKEN (exists).
+name: mega-sorter
+on:
+  repository_dispatch:
+    types: [mega-sorter]
+  schedule:
+    - cron: '7,37 0-5,13-23 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which database: staging, prod or both'
+        type: choice
+        options: [staging, prod, both]
+        default: both
+# One run at a time; a new dispatch waits for the running one (never two logins at once).
+concurrency:
+  group: mega-sorter
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  sort:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      STAGING: jvwzybnmdsnmrefdjaaj
+      PROD: oghbznqrrsslqutkgsaz
+    steps:
+      - name: Which project
+        id: refs
+        env:
+          REF: ${{ github.event.client_payload.ref }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          case "${{ github.event_name }}" in
+            repository_dispatch)
+              # Only our own two projects.
+              if [ "$REF" = "$STAGING" ] || [ "$REF" = "$PROD" ]; then echo "refs=$REF" >> "$GITHUB_OUTPUT"; else echo "Unknown ref"; exit 1; fi ;;
+            workflow_dispatch)
+              case "$TARGET" in
+                staging) echo "refs=$STAGING" >> "$GITHUB_OUTPUT" ;;
+                prod) echo "refs=$PROD" >> "$GITHUB_OUTPUT" ;;
+                *) echo "refs=$STAGING $PROD" >> "$GITHUB_OUTPUT" ;;
+              esac ;;
+            *)
+              H=$(TZ=America/Chicago date +%-H)
+              if [ "$H" -ge 8 ] && [ "$H" -le 23 ]; then echo "refs=$STAGING $PROD" >> "$GITHUB_OUTPUT"; else echo "Outside 8 AM–11 PM Central; skipping."; fi ;;
+          esac
+          echo "trigger=${{ github.event_name }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.refs.outputs.refs != ''
+        with:
+          sparse-checkout: |
+            scripts/mega-sorter
+            supabase/functions/_shared
+      - uses: actions/setup-node@v4
+        if: steps.refs.outputs.refs != ''
+        with:
+          node-version: 22
+      # Queue check: no npm install, no MEGA login. Ends the job when nothing waits.
+      - name: Anything queued?
+        id: check
+        if: steps.refs.outputs.refs != ''
+        env:
+          REFS: ${{ steps.refs.outputs.refs }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: node --experimental-strip-types --no-warnings scripts/mega-sorter/run.ts --check
+      - name: Install megajs
+        if: steps.check.outputs.pending != '' && steps.check.outputs.pending != '0'
+        run: npm install --prefix scripts/mega-sorter --no-audit --no-fund --no-package-lock
+      - name: Sort
+        if: steps.check.outputs.pending != '' && steps.check.outputs.pending != '0'
+        env:
+          REFS: ${{ steps.refs.outputs.refs }}
+          TRIGGER: ${{ steps.refs.outputs.trigger }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          MEGA_EMAIL: ${{ secrets.MEGA_EMAIL }}
+          MEGA_PASSWORD: ${{ secrets.MEGA_PASSWORD }}
+        run: node --experimental-strip-types --no-warnings scripts/mega-sorter/run.ts

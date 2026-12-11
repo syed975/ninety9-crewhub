@@ -12,6 +12,7 @@
 //   Field          → "Still clocked in?" to crew, 8 PM not-confirmed call times to Zuhayr (field.ts, 0031)
 //
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
+import { clientKinds } from './client_kind_step.ts';
 import { admin, logSync } from './db.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
 import { clientFromTitle, crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
@@ -505,6 +506,10 @@ export async function runSync(): Promise<Record<string, string>> {
   try { out.leads = await syncLeads(); await logSync('notion_leads', true, out.leads, true); }
   catch (e) { out.leads = `error: ${(e as Error).message}`; await logSync('notion_leads', false, out.leads); }
 
+  // Client kind (0037): retainer / marketplace from the lead Source, for the MEGA layout.
+  try { out.kinds = await clientKinds(); }
+  catch (e) { out.kinds = `error: ${(e as Error).message}`; await logSync('client_kind', false, out.kinds); }
+
   try { out.inbox = `${await processInbox(people)} request(s)`; await logSync('inbox', true, out.inbox, true); }
   catch (e) { out.inbox = `error: ${(e as Error).message}`; await logSync('inbox', false, out.inbox); }
 
@@ -528,7 +533,7 @@ export async function runSync(): Promise<Record<string, string>> {
   try { out.field = await fieldNudges(); }
   catch (e) { out.field = `error: ${(e as Error).message}`; await logSync('field', false, out.field); }
 
-  // MEGA footage folders (0035): starts mega-folders through pg_net when there is work.
+  // MEGA folders (0035, 0037): dispatches the GitHub Actions sorter (via mega-folders) when there is work.
   try { out.mega = await megaFolders(); }
   catch (e) { out.mega = `error: ${(e as Error).message}`; await logSync('mega', false, out.mega); }
 

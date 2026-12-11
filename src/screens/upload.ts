@@ -1,27 +1,51 @@
-// Upload steps, Open in MEGA, Done uploading and Move to client: the same few lines on every
-// ticket card and the shoot page (0036). Plain, at most 3 lines per part.
+// Upload steps, the Raw and Delivery links, Done uploading, Delivered and Move to client: the
+// same few lines on every ticket card and the shoot page (0036, folder sorter 0037).
 import { h } from '../lib/dom';
-import { doneUploading, inInbox, moveFolder } from '../lib/mega';
+import { doneUploading, inInbox, markDelivered, moveFolder } from '../lib/mega';
 import { undoable } from '../lib/undo';
 import { at } from '../lib/when';
 import type { Ctx } from '../modules/types';
 import '../styles/upload.css';
 
-export type Part = 'shoot' | 'edit' | 'final' | 'first';
+// shoot = footage to Raw; edit = finished work to the ticket's Delivery folder; first = MEGA invite.
+export type Part = 'shoot' | 'edit' | 'first';
 export const STEPS: Record<Part, string[]> = {
-  shoot: ['Upload all camera files to 01 Raw.', 'More than one camera or card: one subfolder each (Cam A, Cam B).', "Don't rename files."],
-  edit: ['Put your cut in 03 Edits as <Project>_v1, v2…', 'Then tap Send for review here.'],
-  final: ['04 Final: only Zuhayr or Huzaifa put files here.'],
-  first: ['First time: accept the MEGA invite to Ninety9 Crew, open this folder in the MEGA app, tap Upload.'],
+  shoot: ["Footage → Raw (flat, don't rename)"],
+  edit: ['Finished work → <Delivery>, then tap Delivered.'],
+  first: ['First time: accept the MEGA invite to Ninety9 Crew, then open the folder in the MEGA app.'],
 };
 
-/** The steps for these parts, as a short list. project fills in <Project> for edits. */
-export function uploadSteps(parts: Part[], project?: string): HTMLElement {
-  const fill = (s: string) => (project ? s.replace('<Project>', project.trim().replace(/\s+/g, '_')) : s);
-  return h('ul', { class: 'up-steps' }, ...parts.flatMap((p) => STEPS[p].map((s) => h('li', {}, fill(s)))));
+/** The steps for these parts, as a short list. deliver = the ticket's Delivery folder
+ *  ("Delivery/Photos" ...). */
+export function uploadSteps(parts: Part[], deliver = 'Delivery'): HTMLElement {
+  return h('ul', { class: 'up-steps' }, ...parts.flatMap((p) => STEPS[p].map((s) => h('li', {}, s.replace('<Delivery>', deliver)))));
 }
 
-/** "Open in MEGA" (or "Open 03 Edits"), view-only link to that ticket's own folder. */
+/** "Open Raw" and "Open Delivery/Photos" for one ticket. Nothing until the folder is made. */
+export function megaLinks(raw: string | null | undefined, delivery: { url: string | null; label: string } | null): HTMLElement | null {
+  const a = [openLink(raw, 'Open Raw'), delivery ? openLink(delivery.url, 'Open ' + delivery.label) : null].filter(Boolean) as HTMLElement[];
+  return a.length ? h('span', { class: 'up-links' }, ...a) : null;
+}
+
+/** Edit / design tickets: Delivered (undoable for 5 s). Tells Zuhayr with the Delivery link and
+ *  fills the edit's review link (mark_delivered(), 0037). Shows "Delivered <time>" once done. */
+export function deliveredBtn(ctx: Ctx, deliveredAt: string | null | undefined, ticket: string): HTMLElement {
+  if (deliveredAt) return h('span', { class: 'chip ok' }, 'Delivered ' + at(deliveredAt, true));
+  const b = h('button', { type: 'button', class: 'btn small primary' }, 'Delivered') as HTMLButtonElement;
+  const done = h('span', { class: 'chip ok', hidden: true }, 'Delivered');
+  b.onclick = () => {
+    b.disabled = true;
+    undoable('Marked delivered. Zuhayr gets the link.', {
+      apply: () => { b.hidden = true; done.hidden = false; },
+      revert: () => { b.hidden = false; b.disabled = false; done.hidden = true; },
+      commit: async () => (await markDelivered(ticket))[0],
+      after: (err) => { if (!err) ctx.refresh(); },
+    });
+  };
+  return h('span', {}, b, done);
+}
+
+/** "Open in MEGA" (or "Open Raw", "Open Delivery/Photos"), view-only link to that ticket's own folder. */
 export function openLink(url: string | null | undefined, label = 'Open in MEGA'): HTMLElement | null {
   return url ? h('a', { class: 'btn small', href: url, target: '_blank', rel: 'noopener noreferrer' }, label) : null;
 }

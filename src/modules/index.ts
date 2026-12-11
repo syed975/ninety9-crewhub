@@ -26,7 +26,7 @@ const S = {
   pay: () => import('../screens/pay'), payroll: () => import('../screens/payroll'), resources: () => import('../screens/resources'),
   people: () => import('../screens/people'), quote: () => import('../screens/quote'), settings: () => import('../screens/settings'),
   stub: () => import('../screens/stub'), team: () => import('../screens/team'), schedule: () => import('../screens/schedule'),
-  jobs: () => import('../screens/jobs'), teamhub: () => import('../screens/teamhub'),
+  jobs: () => import('../screens/jobs'), teamhub: () => import('../screens/teamhub'), clients: () => import('../screens/clients'),
 };
 
 /** Load every screen's code in the background, the bar's tabs first. */
@@ -87,6 +87,7 @@ export const MODULES: Record<string, ModuleDef> = {
   booking:  { label: 'Booking intake', roles: LEADS, sort: 220, group: 'Shoots', load: async (c) => (await S.booking()).bookingScreen(c) },
   office:   { label: 'Office', roles: ['owner'], sort: 8, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.office()).officeScreen(c) },
   gear:     { label: 'Gear', roles: ALL, sort: 45, group: 'Shoots', load: async (c) => (await S.gear()).gearScreen(c) },
+  clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

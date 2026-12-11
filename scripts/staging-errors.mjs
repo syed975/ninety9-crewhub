@@ -15,7 +15,7 @@ const until = new Date(arg('--until') ?? Date.now());
 
 async function logs(sql) {
   const q = new URLSearchParams({ sql, iso_timestamp_start: since.toISOString(), iso_timestamp_end: until.toISOString() });
-  const res = await fetch(`https://api.supabase.com/v1/projects/${STAGING}/analytics/endpoints/logs.all?${q}`,
+  const res = await fetch(`https://api.supabase.com/v1/projects/${STAGING}/analytics/endpoints/logs?${q}`,
     { headers: { Authorization: `Bearer ${token}` } });
   const body = await res.json().catch(() => ({}));
   if (!res.ok || body.error) throw new Error(`HTTP ${res.status} ${JSON.stringify(body.error ?? body).slice(0, 200)}`);

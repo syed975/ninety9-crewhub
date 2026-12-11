@@ -68,6 +68,11 @@ test('crew never see owner tabs, other pay or client prices', async ({ as, phone
   // "$" only where it's their own pay: Hours, and Home's "This week" card (my_week, own rows).
   await eachTab(page, phone, (label, text) => {
     if (label !== 'Hours' && label !== 'Home') expect(text, `"$" on crew ${label}`).not.toContain('$');
+    // Home: the only "$" is their own "est. pay this week" (F10). No booked $, no client prices.
+    if (label === 'Home') {
+      for (const m of text.match(/\$[\d,.]+[^$]{0,40}/g) ?? []) expect(m, '"$" on crew Home that is not their own est. pay').toMatch(/^\$[\d,.]+\s*est\. pay this week/);
+      expect(text, 'booked $ on crew Home').not.toMatch(/booked \$/);
+    }
     if (label === 'Hours' || label === 'Home') {
       for (const other of ['Jordan Ellis', 'Priya Raman', 'Marcus Hale', 'Lena Ortiz', 'Sam Whitaker', 'Noor Haddad', 'E2E Crew Two']) {
         expect(text, `${other} on crew ${label}`).not.toContain(other.toLowerCase());

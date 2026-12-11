@@ -127,8 +127,13 @@ test('task tick without Undo is saved and moves the task to Done', async ({ as }
     await expect.poll(() => ticked(t.key), { timeout: 20_000 }).toEqual({ done: true, title: t.title });
     await page.reload();
     await ready(page);
-    await fold(tasks(page), 'Done ·').click();
-    await expect(doneBox(page, t.title)).toBeChecked();
+    // Command can draw twice after a load (data, then realtime), which closes the fold again:
+    // open it until the box shows.
+    await expect(async () => {
+      const f = fold(tasks(page), 'Done ·');
+      if (!(await f.evaluate((el) => (el.parentElement as HTMLDetailsElement).open))) await f.click();
+      await expect(doneBox(page, t.title)).toBeChecked({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
   } finally {
     await resetFixtureTasks();
   }

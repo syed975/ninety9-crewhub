@@ -5,7 +5,7 @@
 // Each test makes its own shoots (deleted at the end; shoot_storage goes with them).
 import { test, expect, title, toast, ready, expectConsole } from './app';
 import type { Page } from '@playwright/test';
-import { account, day, lit, runFunction, sql, tag } from './staging';
+import { account, day, lit, sql, tag } from './staging';
 
 /** A booked shoot `dayOffset` days out with one shoot part, held by `holder` (or open). Marked posted. */
 // With `made`, its folders are saved as made in the same statement, so the 5-minute dry run
@@ -53,6 +53,7 @@ const hrefs = (page: Page) => page.evaluate(() => {
 });
 
 test('owner shoot page: Make folders now, then the dry run status (no MEGA secrets on staging)', async ({ as }) => {
+  test.setTimeout(150_000); // waits on a real function run (pg_net)
   const name = `E2E mega ${tag()}`;
   const id = await makeShoot(name, 2, account('crew1').personId);
   try {
@@ -65,13 +66,18 @@ test('owner shoot page: Make folders now, then the dry run status (no MEGA secre
     await expect(toast(owner)).toContainText('Queued. Folders are made within a few minutes.');
     expect((await storage(id))?.folder_url ?? null).toBeNull();
 
-    // mega_queue also pokes the function through pg_net; start it here too so the test doesn't
-    // wait on that. A run takes up to 8 shoots by date, so run again while ours is still queued.
+    // mega_queue pokes the function through pg_net (call_crewhub_function, x-cron-secret), the
+    // same way the 5-minute sync does. A run takes up to 8 shoots by date, so poke again while
+    // ours is still queued.
+    const [cfg] = await sql<{ url: boolean; secret: boolean }>(`select exists (select 1 from public.app_config where key = 'functions_url') as url,
+      exists (select 1 from vault.decrypted_secrets where name = 'crewhub_cron_secret') as secret`);
+    expect(cfg, 'staging can start Edge Functions from the database').toEqual({ url: true, secret: true });
+    let polls = 0;
     await expect.poll(async () => {
-      const s = await storage(id);
-      if (s?.status === 'queued') await runFunction('mega-folders');
-      return (await storage(id))?.status;
-    }, { timeout: 60_000, intervals: [1_000, 3_000, 5_000] }).toBe('dry-run');
+      const st = (await storage(id))?.status;
+      if (st === 'queued' && ++polls % 4 === 0) await sql(`select public.call_crewhub_function('mega-folders')`);
+      return st;
+    }, { timeout: 75_000, intervals: [2_000] }).toBe('dry-run');
     const s = await storage(id);
     expect(s?.folder_url, 'a dry run makes no link').toBeNull();
     expect(s?.folder_name).toContain(day(2));

@@ -19,20 +19,43 @@ export function account(who: Who): Creds {
   return file.accounts[who];
 }
 
-async function mgmt(path: string, init: RequestInit = {}): Promise<unknown> {
+// One Management API call. Each try gets 30 s (a hung request used to sit until the test's
+// 90 s timeout with no hint). Rate limits (429) and read-only queries are retried; a write that
+// timed out is not, since it may have run. Slow calls are printed with the test's output.
+async function mgmt(path: string, init: RequestInit = {}, retry = false): Promise<unknown> {
   const token = process.env.SUPABASE_ACCESS_TOKEN;
   if (!token) throw new Error('SUPABASE_ACCESS_TOKEN is not set');
-  const res = await fetch(`https://api.supabase.com/v1${path}`, {
-    ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`Management API ${path.split('?')[0]}: HTTP ${res.status} ${text.slice(0, 300)}`);
-  return text ? JSON.parse(text) : null;
+  const what = path.split('?')[0];
+  for (let attempt = 1; ; attempt++) {
+    const t0 = Date.now();
+    let res: Response;
+    try {
+      res = await fetch(`https://api.supabase.com/v1${path}`, {
+        ...init, signal: AbortSignal.timeout(30_000),
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+    } catch (e) {
+      if (retry && attempt < 3) { console.log(`Management API ${what}: ${(e as Error).name} after ${Date.now() - t0} ms, retrying`); continue; }
+      throw new Error(`Management API ${what}: ${(e as Error).message} after ${Date.now() - t0} ms`);
+    }
+    const text = await res.text();
+    const ms = Date.now() - t0;
+    if (ms > 5_000) console.log(`Management API ${what}: slow, ${ms} ms (HTTP ${res.status})`);
+    if ((res.status === 429 || (retry && res.status >= 500)) && attempt < 4) {
+      await new Promise((r) => setTimeout(r, 2_000 * attempt));
+      continue;
+    }
+    if (!res.ok) throw new Error(`Management API ${what}: HTTP ${res.status} ${text.slice(0, 300)}`);
+    return text ? JSON.parse(text) : null;
+  }
 }
+
+/** True for a query that only reads (safe to send again). */
+const readOnly = (q: string) => /^\s*(select|with)\b/i.test(q) && !/\b(insert|update|delete|truncate|alter|drop|create)\b|\bcall_crewhub_function\b/i.test(q);
 
 /** Run SQL on staging. Returns the rows of the last statement. */
 export const sql = <T = Record<string, unknown>>(query: string) =>
-  mgmt(`/projects/${STAGING}/database/query`, { method: 'POST', body: JSON.stringify({ query }) }) as Promise<T[]>;
+  mgmt(`/projects/${STAGING}/database/query`, { method: 'POST', body: JSON.stringify({ query }) }, readOnly(query)) as Promise<T[]>;
 
 /** SQL string literal. */
 export const lit = (v: string | null) => (v === null ? 'null' : `'${v.replace(/'/g, "''")}'`);
@@ -42,7 +65,7 @@ export const tag = () => randomBytes(4).toString('hex');
 let key: string | null = null;
 async function serviceKey(): Promise<string> {
   if (key) return key;
-  const keys = (await mgmt(`/projects/${STAGING}/api-keys?reveal=true`)) as { name: string; type?: string; api_key: string }[];
+  const keys = (await mgmt(`/projects/${STAGING}/api-keys?reveal=true`, {}, true)) as { name: string; type?: string; api_key: string }[];
   key = keys.find((x) => x.name === 'service_role')?.api_key ?? keys.find((x) => x.type === 'secret')?.api_key ?? null;
   if (!key) throw new Error('No service key for staging');
   return key;
@@ -118,11 +141,3 @@ export async function resetFixtureTasks(): Promise<void> {
   if (!r?.brain || !r?.todo) throw new Error('fixture tasks are missing: run scripts/seed-staging.mjs');
 }
 
-/** Start a staging Edge Function by hand (service key, as the README allows), e.g. mega-folders. */
-export async function runFunction(name: string): Promise<unknown> {
-  const k = await serviceKey();
-  const res = await fetch(`${BASE}/functions/v1/${name}`, { method: 'POST', headers: { Authorization: `Bearer ${k}`, 'Content-Type': 'application/json' }, body: '{}' });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`${name}: HTTP ${res.status} ${text.slice(0, 200)}`);
-  return text ? JSON.parse(text) : null;
-}

@@ -1,4 +1,4 @@
-// Team HUB: everyone's home tab. Posts from Zuhayr (pinned first), open tickets to grab,
+// Team HUB: everyone's home tab. Shoot offers waiting on you (0020) first, then posts from Zuhayr (pinned first), open tickets to grab,
 // confirmed shoots for the next 14 days, who has what, the team, and the Links /
 // How a shoot runs / Ground rules text that Zuhayr and Huzaifa edit.
 // No prices or rates anywhere: team_schedule() and team_list() (0009) don't return any,
@@ -8,6 +8,8 @@ import { listTickets, postBoard, teamBoard } from '../lib/data';
 import { hubBlocks, pinPost, posts, removePost, saveHubBlock, teamList, teamSchedule, type HubBlock, type TeamMember } from '../lib/hub';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
+import { longDay, myOffers, partName, respondOffer, type MyOffer } from '../lib/shoots';
+import { openShoot } from '../lib/shootlink';
 import { openTicketsView, partLabel, when } from './tickets';
 import { boardGotIt, boardReceipts, boardSeen, myBoardReads, type Receipt } from '../lib/notify';
 import type { Post } from '../lib/hub';
@@ -17,11 +19,16 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   const lead = me.role !== 'crew';
   const owner = me.role === 'owner';
-  const [board, tickets, team, schedule, people, blocks] = await Promise.all([
-    posts(), listTickets(), teamBoard(), teamSchedule(14), teamList(), hubBlocks(),
+  const [board, tickets, team, schedule, people, blocks, offers] = await Promise.all([
+    posts(), listTickets(), teamBoard(), teamSchedule(14), teamList(), hubBlocks(), myOffers(),
   ]);
   const block = (key: string) => blocks.find((b) => b.key === key);
   const root = h('div', {});
+  const toShoot = (id: string) => openShoot(ctx, id, 'hub');
+
+  // Offers from Zuhayr / Huzaifa: Accept grabs it (same path as Grab), Decline frees it.
+  if (offers.length) root.append(h('section', { class: 'section offers', id: 'sec-offers' }, h('h2', {}, 'Offered to you'),
+    h('div', { class: 'list' }, ...offers.map((o) => offerCard(o, ctx, toShoot)))));
 
   // From Zuhayr: pinned posts first. Owner pins/removes; owner and partner post (optionally
   // pinned). Everyone but the author gets a "Got it" button; owner and partner see who has
@@ -56,13 +63,13 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
   root.append(boardEl);
 
   // Open tickets (grab here, same as before).
-  root.append(h('div', { class: 'section' }, h('h2', {}, 'Open tickets'), openTicketsView(tickets, (m) => refresh(m))));
+  root.append(h('div', { class: 'section' }, h('h2', {}, 'Open tickets'), openTicketsView(tickets, (m) => refresh(m), toShoot)));
 
   // Confirmed shoots, next 14 days.
   root.append(h('div', { class: 'section' }, h('h2', {}, 'Confirmed shoots, next 14 days'),
-    schedule.length ? h('div', { class: 'list' }, ...schedule.map((s) => h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('b', {}, s.title),
-        h('div', { class: 'meta' }, [when({ day: s.day, due: null, start_time: s.start_time, end_time: s.end_time }), s.place, s.client].filter(Boolean).join(' · '))),
+    schedule.length ? h('div', { class: 'list' }, ...schedule.map((s) => h('button', { type: 'button', class: 'row tap', onclick: (() => toShoot(s.shoot_id)) as EventListener },
+      h('span', { class: 'grow' }, h('b', {}, s.title),
+        h('span', { class: 'meta block' }, [when({ day: s.day, due: null, start_time: s.start_time, end_time: s.end_time }), s.place, s.client].filter(Boolean).join(' · '))),
       h('span', { class: s.crew ? 'chip on' : 'chip' }, s.crew ?? 'Needs crew'))))
       : h('p', { class: 'empty' }, 'No confirmed shoots in the next two weeks.')));
 
@@ -101,6 +108,21 @@ function postFoot(p: Post, meId: string, reads: { board_id: string; got_it_at: s
     h('summary', {}, `Seen by ${r.seen} of ${r.total}${r.got_it_by.length ? ` · ${r.got_it_by.length} got it` : ''}`),
     list('Got it', r.got_it_by), list('Seen', r.seen_by), list('Not seen yet', r.not_seen)) : null;
   return button || receipt ? h('div', { class: 'post-foot' }, button, receipt) : null;
+}
+
+function offerCard(o: MyOffer, ctx: Ctx, toShoot: (id: string) => void): HTMLElement {
+  const answer = (accept: boolean) => async (e: Event) => {
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    const [err, r] = await respondOffer(o.offer_id, accept);
+    ctx.refresh(err ?? (r === 'accepted' ? `It's yours: ${o.title}` : r === 'declined' ? 'Declined.' : 'This offer has run out.'));
+  };
+  return h('div', { class: 'job' },
+    o.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => toShoot(o.shoot_id!)) as EventListener }, o.title) : h('b', {}, o.title),
+    h('div', { class: 'meta muted' }, [partName(o.part, o.kind), o.day ? longDay(o.day) : null, o.start_time, o.place].filter(Boolean).join(' · ')),
+    h('div', { class: 'meta muted' }, `From ${o.offered_by ?? 'Zuhayr'}`),
+    h('div', { class: 'actions mt8' },
+      h('button', { type: 'button', class: 'btn primary', onclick: answer(true) as EventListener }, 'Accept'),
+      h('button', { type: 'button', class: 'btn', onclick: answer(false) as EventListener }, 'Decline')));
 }
 
 const roleName = (r: string) => (r === 'owner' ? 'Owner' : r === 'partner' ? 'Partner' : 'Crew');

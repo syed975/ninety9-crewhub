@@ -11,6 +11,7 @@ const fail = (e: { message: string } | null) => (e ? e.message : null);
 /** Kinds people can turn off, in the order Me shows them. slack: a Slack DM exists for it. */
 export const KINDS: { kind: string; label: string; slack: boolean }[] = [
   { kind: 'board', label: 'Team posts', slack: false },
+  { kind: 'offer', label: 'Shoots offered to you', slack: true },
   { kind: 'grab', label: 'Jobs you take', slack: true },
   { kind: 'shoot', label: 'Shoot changes', slack: true },
   { kind: 'reply', label: 'Replies to your requests', slack: true },

@@ -38,7 +38,8 @@ export function jobs(list: Ticket[]): Job[] {
 
 // Renders the open-ticket board. onDone is called after a grab so the caller can refresh.
 // Past and undated jobs are left out (is_current, 0016); Zuhayr sees those on Command.
-export function openTicketsView(all: Ticket[], onDone: (msg: string) => void): HTMLElement {
+// openShoot (optional): tapping a job with a shoot opens its shoot page.
+export function openTicketsView(all: Ticket[], onDone: (msg: string) => void, openShoot?: (shootId: string) => void): HTMLElement {
   const open = all.filter(isOpenNow);
   const wrap = h('div', { class: 'list' });
   if (!open.length) {
@@ -52,12 +53,12 @@ export function openTicketsView(all: Ticket[], onDone: (msg: string) => void): H
   }
   for (const [client, list] of byClient) {
     wrap.append(h('h3', {}, client));
-    for (const j of list) wrap.append(jobCard(j, onDone));
+    for (const j of list) wrap.append(jobCard(j, onDone, openShoot));
   }
   return wrap;
 }
 
-function jobCard(j: Job, onDone: (msg: string) => void): HTMLElement {
+function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: string) => void): HTMLElement {
   const shoot = j.parts.find((p) => p.part === 'shoot');
   const edit = j.parts.find((p) => p.part !== 'shoot');
   const msg = h('p', { class: 'msg' });
@@ -81,8 +82,11 @@ function jobCard(j: Job, onDone: (msg: string) => void): HTMLElement {
     buttons.push(grab(edit, false, edit.part === 'design' ? 'Grab design' : 'Grab edit'));
   }
 
+  const shootId = j.parts.find((p) => p.shoot_id)?.shoot_id;
   return h('div', { class: 'job' },
-    h('b', {}, j.title),
+    shootId && openShoot
+      ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(shootId)) as EventListener }, j.title)
+      : h('b', {}, j.title),
     h('div', { class: 'meta muted' }, when(j.lead) + (j.lead.place ? ' · ' + j.lead.place : '')),
     h('ul', { class: 'parts' }, ...j.parts.map((p) =>
       h('li', {}, h('span', {}, partLabel(p)), h('small', { class: 'muted' }, p.est_hours ? `~${p.est_hours}h` : '')))),

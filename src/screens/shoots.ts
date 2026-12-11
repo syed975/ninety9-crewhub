@@ -1,17 +1,23 @@
 // Shoots. Crew: your shoots with RSVP, the shot list to tick, start / wrapped / give back.
 // Owner and partner: every upcoming shoot with who holds it, their RSVP and the shot list
 // to edit; owner rates crew on past shoots. Everyone: gear (who has what).
+// With ?shoot=<id> in the address bar this tab shows that shoot's page instead (shoot.ts).
 import { h } from '../lib/dom';
-import type { Person } from '../lib/auth';
 import { listTickets, releaseTicket, setTicketStatus, today, type Ticket } from '../lib/data';
 import { listPeople } from '../lib/admin';
 import { RSVPS, addShot, removeShot, reviews, rsvps, saveReview, setRsvp, shotChecks, shotList, tickShot, type Review, type ShotItem } from '../lib/crew';
 import { gearSection } from './gear';
+import { shootPageScreen } from './shoot';
+import { openShoot, shootParam } from '../lib/shootlink';
+import type { Ctx } from '../modules/types';
 import { when } from './tickets';
 
 type Refresh = (msg?: string) => void;
 
-export async function shootsScreen(me: Person, refresh: Refresh): Promise<HTMLElement> {
+export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
+  const open = shootParam();
+  if (open) return shootPageScreen(ctx, open);
+  const { me, refresh } = ctx;
   const crew = me.role === 'crew';
   const shoots = (await listTickets()).filter((t) => t.part === 'shoot' && !t.is_test && (crew ? t.person_id === me.id : true));
   const upcoming = shoots.filter((t) => t.status !== 'done' && (!t.day || t.day >= today()));
@@ -64,7 +70,7 @@ export async function shootsScreen(me: Person, refresh: Refresh): Promise<HTMLEl
   };
 
   const card = (t: Ticket, live: boolean) => h('div', { class: 'job' },
-    h('b', {}, t.title),
+    t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!)) as EventListener }, t.title) : h('b', {}, t.title),
     h('div', { class: 'meta muted' }, when(t) + (t.place ? ' · ' + t.place : '') + ` · ${t.clients?.name ?? 'No client'}`),
     crew ? null : h('div', { class: 'meta muted' }, 'Crew: ' + nameOf(t.person_id)),
     t.note ? h('p', { class: 'muted' }, t.note) : null,

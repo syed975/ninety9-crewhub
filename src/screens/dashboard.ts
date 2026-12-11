@@ -12,6 +12,7 @@ import { needsYou, plural } from './needs';
 import type { Ctx } from '../modules/types';
 import { dateTime, money, shortDate } from './fmt';
 import { jobs, when } from './tickets';
+import { openShoot } from '../lib/shootlink';
 
 const COMMAND_CENTER = 'https://claude.ai/artifact/BCvK8WB89UtpNvqJ9xCytZ';
 
@@ -62,11 +63,11 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   root.append(h('section', { class: 'section', id: 'sec-today' }, h('h3', {}, 'Today'),
     today_.length ? h('div', { class: 'list' }, ...today_.map((x) => {
       const names = crewOn(x);
-      return h('div', { class: 'row day-row' },
+      return h('button', { type: 'button', class: 'row day-row tap', onclick: (() => openShoot(ctx, x.id, 'dash')) as EventListener },
         h('span', { class: 'when' }, x.start_time || 'All day'),
-        h('div', { class: 'grow' }, h('b', {}, x.title),
-          h('div', { class: 'meta' }, [x.place, x.clients?.name].filter(Boolean).join(' · ') || 'No place set'),
-          h('div', { class: 'meta' }, x.status === 'tentative' ? 'Quoted' : names.length ? names.join(', ') : 'Needs crew')));
+        h('span', { class: 'grow' }, h('b', {}, x.title),
+          h('span', { class: 'meta block' }, [x.place, x.clients?.name].filter(Boolean).join(' · ') || 'No place set'),
+          h('span', { class: 'meta block' }, x.status === 'tentative' ? 'Quoted' : names.length ? names.join(', ') : 'Needs crew')));
     })) : h('p', { class: 'empty' }, 'No shoots today.')));
 
   // Next 7 days, one line each.
@@ -75,7 +76,7 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
     week.length ? h('div', { class: 'compact' }, ...week.map((x) => {
       const names = crewOn(x);
       const tag = x.status === 'tentative' ? 'Quoted' : names.length ? names.join(', ') : 'Needs crew';
-      return h('div', { class: 'line' },
+      return h('button', { type: 'button', class: 'line tap', onclick: (() => openShoot(ctx, x.id, 'dash')) as EventListener },
         h('span', { class: 'when' }, x.day ? dayLabel(x.day) : 'No date'),
         h('span', { class: 'what' }, x.title),
         h('span', { class: tag === 'Needs crew' ? 'tag warn' : 'tag' }, tag));

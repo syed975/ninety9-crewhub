@@ -28,6 +28,7 @@ import { peopleScreen } from '../screens/people';
 import { quoteScreen } from '../screens/quote';
 import { settingsScreen } from '../screens/settings';
 import { shootsScreen } from '../screens/shoots';
+import { scheduleScreen } from '../screens/schedule';
 import { stubScreen } from '../screens/stub';
 
 export type { Ctx, ModuleDef, NavRole } from './types';
@@ -40,7 +41,8 @@ export const MODULES: Record<string, ModuleDef> = {
   creative: { label: 'Creative', roles: LEADS, sort: 6, group: 'Work', primary: { partner: 1 }, load: (c) => creativeScreen(c) },
   crewhub:  { label: 'Crew hub', roles: ['owner'], sort: 7, group: 'Team', primary: { owner: 2 }, noLiveRedraw: true, load: (c) => crewHubScreen(c) },
   hub:      { label: 'Hub', roles: ALL, sort: 10, group: 'Work', primary: { partner: 2, crew: 1, editor: 2 }, load: (c) => hubScreen(c) },
-  shoots:   { label: 'Shoots', roles: ALL, sort: 20, group: 'Work', primary: { owner: 3, partner: 3, crew: 2 }, load: (c) => shootsScreen(c.me, c.refresh) },
+  shoots:   { label: 'Shoots', roles: ALL, sort: 20, group: 'Work', primary: { owner: 3, partner: 3, crew: 2 }, load: (c) => shootsScreen(c) },
+  schedule: { label: 'Schedule', roles: ALL, sort: 25, group: 'Work', load: (c) => scheduleScreen(c) },
   avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Team', noLiveRedraw: true, load: (c) => availabilityScreen(c.me, c.refresh) },
   edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Work', primary: { partner: 4, crew: 3, editor: 1 }, load: (c) => editsScreen(c.me, c.refresh) },
   deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Work', primary: { editor: 3 }, load: (c) => deliveriesScreen(c.me, c.refresh) },

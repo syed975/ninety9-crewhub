@@ -42,6 +42,11 @@ const READ_ONLY_RPCS = {
   my_claim: {},
   my_pay_summary: { month: new Date().toISOString().slice(0, 8) + '01' },
   slack_invite_link: {},
+  // 0020: shoot pages and Schedule (stable; return nothing without a signed-in person)
+  schedule_shoots: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },
+  who_is_free: { on_day: new Date().toISOString().slice(0, 10) },
+  my_offers: {},
+  shoot_page: { shoot: '00000000-0000-0000-0000-000000000000' },
 };
 
 // ---------- scanner ----------

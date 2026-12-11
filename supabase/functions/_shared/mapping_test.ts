@@ -267,3 +267,34 @@ Deno.test('a past shoot gets no new open tickets (full re-sync stays quiet)', ()
   assertEquals(planTickets(f, [], people, '2026-12-13').create, []);
   assertEquals(planTickets(f, [], people, '2026-12-12').create.length, 2);
 });
+
+// F20: Elevation shoots have Crew = Ebrahim + Abdullah. Both must get a shoot part.
+const elevationCrew: PersonLite[] = [
+  ...crew,
+  { id: 'p-abdullah', name: 'Abdullah', notion_user: null, active: true, notion_aliases: ['Abdullah'] },
+];
+const elevation = () => shootFacts(page({
+  Shoot: title('Elevation event (Sun)'), Stage: status('Scheduled'), Type: { type: 'select', select: null },
+  Crew: { type: 'multi_select', multi_select: [{ name: 'Ebrahim' }, { name: 'Abdullah' }] },
+}));
+
+Deno.test('two crew on one shoot: both matched, both get a shoot part', () => {
+  const f = elevation();
+  assertEquals(ids(matchCrew(f.crewNames, elevationCrew)), ['p-ebrahim', 'p-abdullah']);
+  const plan = planTickets(f, [], elevationCrew);
+  assertEquals(plan.create.map((d) => [d.part, d.status, d.person_id]), [['shoot', 'grabbed', 'p-ebrahim'], ['shoot', 'grabbed', 'p-abdullah']]);
+  assertEquals(plan.assignedPeople, ['p-ebrahim', 'p-abdullah']);
+});
+
+Deno.test('two crew, prod state before 0038: Abdullah holds one part, one part open → Ebrahim gets the open part', () => {
+  const f = elevation();
+  const held = existing({ id: 't-abd', title: f.title, status: 'grabbed', person_id: 'p-abdullah' });
+  const open = existing({ id: 't-open', title: f.title });
+  const plan = planTickets(f, [held, open], elevationCrew);
+  assertEquals(plan.create, []);
+  assertEquals(plan.cancel, []);
+  const u = plan.update.find((x) => x.id === 't-open');
+  assert(u, 'the open part is updated');
+  assertEquals([u!.fields.status, u!.fields.person_id], ['grabbed', 'p-ebrahim']);
+  assertEquals(plan.assignedPeople, ['p-ebrahim']);
+});

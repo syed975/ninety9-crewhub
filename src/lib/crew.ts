@@ -1,4 +1,4 @@
-// Shoot extras (RSVP, shot list, reviews), gear and deliveries. RLS decides access:
+// Shoot extras (RSVP, shot list, reviews) and gear (deliveries: screens/deliveries.ts, F22). RLS decides access:
 // crew only answer RSVPs and tick shot lists on shoots they hold (holds_shoot in 0006),
 // only the owner edits gear and writes reviews, crew read only their own reviews.
 import { supabase } from './supabase';
@@ -10,7 +10,6 @@ export interface ShotItem { id: string; shoot_id: string; item: string; sort: nu
 export interface ShotCheck { id: string; person_id: string; item_id: string | null; done: boolean }
 export interface GearRow { id: string; name: string; holder_id: string | null; note: string | null }
 export interface Review { id: string; person_id: string; shoot_id: string | null; stars: number | null; note: string | null; created_at: string; shoots?: { title: string; day: string | null } | null }
-export interface Delivery { id: string; person_id: string; project: string; client_name: string | null; status: string; mega_link: string | null; tickets?: { kind: string | null } | null; people?: { name: string } | null }
 
 const fail = (e: { message: string } | null) => (e ? e.message : null);
 
@@ -94,18 +93,3 @@ export async function saveReview(personId: string, shootId: string, stars: numbe
   return fail(error);
 }
 
-// ---------------------------------------------------------------- deliveries
-
-// Edits with their MEGA links. Crew get their own; owner and partner get everyone's.
-export async function deliveries(): Promise<Delivery[]> {
-  const { data } = await supabase.from('edits')
-    .select('id, person_id, project, client_name, status, mega_link, tickets(kind), people!person_id(name)')
-    .order('updated_at', { ascending: false }).limit(200);
-  return (data as unknown as Delivery[]) ?? [];
-}
-
-// Where the files go in MEGA (Rules.md): Clients/<Client>/<Project group>/<Deliverable type>
-export function megaPath(d: Pick<Delivery, 'client_name' | 'project' | 'tickets'>): string {
-  const type = d.tickets?.kind?.replace(/ editing$/i, '') || 'Edit';
-  return ['Clients', d.client_name || 'No client', d.project.replace(/ – edit$/, ''), type].join('/');
-}

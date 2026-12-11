@@ -64,7 +64,7 @@ export const MODULES: Record<string, ModuleDef> = {
   hub:      { label: 'Hub', roles: LEADS, sort: 10, group: 'Crew', primary: {}, load: async (c) => (await S.hub()).hubScreen(c) },
   avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Crew', noLiveRedraw: true, load: async (c) => (await S.avail()).availabilityScreen(c.me, c.refresh) },
   edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Edits', primary: { partner: 3, editor: 2 }, load: async (c) => (await S.edits()).editsScreen(c) },
-  deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Shoots', primary: {}, load: async (c) => (await S.deliv()).deliveriesScreen(c.me, c.refresh) },
+  deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Shoots', primary: {}, load: async (c) => (await S.deliv()).deliveriesScreen(c) },
   hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Crew', primary: {}, load: async (c) => (await S.hours()).hoursScreen(c.me, c.refresh) },
   // The crew directory. Zuhayr and Huzaifa have the people hub in their bar, so for them it's "Crew list" (F14).
   team:      { label: 'Team', labels: { owner: 'Crew list', partner: 'Crew list' }, roles: ALL, sort: 72, group: 'Crew', load: async (c) => (await S.team()).teamScreen(c) },
@@ -88,6 +88,8 @@ export const MODULES: Record<string, ModuleDef> = {
   office:   { label: 'Office', roles: ['owner'], sort: 8, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.office()).officeScreen(c) },
   gear:     { label: 'Gear', roles: ALL, sort: 45, group: 'Shoots', load: async (c) => (await S.gear()).gearScreen(c) },
   clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
+  // Sales desk (0039): Zuhayr runs the sales and research agents (Warming, Finalize, Agents, Log).
+  salesdesk: { label: 'Sales desk', roles: ['owner'], sort: 9, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/salesdesk')).salesDeskScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

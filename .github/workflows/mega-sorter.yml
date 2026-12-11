@@ -34,7 +34,7 @@ on:
         description: 'Which database: staging, prod or both'
         type: choice
         options: [staging, prod, both]
-        default: both
+        default: prod
 # One run at a time; a new dispatch waits for the running one (never two logins at once).
 concurrency:
   group: mega-sorter
@@ -57,17 +57,18 @@ jobs:
         run: |
           case "${{ github.event_name }}" in
             repository_dispatch)
-              # Only our own two projects.
-              if [ "$REF" = "$STAGING" ] || [ "$REF" = "$PROD" ]; then echo "refs=$REF" >> "$GITHUB_OUTPUT"; else echo "Unknown ref"; exit 1; fi ;;
+              # Prod only. Staging holds test shoots and must never make folders in Zuhayr's real
+              # MEGA by itself (F23); run staging by hand with target=staging when testing.
+              if [ "$REF" = "$PROD" ]; then echo "refs=$REF" >> "$GITHUB_OUTPUT"; elif [ "$REF" = "$STAGING" ]; then echo "Staging dispatch ignored (prod only)."; else echo "Unknown ref"; exit 1; fi ;;
             workflow_dispatch)
               case "$TARGET" in
                 staging) echo "refs=$STAGING" >> "$GITHUB_OUTPUT" ;;
                 prod) echo "refs=$PROD" >> "$GITHUB_OUTPUT" ;;
-                *) echo "refs=$STAGING $PROD" >> "$GITHUB_OUTPUT" ;;
+                *) echo "refs=$STAGING $PROD" >> "$GITHUB_OUTPUT" ;;  # "both" by hand only
               esac ;;
             *)
               H=$(TZ=America/Chicago date +%-H)
-              if [ "$H" -ge 8 ] && [ "$H" -le 22 ]; then echo "refs=$STAGING $PROD" >> "$GITHUB_OUTPUT"; else echo "Outside 8 AM–10 PM Central; skipping."; fi ;;
+              if [ "$H" -ge 8 ] && [ "$H" -le 22 ]; then echo "refs=$PROD" >> "$GITHUB_OUTPUT"; else echo "Outside 8 AM–10 PM Central; skipping."; fi ;;
           esac
           echo "trigger=${{ github.event_name }}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4

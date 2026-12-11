@@ -7,7 +7,7 @@ import '../styles/mega.css';
 import { h } from '../lib/dom';
 import { folderLeaf, folderPath, megaLastRun, queueFolders, renameFolder, runLine, shareFinal, storageStatus, type ShootFolder } from '../lib/mega';
 import { ago } from '../lib/when';
-import { doneUploadingBtn, megaLinks, moveToClient, uploadSteps } from './upload';
+import { doneUploadingBtn, folderMaking, megaLinks, moveToClient, uploadSteps } from './upload';
 import type { Ctx } from '../modules/types';
 
 export function folderSection(f: ShootFolder | null, shootId: string, shootStatus: string, ctx: Ctx, clients?: string[]): HTMLElement | null {
@@ -23,9 +23,10 @@ export function folderSection(f: ShootFolder | null, shootId: string, shootStatu
         // Crew on the shoot: Done uploading tells Zuhayr and moves Home's button to Log hours (0036).
         f.lead ? null : doneUploadingBtn(ctx, f.uploaded_at, null, shootId)),
       h('p', { class: 'meta muted mega-hint' }, 'Inside: Raw, Delivery (Photos, Video/Short form, Video/Long form, Graphics).'),
-      uploadSteps(['shoot', 'first']));
+      ...(f.lead ? [] : [uploadSteps('raw')]));
   } else {
-    sec.append(h('p', { class: 'empty' }, f.lead ? 'No folder yet.' : 'The folder shows here once it is made.'));
+    // Crew: the plain making line with the last MEGA run, never a dead link (F22).
+    sec.append(f.lead ? h('p', { class: 'empty' }, 'No folder yet.') : folderMaking());
   }
 
   // Client link: owner / partner, or crew once Zuhayr shares it.

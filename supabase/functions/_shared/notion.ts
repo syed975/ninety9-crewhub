@@ -66,6 +66,9 @@ export async function queryAll(dataSourceId: string, filter?: unknown, sorts?: u
 
 export const getPage = (id: string) => call(`/pages/${id}`) as Promise<NotionPage>;
 export const updatePage = (id: string, properties: Record<string, unknown>) => call(`/pages/${id}`, 'PATCH', { properties });
+/** A new page in a data source (Sales desk: the Shoots page for a finalized lead, 0039). */
+export const createPage = (dataSourceId: string, properties: Record<string, unknown>) =>
+  call('/pages', 'POST', { parent: { type: 'data_source_id', data_source_id: dataSourceId }, properties }) as Promise<NotionPage>;
 /** The data source schema: used to see which properties exist before writing back. */
 export const getDataSource = (id: string) => call(`/data_sources/${id}`) as Promise<{ properties: Record<string, { type: string }> }>;
 

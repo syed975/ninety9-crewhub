@@ -13,7 +13,8 @@
 //
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { clientKinds } from './client_kind_step.ts';
-import { admin, logSync } from './db.ts';
+import { admin, logSync, syncLog } from './db.ts';
+import { step } from './sync_step.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
 import { clientFromTitle, crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
@@ -454,11 +455,15 @@ export async function slackStragglersOnce(): Promise<string> {
  * shoots their client from the title and opens tickets for uncrewed Tentative shoots.
  * Quiet = no "you're on" DMs. Bump the version to run it again.
  */
-const RESYNC_VERSION = '2026-12-11-f18';
+// F20: again, so shoots whose ticket updates failed before 0038 (Elevation: Ebrahim) get them.
+const RESYNC_VERSION = '2026-12-11-f20';
 export async function resyncOnce(): Promise<string> {
   const db = admin();
   const { data: done } = await db.from('app_config').select('value').eq('key', 'notion_resync_version').maybeSingle();
   if (done?.value === RESYNC_VERSION) return 'resync: already done';
+  // Functions can deploy before migrations run: re-syncing before 0038 would fail the same way.
+  const { data: fixed } = await db.from('app_config').select('value').eq('key', 'sync_ticket_updates').maybeSingle();
+  if (!fixed) return 'resync: waiting for 0038';
   await db.from('sync_state').update({ last_synced: null }).eq('source', 'notion');
   await db.from('app_config').upsert({ key: 'notion_resync_version', value: RESYNC_VERSION, updated_at: new Date().toISOString() });
   return 'resync: full re-sync this run';
@@ -474,12 +479,10 @@ export async function runSync(): Promise<Record<string, string>> {
   resetPrefs();
 
   // First, because it's quick: tell Zuhayr about new name claims (backup for the instant trigger).
-  try { out.claims = await claimAlerts(); }
-  catch (e) { out.claims = `error: ${(e as Error).message}`; await logSync('claims', false, out.claims); }
+  await step(out, 'claims', 'claims', () => claimAlerts(), syncLog);
 
   // Shoot offers (0020): mark offers past the shoot start expired (alerts go through notify()).
-  try { out.offers = await expireOffers(); }
-  catch (e) { out.offers = `error: ${(e as Error).message}`; await logSync('offers', false, out.offers); }
+  await step(out, 'offers', 'offers', () => expireOffers(), syncLog);
 
   try { out.resync = await resyncOnce(); }
   catch (e) { out.resync = `error: ${(e as Error).message}`; await logSync('notion', false, out.resync); }
@@ -507,14 +510,12 @@ export async function runSync(): Promise<Record<string, string>> {
   catch (e) { out.leads = `error: ${(e as Error).message}`; await logSync('notion_leads', false, out.leads); }
 
   // Client kind (0037): retainer / marketplace from the lead Source, for the MEGA layout.
-  try { out.kinds = await clientKinds(); }
-  catch (e) { out.kinds = `error: ${(e as Error).message}`; await logSync('client_kind', false, out.kinds); }
+  await step(out, 'kinds', 'client_kind', () => clientKinds(), syncLog);
 
   try { out.inbox = `${await processInbox(people)} request(s)`; await logSync('inbox', true, out.inbox, true); }
   catch (e) { out.inbox = `error: ${(e as Error).message}`; await logSync('inbox', false, out.inbox); }
 
-  try { out.writeBack = `${await writeBack()} page(s)`; }
-  catch (e) { out.writeBack = `error: ${(e as Error).message}`; await logSync('notion_writeback', false, out.writeBack); }
+  await step(out, 'writeBack', 'notion_writeback', async () => `${await writeBack()} page(s)`, syncLog);
 
   try { out.wipe = await slackWipeOnce(); }
   catch (e) { out.wipe = `error: ${(e as Error).message}`; await logSync('slack', false, out.wipe); }
@@ -526,20 +527,17 @@ export async function runSync(): Promise<Record<string, string>> {
   catch (e) { out.tidy = `error: ${(e as Error).message}`; await logSync('slack', false, out.tidy); }
 
   // Overdue gear (0028): one alert to Zuhayr per item per day. Before notify so it goes out this run.
-  try { out.gear = await overdueGear(); }
-  catch (e) { out.gear = `error: ${(e as Error).message}`; await logSync('gear', false, out.gear); }
+  await step(out, 'gear', 'gear', () => overdueGear(), syncLog);
 
   // Field nudges (0031): "Still clocked in?" and the 8 PM not-confirmed alert. Before notify too.
-  try { out.field = await fieldNudges(); }
-  catch (e) { out.field = `error: ${(e as Error).message}`; await logSync('field', false, out.field); }
+  await step(out, 'field', 'field', () => fieldNudges(), syncLog);
 
   // MEGA folders (0035, 0037): dispatches the GitHub Actions sorter (via mega-folders) when there is work.
   try { out.mega = await megaFolders(); }
   catch (e) { out.mega = `error: ${(e as Error).message}`; await logSync('mega', false, out.mega); }
 
   // Backup for the instant notify-send call (0021): anything not sent yet goes now.
-  try { out.notify = await sendNotifications(); }
-  catch (e) { out.notify = `error: ${(e as Error).message}`; await logSync('notify', false, out.notify); }
+  await step(out, 'notify', 'notify', () => sendNotifications(), syncLog);
 
   try { out.slack = await slackSweep(people); await logSync('slack', true, out.slack, true); }
   catch (e) { out.slack = `error: ${(e as Error).message}`; await logSync('slack', false, out.slack); }

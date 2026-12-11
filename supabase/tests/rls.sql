@@ -2490,7 +2490,8 @@ do $$
 begin
   if not exists (select 1 from public.notifications where kind = 'edit' and ref = 'review:00000000-0000-0000-0000-0000000ed28a') then
     raise exception 'FAIL: Zuhayr was not told an edit is ready for review'; end if;
-  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, null)$q$, 'BAD_LINK');
+  -- Since 0040 an empty link uses the delivered (review) link, so check a bad link instead.
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'http://example.com/x')$q$, 'BAD_LINK');
   perform public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'https://mega.nz/folder/rls');
   if not exists (select 1 from public.edits where id = '00000000-0000-0000-0000-0000000ed28a' and status = 'Delivered' and mega_link = 'https://mega.nz/folder/rls') then
     raise exception 'FAIL: Approve did not deliver the edit with its link'; end if;
@@ -3450,15 +3451,16 @@ begin
 end $$;
 reset role;
 
--- Approve with no link: the shoot's 04 Final link is used; with no folder, BAD_LINK as before.
+-- Approve with no link: since 0040 the link the editor sent (review_link) is used first; the
+-- shoot's Delivery / 04 Final link only when there is none.
 set local role authenticated;
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
 do $$
 begin
   perform public.edit_review('00000000-0000-0000-0000-0000000ed35a', 'approved', null, null);
-  if (select mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed35a') is distinct from 'https://mega.nz/folder/rls35final#k2' then
-    raise exception 'FAIL: approve did not prefill the final link'; end if;
+  if (select mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed35a') is distinct from 'https://mega.nz/folder/rls35review' then
+    raise exception 'FAIL: approve did not use the delivered link'; end if;
 end $$;
 reset role;
 
@@ -3725,7 +3727,7 @@ begin
   if (select status || ' ' || review_link from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In review https://mega.nz/folder/rls37short#k' then
     raise exception 'FAIL: Delivered did not fill the edit'; end if;
   if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'delivered'
-                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a' and body like '%rls37short%') then raise exception 'FAIL: Zuhayr not told with the link'; end if;
+                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a:1' and body like '%rls37short%') then raise exception 'FAIL: Zuhayr not told with the link'; end if;
 end $$;
 
 -- Partner: can't set kind or read mega_runs.
@@ -3794,5 +3796,261 @@ begin
 end $$;
 
 reset role;
+
+-- ---------------------------------------------------------------- 0038 sync updates tickets
+-- The Notion sync (service role) must be able to update tickets: put a Notion crew member on
+-- an open part, also on a Tentative shoot. Before 0038 the hold trigger called is_lead() as
+-- service_role and every ticket update failed (Ebrahim missing from Elevation shoots).
+-- Crew grabs on a Tentative shoot stay blocked (checked in 2e).
+insert into public.shoots (id, title, day, start_time, status) values
+  ('00000000-0000-0000-0000-00000020f0a0', 'RLS 38 two crew', current_date + 5, '7 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-00000020f0a1', 'RLS 38 quoted', current_date + 6, '7 PM', 'tentative');
+insert into public.tickets (id, group_id, shoot_id, part, title, status, person_id) values
+  ('00000000-0000-0000-0000-00000020f001', '00000000-0000-0000-0000-00000020f0b0', '00000000-0000-0000-0000-00000020f0a0', 'shoot', 'RLS 38 two crew', 'open', null),
+  ('00000000-0000-0000-0000-00000020f002', '00000000-0000-0000-0000-00000020f0b1', '00000000-0000-0000-0000-00000020f0a1', 'shoot', 'RLS 38 quoted', 'open', null);
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  update public.tickets set status = 'grabbed', person_id = '00000000-0000-0000-0000-0000000000c1', grabbed_at = now()
+   where id = '00000000-0000-0000-0000-00000020f001';
+  update public.tickets set person_id = '00000000-0000-0000-0000-0000000000c2'
+   where id = '00000000-0000-0000-0000-00000020f002';
+  update public.tickets set title = 'RLS 38 two crew (renamed)' where id = '00000000-0000-0000-0000-00000020f001';
+  if (select person_id from public.tickets where id = '00000000-0000-0000-0000-00000020f001') is distinct from '00000000-0000-0000-0000-0000000000c1'
+     or (select person_id from public.tickets where id = '00000000-0000-0000-0000-00000020f002') is distinct from '00000000-0000-0000-0000-0000000000c2' then
+    raise exception 'FAIL: service role could not assign crew on tickets'; end if;
+exception when insufficient_privilege then
+  raise exception 'FAIL: service role ticket update: %', sqlerrm;
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------- 39. Sales desk (0039)
+-- sales_agents, agent_commands and sales_finalizations are owner only (client prices): crew and
+-- the partner (even with partner_money on) read nothing and can't call the writes; sales_desk()
+-- is null for them; anon can't touch any of it. The owner's writes work and validate.
+-- Own rows by fixed id (rolled back).
+reset role;
+insert into public.leads_mirror (notion_id, business, stage, status, warm, job_value, deal_stage, owner_chat, deal_date) values
+  ('rls-lead-39', 'RLS Desk Co', 9, 'Interested', true, 800, 'Yes', 'Email Manager', public.central_today() + 7)
+on conflict (notion_id) do nothing;
+insert into public.sales_agents (id, name, kind, channel, owner_chat_match, sort) values
+  ('00000000-0000-0000-0000-0000000039a1', 'RLS Agent 39', 'sales', 'RLS', '{RLS Agent 39}', 999)
+on conflict (id) do nothing;
+insert into public.agent_commands (id, agent_id, kind, body, lead_notion_id) values
+  ('00000000-0000-0000-0000-0000000039c1', '00000000-0000-0000-0000-0000000039a1', 'command', 'RLS command 39', 'rls-lead-39')
+on conflict (id) do nothing;
+insert into public.sales_finalizations (id, lead_notion_id, business, day, hours, price, deposit) values
+  ('00000000-0000-0000-0000-0000000039f1', 'rls-lead-39', 'RLS Desk Co', public.central_today() + 7, 2, 800, 400)
+on conflict (id) do nothing;
+
+-- Crew A, then the partner with partner_money off and on: nothing.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.sales_desk() is not null then raise exception 'FAIL: crew gets sales_desk()'; end if;
+  if exists (select 1 from public.sales_agents where id = '00000000-0000-0000-0000-0000000039a1') then raise exception 'FAIL: crew reads sales_agents'; end if;
+  if exists (select 1 from public.agent_commands where id = '00000000-0000-0000-0000-0000000039c1') then raise exception 'FAIL: crew reads agent_commands'; end if;
+  if exists (select 1 from public.sales_finalizations where id = '00000000-0000-0000-0000-0000000039f1') then raise exception 'FAIL: crew reads sales_finalizations'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', 'x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'RLS Crew Agent', 'sales', null, '{}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize_retry('00000000-0000-0000-0000-0000000039f1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.sales_finalize_claim()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.agent_commands (agent_id, kind, body) values ('00000000-0000-0000-0000-0000000039a1', 'command', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.sales_agents set active = false$q$, 'permission denied');
+end $$;
+reset role;
+do $$
+declare pm boolean;
+begin
+  foreach pm in array array[false, true] loop
+    update public.settings set partner_money = pm where id = 1;
+    set local role authenticated;
+    perform set_config('request.jwt.claims',
+      '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+    if public.sales_desk() is not null then raise exception 'FAIL: partner gets sales_desk() (partner_money %)', pm; end if;
+    if exists (select 1 from public.sales_agents) or exists (select 1 from public.agent_commands) or exists (select 1 from public.sales_finalizations) then
+      raise exception 'FAIL: partner reads a Sales desk table (partner_money %)', pm; end if;
+    perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'outreach', 'x', null, true)$q$, 'OWNER_ONLY');
+    perform pg_temp.rls_expect($q$select public.cc_sales_agent_save('00000000-0000-0000-0000-0000000039a1', 'RLS Agent 39', 'sales', null, '{}', false)$q$, 'OWNER_ONLY');
+    perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'OWNER_ONLY');
+    perform pg_temp.rls_expect($q$select * from public.sales_finalize_claim()$q$, 'permission denied');
+    reset role;
+  end loop;
+  update public.settings set partner_money = false where id = 1;
+end $$;
+reset role;
+
+-- Owner: reads the screen, sends a command, edits an agent, finalizes once.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  cid uuid;
+  fid uuid;
+begin
+  j := public.sales_desk();
+  if j is null then raise exception 'FAIL: owner gets no sales_desk()'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'agents') a where a ->> 'name' = 'RLS Agent 39') then raise exception 'FAIL: sales_desk agents'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'agents') a where a ->> 'name' = 'Deal Desk' and a ->> 'kind' = 'desk') then raise exception 'FAIL: Deal Desk not seeded'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'leads') l where l ->> 'id' = 'rls-lead-39' and (l ->> 'warming')::boolean
+                   and l ->> 'agent_id' = (select id::text from public.sales_agents where name = 'Email Manager')) then
+    raise exception 'FAIL: sales_desk lead not matched to Email Manager'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'commands') c where c ->> 'id' = '00000000-0000-0000-0000-0000000039c1') then raise exception 'FAIL: sales_desk commands'; end if;
+  cid := public.cc_agent_command('RLS Agent 39', 'outreach', '  Outreach now  ', null, true);
+  if (select body from public.agent_commands where id = cid) <> 'Outreach now' or not (select urgent from public.agent_commands where id = cid) then
+    raise exception 'FAIL: cc_agent_command row'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('No Such Agent', 'command', 'x')$q$, 'NO_AGENT');
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', '   ')$q$, 'EMPTY');
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', 'x', 'rls-no-lead')$q$, 'NOT_FOUND');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'Bad/Name', 'sales', null, '{}')$q$, 'BAD_NAME');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'deal desk', 'desk', null, '{}')$q$, 'NAME_TAKEN');
+  perform public.cc_sales_agent_save('00000000-0000-0000-0000-0000000039a1', 'RLS Agent 39', 'research', 'RLS 2', '{a,b}', false, 5);
+  if (select kind from public.sales_agents where id = '00000000-0000-0000-0000-0000000039a1') <> 'research' then raise exception 'FAIL: agent edit'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', 'x')$q$, 'NO_AGENT'); -- inactive now
+  -- The fixed test row already finalizes rls-lead-39.
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'ALREADY');
+exception when insufficient_privilege then
+  raise exception 'FAIL: owner Sales desk: %', sqlerrm;
+end $$;
+reset role;
+update public.sales_finalizations set status = 'error' where id = '00000000-0000-0000-0000-0000000039f1';
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare fid uuid;
+begin
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 900, null)$q$, 'BAD_DEPOSIT');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '25:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'BAD_TIME');
+  fid := public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'Plano', 'Video', '{}', 800, 400, 'Side door');
+  if (select status from public.sales_finalizations where id = fid) <> 'queued' then raise exception 'FAIL: finalize not queued'; end if;
+  if exists (select 1 from jsonb_array_elements(public.sales_desk() -> 'leads') l where l ->> 'id' = 'rls-lead-39' and (l ->> 'finalize')::boolean) then
+    raise exception 'FAIL: a finalized lead still shows in Finalize'; end if;
+exception when insufficient_privilege then
+  raise exception 'FAIL: owner Sales desk: %', sqlerrm;
+end $$;
+reset role;
+
+-- Service role: claims the queue.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if not exists (select 1 from public.sales_finalize_claim() c where c.lead_notion_id = 'rls-lead-39' and c.status = 'working') then
+    raise exception 'FAIL: sales_finalize_claim'; end if;
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.sales_agents', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.agent_commands', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.sales_finalizations', 'permission denied');
+  perform pg_temp.rls_expect('select public.sales_desk()', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('Deal Desk', 'command', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'X', 'sales', null, '{}')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'permission denied');
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------- 0040 delivery flow
+-- 40. Delivery flow (0040). Crew read when MEGA last ran (time only; mega_runs stays owner-only).
+-- mark_delivered: own tickets only, a bad pick is refused, delivering twice does nothing. Needs
+-- changes clears delivered_at; delivering again is v2 and tells Zuhayr; crew can't approve;
+-- approve with no link uses the delivered link. Fixed ids from section 37.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare l text;
+begin
+  if public.mega_last_run_at() is null then raise exception 'FAIL: crew gets no MEGA last run time'; end if;
+  if exists (select 1 from public.mega_runs) then raise exception 'FAIL: crew reads mega_runs (40)'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36b', null)$q$, 'NOT_YOURS');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36a', 'banana')$q$, 'BAD_PICK');
+  l := public.mark_delivered('00000000-0000-0000-0000-00000000f36a');
+  if l is distinct from 'https://mega.nz/folder/rls37short#k' then raise exception 'FAIL: delivered twice link %', l; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed37a' and decision = 'sent') <> 1 then
+    raise exception 'FAIL: delivering twice made a second version'; end if;
+end $$;
+
+-- Owner: Needs changes, with a note.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'changes', ' ')$q$, 'NOTE_NEEDED');
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'changes', 'Tighter open');
+end $$;
+reset role;
+do $$
+begin
+  if (select delivered_at from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') is not null then
+    raise exception 'FAIL: Needs changes kept delivered_at'; end if;
+  if (select status || ' ' || changes_requested from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In progress true' then
+    raise exception 'FAIL: Needs changes did not reopen the edit'; end if;
+end $$;
+
+-- Crew A: can't approve; delivers v2.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare l text;
+begin
+  l := public.mark_delivered('00000000-0000-0000-0000-00000000f36a', 'short');
+  if l is distinct from 'https://mega.nz/folder/rls37short#k' then raise exception 'FAIL: v2 link %', l; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'approved')$q$, 'NOT_LEAD');
+end $$;
+reset role;
+do $$
+begin
+  if (select status from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In review' then raise exception 'FAIL: v2 not in review'; end if;
+  if (select delivered_at from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') is null then raise exception 'FAIL: v2 delivered_at'; end if;
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'delivered'
+                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a:2' and title like 'Delivered v2:%' and link = '?tab=deliv') then
+    raise exception 'FAIL: Zuhayr not told about v2'; end if;
+end $$;
+
+-- Owner: approve with no link uses the delivered link; the ticket is done.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'approved');
+end $$;
+reset role;
+do $$
+begin
+  if (select status || ' ' || mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'Delivered https://mega.nz/folder/rls37short#k' then
+    raise exception 'FAIL: approve did not use the delivered link'; end if;
+  if (select status from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') <> 'done' then raise exception 'FAIL: approve left the ticket open'; end if;
+end $$;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select public.mega_last_run_at()', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36a', null)$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

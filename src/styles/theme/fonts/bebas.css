@@ -1,0 +1,2 @@
+/* Bebas Neue: latin, woff2 only (from @fontsource/bebas-neue). */
+@font-face { font-family: 'Bebas Neue'; font-style: normal; font-weight: 400; font-display: swap; src: url('@fontsource/bebas-neue/files/bebas-neue-latin-400-normal.woff2') format('woff2'); }

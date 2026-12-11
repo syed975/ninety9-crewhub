@@ -1,0 +1,23 @@
+/* Color swatches (the Command Center's THEMES). A pal-<name> class on <html> beats the
+   style's own colors (":root:root" outranks ":root.st-x"); no pal- class = "auto". */
+:root:root.pal-purple { --g: #b46cff; --g2: #9150e6; --g3: #5b2b99; --gd: #24113d; --ln: #2a1545; --tx: #ecdcff; --mu: #a98ccf; --rgb: 180 108 255; }
+:root:root.pal-green { --g: #00ff88; --g2: #00b862; --g3: #0a5a35; --gd: #03140b; --ln: #0a2015; --tx: #b8f5d2; --mu: #4f8a69; --rgb: 0 255 136; }
+:root:root.pal-blue { --g: #3da9ff; --g2: #2b86d6; --g3: #1d4f80; --gd: #0c2338; --ln: #10263d; --tx: #d6ecff; --mu: #7ea6c9; --rgb: 61 169 255; }
+:root:root.pal-red { --g: #ff4d6d; --g2: #d93a57; --g3: #8a2235; --gd: #33101a; --ln: #3a121c; --tx: #ffdbe2; --mu: #c98a96; --rgb: 255 77 109; }
+:root:root.pal-gold { --g: #ffc23d; --g2: #d99f22; --g3: #8a6414; --gd: #33250a; --ln: #3a2a0c; --tx: #fff0cf; --mu: #c9ad74; --rgb: 255 194 61; }
+:root:root.pal-white { --g: #f2f2f2; --g2: #cfcfcf; --g3: #6b6b6b; --gd: #1c1c1c; --ln: #262626; --tx: #ffffff; --mu: #9a9a9a; --rgb: 242 242 242; }
+:root:root.pal-hazard { --g: #b6ff00; --g2: #8fcc00; --g3: #4a6b00; --gd: #111a00; --ln: #1e2a00; --tx: #eaffc2; --mu: #8fa860; --rgb: 182 255 0; }
+:root:root.pal-hazardy { --g: #fcee0a; --g2: #d9c800; --g3: #6b6200; --gd: #1a1700; --ln: #2a2500; --tx: #fff8b8; --mu: #a89f5a; --rgb: 252 238 10; }
+:root:root.pal-corpo { --g: #d4af37; --g2: #b8942a; --g3: #6e5a22; --gd: #15110a; --ln: #2a2214; --tx: #f3e3b5; --mu: #8c7a4e; --rgb: 212 175 55; }
+
+/* Swatch buttons in the picker (Me, Settings). */
+.sw-purple { --c: #b46cff; }
+.sw-green { --c: #00ff88; }
+.sw-blue { --c: #3da9ff; }
+.sw-red { --c: #ff4d6d; }
+.sw-gold { --c: #ffc23d; }
+.sw-white { --c: #f2f2f2; }
+.sw-hazard { --c: #b6ff00; }
+.sw-hazardy { --c: #fcee0a; }
+.sw-corpo { --c: #d4af37; }
+.sw-auto { --c: #ff2bd6; background: conic-gradient(#00ff88, #ff2bd6, #2de2ff, #ffc23d, #00ff88) !important; }

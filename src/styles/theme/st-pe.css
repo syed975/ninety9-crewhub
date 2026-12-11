@@ -1,0 +1,51 @@
+/* PE terminal (pe). Same settings as the Command Center style "pe". Loaded when picked. */
+@import './fonts/plexsans.css';
+@import './fonts/jbm.css';
+:root.st-pe {
+  --g: #3dd6ff;
+  --g2: #2aa9cc;
+  --g3: #24414d;
+  --gd: #061015;
+  --ln: #14232b;
+  --tx: #d7e6ec;
+  --mu: #6f8a96;
+  --rgb: 61 214 255;
+  --hx-bg: #020507;
+  --hx-img: none;
+  --hx-scan: none;
+  --hx-pbg: #03080b;
+  --hx-pb: 1px solid #14232b;
+  --hx-rad: 2px;
+  --hx-rad2: 2px;
+  --hx-navclip: none;
+  --hx-navrad: 2px;
+  --hx-br: none;
+  --hx-pshadow: none;
+  --hx-pshadow-hover: none;
+  --hx-tglow: none;
+  --hx-nglow: none;
+  --hx-dglow: none;
+  --hx-arcglow: none;
+  --f-ui: 'IBM Plex Sans', sans-serif;
+  --f-head: 'JetBrains Mono', ui-monospace, monospace;
+  --f-num: 'JetBrains Mono', ui-monospace, monospace;
+  --f-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --hx-hpre: '> ';
+  --hx-ticks: 0;
+  --hx-navbg: #03080b;
+}
+:root.st-pe .hx-brand { animation: none; text-shadow: none; }
+:root.st-pe .btn.primary { box-shadow: none; }
+:root.st-pe :is(.need, .hx-al, .toast) { box-shadow: none; }
+:root.st-pe :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { font-size: clamp(24px, 6vw, 32px); }
+:root.st-pe :is(h3, .hx-l, .fold > summary) { background: #0b1a21; color: #3dd6ff; padding: 6px 10px; letter-spacing: .12em; font-size: 11px; border-bottom: 1px solid #14232b; }
+:root.st-pe :is(.command > .section > h3, .command > .fold > summary) { margin: -14px -14px 12px; padding: 8px 14px; }
+:root.st-pe :is(.pane h3::before, .hx-l em) { color: #ff3b3b; text-shadow: none; }
+:root.st-pe :is(.side .nav-item, .sheet .nav-item, .tabs button, button.chip) { border-color: #14232b; color: #9fb7c1; }
+:root.st-pe :is(.side .nav-item:hover, .sheet .nav-item:hover, .side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"], .tabs button[aria-selected="true"], button.chip:hover) { background: #3dd6ff; color: #001018; border-color: #3dd6ff; }
+:root.st-pe .hx-brand { color: #d7e6ec; letter-spacing: .1em; }
+:root.st-pe .hx-brand span { color: #3dd6ff; opacity: 1; }
+:root.st-pe :is(.need, .hx-al) { border-color: #ff3b3b; color: #ffb3b3; background: rgba(255,59,59,.06); }
+:root.st-pe :is(.need-n, .hx-al b) { color: #ff3b3b; }
+:root.st-pe :is(.sync.ok, .hx-dot) { background: #3dd6ff; }
+:root.st-pe .btn.primary { background: #3dd6ff; border-color: #3dd6ff; color: #001018; }

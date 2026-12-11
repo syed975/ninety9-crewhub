@@ -26,7 +26,9 @@ src/
   screens/           one file per screen
   modules/index.ts   the modules registry: tab key -> screen (see "How to add a module")
   lib/hub.ts         reads/writes for the HUB System screens
-  styles/app.css     the Ninety9 look
+  styles/app.css     layout and base rules
+  styles/theme/      the look (Command Center HUD): tokens, palettes, shared components, one file per style
+  lib/theme.ts       style + color picker logic; saved per person (profiles.ui_style/ui_color, 0026)
 public/              manifest, icon, robots.txt (no indexing)
 supabase/
   migrations/        numbered SQL files, run in order
@@ -235,3 +237,12 @@ The Quotes tab prices a lead from the brain's price book. Owner; partner only wh
 - **Thread** (`shoot_comments`): read and write only by people on the shoot, Zuhayr and Huzaifa. Crew can't read threads of shoots they're not on (RLS).
 - **Offers** (`ticket_offers`): from an open spot on a shoot page, owner/partner pick a person (free people that day first, from Availability) and tap Offer (`offer_ticket()`). The person gets an `offer` notification (Inbox + push + Slack DM if linked, through `notify()`, 0021) and sees it at the top of Hub. Accept grabs it through `grab_ticket()`, the same path as the Grab button (`respond_offer()`); Decline frees it. Offers expire when the shoot starts (`shoot_start_at()`: start time in Central, end of the day if there's no time); the 5-minute sync marks them expired (`_shared/offers.ts`). Not for Quoted shoots.
 - **Schedule** tab (`schedule`, all roles, group Work, in More on phones): Agenda (default on phones), Week, Month (default on laptops). Crew see their shoots plus confirmed ones they can grab; owner/partner see all with crew colors and, in Week/Month, "Who's free" for the picked day (`who_is_free()`, partner doesn't get Zuhayr's row).
+
+## Look (styles and colors)
+
+CrewHub uses the same look as the Command Center dashboard: the same 14 styles (Neon Tokyo is the default) and the same color swatches. Everyone picks theirs on **Me → Look**; it is saved on the phone and on their profile row (0026), so it follows them. Zuhayr sets the team default for new people in **Settings → Team look** (`settings.ui_style`, read by `team_style()`).
+
+- Everything is CSS classes on `<html>`: `st-<style>` and `pal-<color>`. No inline styles (CSP).
+- `src/styles/theme/base.css` has the variables (`--g --g2 --g3 --gd --ln --tx --mu --rgb` plus fonts and effects). The old names (`--accent`, `--panel`, `--line`, `--text`, `--muted`) map to them, so older screen CSS follows the theme.
+- `components.css` styles the shared classes (`.section`, `h2`, `h3`, `.row`, `.job`, `.stat`, `.btn`, `.chip`, `.cal-day` ...). New screens should use those, or the `hx-*` helpers, and colors from the variables, never fixed hex values.
+- Fonts are self-hosted from `@fontsource` (latin, woff2). Neon Tokyo's are in the main bundle; each other style's CSS and fonts load only when someone picks it.

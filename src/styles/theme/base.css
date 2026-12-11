@@ -1,0 +1,59 @@
+/* Theme tokens. Same variables as Zuhayr's Command Center dashboard:
+     --g accent · --g2 accent 2 · --g3 dim accent · --gd darkest accent · --ln lines
+     --tx text · --mu muted text · --rgb accent as "r g b" for rgb(var(--rgb) / .x)
+   plus the style switches below (each st-<style>.css changes only what it needs).
+   :root holds the plain HUD look; Neon Tokyo (the default) is st-tokyo.css. */
+:root {
+  /* palette (Neon Tokyo's, so the very first paint is right) */
+  --g: #ff2bd6; --g2: #d61fb3; --g3: #6b1460; --gd: #1a0518; --ln: #2a0a26; --tx: #f5e9ff; --mu: #2de2ff; --rgb: 255 43 214;
+
+  /* page */
+  --hx-bg: #000;
+  --hx-img: radial-gradient(ellipse 80% 40% at 50% -8%, rgb(var(--rgb) / .09), transparent 70%),
+    linear-gradient(rgb(var(--rgb) / .035) 1px, transparent 1px), linear-gradient(90deg, rgb(var(--rgb) / .035) 1px, transparent 1px);
+  --hx-img-size: auto, 48px 48px, 48px 48px;
+  --hx-scan: block;              /* scanline overlay: block | none */
+
+  /* panels (.hx-p) */
+  --hx-pbg: linear-gradient(180deg, rgb(var(--rgb) / .03), var(--hx-bg) 60%);
+  --hx-pb: 1px solid var(--ln);
+  --hx-pshadow: 0 0 22px rgb(var(--rgb) / .08), inset 0 0 20px rgb(var(--rgb) / .04);
+  --hx-pshadow-hover: 0 0 30px rgb(var(--rgb) / .16), inset 0 0 22px rgb(var(--rgb) / .07);
+  --hx-rad: 0px;                 /* panel corners */
+  --hx-rad2: 0px;                /* small things: rows, chips, cells, buttons */
+  --hx-clip: none;               /* panel clip-path */
+  --hx-br: block;                /* glowing corner brackets: block | none */
+
+  /* glow */
+  --hx-tglow: 0 0 8px rgb(var(--rgb) / .7);    /* small accent text */
+  --hx-nglow: 0 0 12px rgb(var(--rgb) / .6);   /* big numbers */
+  --hx-dglow: 0 0 10px var(--g);               /* dots */
+  --hx-arcglow: drop-shadow(0 0 6px rgb(var(--rgb) / .8));
+
+  /* type */
+  --f-ui: 'Rajdhani', ui-sans-serif, system-ui, sans-serif;           /* body, buttons, inputs */
+  --f-head: 'Rajdhani', ui-sans-serif, system-ui, sans-serif;         /* titles, labels, nav */
+  --f-num: 'Share Tech Mono', ui-monospace, Menlo, monospace;         /* big numbers */
+  --f-mono: 'Share Tech Mono', ui-monospace, Menlo, monospace;        /* small counts, dates */
+  --hx-hpre: '//';               /* what goes before a section title */
+  --hx-case: uppercase;          /* labels, nav, buttons */
+  --hx-track: .16em;             /* their letter spacing */
+
+  /* nav chips */
+  --hx-navclip: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  --hx-navrad: 0px;
+  --hx-navbg: transparent;
+  --hx-ticks: 1;                 /* gauge tick marks: 1 | 0 */
+
+  /* the app's older names, so every screen's own CSS follows the theme */
+  --bg: var(--hx-bg);
+  --panel: color-mix(in srgb, var(--gd) 55%, var(--hx-bg));
+  --line: var(--ln);
+  --text: var(--tx);
+  --muted: var(--mu);
+  --accent: var(--g);
+  --err: #ff4d6d;
+  --radius: var(--hx-rad);
+  --ok: #3ecf8e;
+  --warn: #f5b840;
+}

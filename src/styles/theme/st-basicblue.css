@@ -1,0 +1,61 @@
+/* Basic blue (basicblue). Same settings as the Command Center style "basicblue". Loaded when picked. */
+@import './fonts/inter.css';
+@import './fonts/jbm.css';
+:root.st-basicblue {
+  --g: #5b8def;
+  --g2: #4a78d6;
+  --g3: #2b3a5a;
+  --gd: #161d2d;
+  --ln: #232c40;
+  --tx: #e8edf7;
+  --mu: #8f9ab3;
+  --rgb: 91 141 239;
+  --hx-bg: #0f1420;
+  --hx-img: none;
+  --hx-scan: none;
+  --hx-pbg: #161d2d;
+  --hx-pb: 1px solid #232c40;
+  --hx-rad: 10px;
+  --hx-rad2: 8px;
+  --hx-navclip: none;
+  --hx-navrad: 8px;
+  --hx-br: none;
+  --hx-pshadow: none;
+  --hx-pshadow-hover: none;
+  --hx-tglow: none;
+  --hx-nglow: none;
+  --hx-dglow: none;
+  --hx-arcglow: none;
+  --f-ui: 'Inter', system-ui, sans-serif;
+  --f-head: 'Inter', system-ui, sans-serif;
+  --f-num: 'Inter', system-ui, sans-serif;
+  --f-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --hx-hpre: none;
+  --hx-navclip: none;
+  --hx-navrad: 999px;
+  --hx-ticks: 0;
+  --hx-case: none;
+  --hx-track: 0;
+  --hx-navbg: #161d2d;
+}
+:root.st-basicblue .hx-brand { animation: none; text-shadow: none; }
+:root.st-basicblue .btn.primary { box-shadow: none; }
+:root.st-basicblue :is(.need, .hx-al, .toast) { box-shadow: none; }
+:root.st-basicblue .hx-brand { letter-spacing: .04em; font-weight: 700; animation: none; }
+:root.st-basicblue :is(.main h2, .hx-h) { letter-spacing: .02em; font-size: 18px; font-weight: 600; }
+:root.st-basicblue :is(h3, .hx-l, .stat span, .fold > summary) { font-size: 13px; }
+:root.st-basicblue .pane h3::before { content: none; }
+:root.st-basicblue :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { font-weight: 600; letter-spacing: 0; }
+:root.st-basicblue :is(.side .nav-item, .sheet .nav-item, .tabs button, button.chip) { font-size: 13px; font-weight: 500; }
+:root.st-basicblue .nav-item { font-weight: 500; font-size: 11px; }
+:root.st-basicblue :is(.btn, .chip, .tabs button) { font-weight: 600; }
+:root.st-basicblue .fold > summary::after { content: none; }
+:root.st-basicblue .empty::before { content: none; }
+:root.st-basicblue .clear::before { content: none; }
+:root.st-basicblue .hx-brand { font-size: 17px; }
+:root.st-basicblue :is(.side .nav-item, .sheet .nav-item, .tabs button, button.chip) { border-color: #232c40; color: #c9d2e6; }
+:root.st-basicblue :is(.side .nav-item:hover, .sheet .nav-item:hover, .side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"], .tabs button[aria-selected="true"], button.chip:hover) { background: #5b8def; color: #0b1020; border-color: #5b8def; }
+:root.st-basicblue :is(.side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"], .side .nav-item:hover, .sheet .nav-item:hover) .ico { color: #0b1020; }
+:root.st-basicblue .hx-brand { color: #e8edf7; }
+:root.st-basicblue .hx-brand span { color: #5b8def; opacity: 1; }
+:root.st-basicblue .btn.primary { background: #5b8def; border-color: #5b8def; color: #0b1020; }

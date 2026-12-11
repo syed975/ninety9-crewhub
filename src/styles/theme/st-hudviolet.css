@@ -1,0 +1,32 @@
+/* HUD violet (hudviolet). Same settings as the Command Center style "hudviolet". Loaded when picked. */
+@import './fonts/chakra.css';
+@import './fonts/jbm.css';
+:root.st-hudviolet {
+  --g: #a66bff;
+  --g2: #8a4dff;
+  --g3: #4a2a80;
+  --gd: #140a24;
+  --ln: #2a1a45;
+  --tx: #efe6ff;
+  --mu: #a593c9;
+  --rgb: 166 107 255;
+  --hx-bg: #07040d;
+  --hx-img: radial-gradient(ellipse 70% 40% at 50% -10%, rgba(166,107,255,.18), transparent 70%), linear-gradient(rgba(166,107,255,.04) 1px, transparent 1px), linear-gradient(90deg, rgba(166,107,255,.04) 1px, transparent 1px);
+  --hx-img-size: auto, 40px 40px, 40px 40px;
+  --hx-clip: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  --hx-br: none;
+  --f-ui: 'Chakra Petch', sans-serif;
+  --f-head: 'Orbitron', sans-serif;
+  --f-num: 'Orbitron', sans-serif;
+  --f-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --hx-hpre: '◢ ';
+  --hx-pbg: linear-gradient(135deg, rgba(166,107,255,.09), rgba(7,4,13,.92) 40%);
+  --hx-navbg: rgba(20, 10, 36, .92);
+}
+:root.st-hudviolet :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { font-size: clamp(24px, 6vw, 32px); }
+:root.st-hudviolet :is(.side .nav-item, .sheet .nav-item, .tabs button, button.chip) { border-color: #4a2a80; color: #d9c9ff; }
+:root.st-hudviolet :is(.side .nav-item:hover, .sheet .nav-item:hover, .side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"], .tabs button[aria-selected="true"], button.chip:hover) { background: #a66bff; color: #0d0618; border-color: #a66bff; text-shadow: none; }
+:root.st-hudviolet :is(.pane h3::before, .hx-l em) { color: #3df0ff; text-shadow: 0 0 8px rgba(61,240,255,.6); }
+:root.st-hudviolet :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { color: #fff; text-shadow: 0 0 16px rgba(166,107,255,.7); }
+:root.st-hudviolet :is(.btn, .tabs button) { clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+:root.st-hudviolet .btn.primary { background: #a66bff; border-color: #a66bff; color: #0d0618; }

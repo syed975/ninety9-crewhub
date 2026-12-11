@@ -1,0 +1,2 @@
+/* VT323: latin, woff2 only (from @fontsource/vt323). */
+@font-face { font-family: 'VT323'; font-style: normal; font-weight: 400; font-display: swap; src: url('@fontsource/vt323/files/vt323-latin-400-normal.woff2') format('woff2'); }

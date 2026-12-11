@@ -9,6 +9,9 @@ import { hubBlocks, pinPost, posts, removePost, saveHubBlock, teamList, teamSche
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { openTicketsView, partLabel, when } from './tickets';
+import { boardGotIt, boardReceipts, boardSeen, myBoardReads, type Receipt } from '../lib/notify';
+import type { Post } from '../lib/hub';
+import '../styles/inbox.css';
 
 export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
@@ -20,23 +23,34 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
   const block = (key: string) => blocks.find((b) => b.key === key);
   const root = h('div', {});
 
-  // From Zuhayr: pinned posts first. Owner pins/removes; owner and partner post.
-  const boardEl = h('div', { class: 'section' }, h('h2', {}, 'From Zuhayr'));
+  // From Zuhayr: pinned posts first. Owner pins/removes; owner and partner post (optionally
+  // pinned). Everyone but the author gets a "Got it" button; owner and partner see who has
+  // seen each post (0021). Showing a post here marks it seen.
+  const ids = board.map((p) => p.id);
+  const [reads, receipts] = await Promise.all([myBoardReads(me.id), lead ? boardReceipts(ids) : Promise.resolve([])]);
+  const firstName = (id: string | null) => people.find((p) => p.id === id)?.name.split(' ')[0] ?? 'Zuhayr';
+  const boardEl = h('div', { class: 'section', id: 'sec-board' }, h('h2', {}, 'From Zuhayr'));
   if (board.length) {
     boardEl.append(h('div', { class: 'list' }, ...board.map((p) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, p.pinned ? h('span', { class: 'pin' }, 'Pinned') : null, p.body,
-        h('div', { class: 'meta' }, shortDate(p.created_at))),
+        h('div', { class: 'meta' }, `${firstName(p.author_id)} · ${shortDate(p.created_at)}`),
+        postFoot(p, me.id, reads, receipts.find((r) => r.board_id === p.id), refresh)),
       owner ? h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'btn small', onclick: (async () => refresh((await pinPost(p.id, !p.pinned)) ?? (p.pinned ? 'Unpinned.' : 'Pinned.'))) as EventListener }, p.pinned ? 'Unpin' : 'Pin'),
         h('button', { type: 'button', class: 'btn small', onclick: (async () => { if (confirm('Remove this post?')) refresh((await removePost(p.id)) ?? 'Removed.'); }) as EventListener }, 'Remove'),
       ) : null))));
+    // Mark what's on screen as seen (only posts I haven't seen yet, so no needless writes).
+    const unseen = ids.filter((id) => !reads.some((r) => r.board_id === id));
+    void boardSeen(unseen);
   } else boardEl.append(h('p', { class: 'empty' }, 'Nothing posted.'));
   if (lead) {
     const ta = h('textarea', { placeholder: 'Post to the crew', 'aria-label': 'Post to the crew' }) as HTMLTextAreaElement;
+    const pin = h('input', { type: 'checkbox' }) as HTMLInputElement;
     boardEl.append(h('div', { class: 'stack mt10' }, ta,
+      h('label', { class: 'pin-check' }, pin, 'Pin it to the top'),
       h('button', { type: 'button', class: 'btn small', onclick: (async () => {
         if (!ta.value.trim()) return;
-        refresh((await postBoard(me.id, ta.value.trim())) ?? 'Posted.');
+        refresh((await postBoard(me.id, ta.value.trim(), pin.checked)) ?? 'Posted. Everyone gets a notification.');
       }) as EventListener }, 'Post')));
   }
   root.append(boardEl);
@@ -73,6 +87,20 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
     if (b) root.append(textBlock(b, lead, ctx));
   }
   return root;
+}
+
+// Under a post: "Got it" for everyone but the author; "Seen by 4 of 7" with names for leads.
+function postFoot(p: Post, meId: string, reads: { board_id: string; got_it_at: string | null }[], r: Receipt | undefined, refresh: (m?: string) => void): HTMLElement | null {
+  const got = Boolean(reads.find((x) => x.board_id === p.id)?.got_it_at);
+  const button = p.author_id === meId ? null : h('button', {
+    type: 'button', class: 'btn small got-it', 'aria-pressed': got ? 'true' : 'false', disabled: got,
+    onclick: (async () => refresh((await boardGotIt(p.id)) ?? 'Got it.')) as EventListener,
+  }, 'Got it');
+  const list = (label: string, names: string[]) => names.length ? h('p', {}, `${label}: ${names.join(', ')}`) : null;
+  const receipt = r ? h('details', { class: 'receipt' },
+    h('summary', {}, `Seen by ${r.seen} of ${r.total}${r.got_it_by.length ? ` · ${r.got_it_by.length} got it` : ''}`),
+    list('Got it', r.got_it_by), list('Seen', r.seen_by), list('Not seen yet', r.not_seen)) : null;
+  return button || receipt ? h('div', { class: 'post-foot' }, button, receipt) : null;
 }
 
 const roleName = (r: string) => (r === 'owner' ? 'Owner' : r === 'partner' ? 'Partner' : 'Crew');

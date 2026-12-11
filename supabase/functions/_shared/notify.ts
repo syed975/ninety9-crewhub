@@ -1,0 +1,58 @@
+// Notifications (0021), server side.
+//
+//   notify()            make an in-app notification (same rules as SQL notify(): merges a repeat
+//                       about the same thing within 10 minutes). Used by the Notion sync for
+//                       "shoot" news; the other kinds come from database triggers.
+//   sendNotifications() the notify-send step: takes unsent rows (take_notifications) and sends
+//                       a Web Push with the same title/body/link, plus a Slack DM for the kinds
+//                       in SLACK_HERE. Each person's settings (notification_prefs) are checked
+//                       in SQL. In-app rows are always made.
+//   slackAllowed()      for the Slack DMs other code already sends (grab, shoot): false when the
+//                       person turned that kind off on Me.
+import { admin } from './db.ts';
+import { sendPush } from './push.ts';
+import { dm } from './slack.ts';
+import { pushUrl, SLACK_HERE, slackText, type Kind } from './notify_text.ts';
+
+export { SLACK_HERE, type Kind };
+
+export async function notify(person: string, kind: Kind, title: string, body: string | null, link: string | null, ref: string | null = null): Promise<void> {
+  const { error } = await admin().rpc('notify', { person, kind, title, body, link, ref });
+  if (error) console.error(`notify ${kind}: ${error.message}`); // never breaks the caller
+}
+
+const prefCache = new Map<string, string[]>();
+/** True unless this person turned Slack off for this kind. Cached for the run. */
+export async function slackAllowed(person: string, kind: Kind): Promise<boolean> {
+  if (!prefCache.has(person)) {
+    const { data } = await admin().from('notification_prefs').select('off_slack').eq('person_id', person).maybeSingle();
+    prefCache.set(person, (data?.off_slack as string[] | undefined) ?? []);
+  }
+  return !prefCache.get(person)!.includes(kind);
+}
+/** Clear the cache at the start of a run (settings may have changed). */
+export const resetPrefs = () => prefCache.clear();
+
+type Row = { id: string; person_id: string; kind: Kind; title: string; body: string | null; link: string | null; push: boolean; slack: boolean; slack_id: string | null };
+
+export async function sendNotifications(): Promise<string> {
+  let pushed = 0, slacked = 0, total = 0;
+  for (let round = 0; round < 5; round++) { // up to 250 per run; the rest wait for the next one
+    const { data, error } = await admin().rpc('take_notifications', { batch: 50 });
+    if (error) throw error;
+    const rows = (data ?? []) as Row[];
+    total += rows.length;
+    for (const n of rows) {
+      if (n.push) {
+        try { const r = await sendPush([n.person_id], { title: n.title, body: n.body ?? '', url: pushUrl(n.id, n.link) }); if (r?.sent) pushed++; }
+        catch (e) { console.error(`push ${n.id}: ${(e as Error).message}`); }
+      }
+      if (n.slack && n.slack_id && SLACK_HERE.includes(n.kind)) {
+        try { if ((await dm(n.slack_id, slackText(n.title, n.body, n.link))).ok) slacked++; }
+        catch (e) { console.error(`slack ${n.id}: ${(e as Error).message}`); }
+      }
+    }
+    if (rows.length < 50) break;
+  }
+  return `notifications ${total}, pushed ${pushed}, slack ${slacked}`;
+}

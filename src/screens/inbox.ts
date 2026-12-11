@@ -1,0 +1,48 @@
+// Inbox: your notifications (0021), newest first, in Today / Earlier. Tapping one marks it
+// read and opens the screen it's about. The bell in the top bar shows the unread count and
+// opens this tab. Rows come from the server (database triggers); RLS shows only your own.
+import { h } from '../lib/dom';
+import { markAllRead, markRead, notes, parseLink, type Note } from '../lib/notify';
+import type { Ctx } from '../modules/types';
+import '../styles/inbox.css';
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const dayTime = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const isToday = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
+
+export async function inboxScreen(ctx: Ctx): Promise<HTMLElement> {
+  const list = await notes();
+  if (list === null) {
+    return h('div', { class: 'section' },
+      h('p', { class: 'empty' }, 'Your inbox didn\'t load.'),
+      h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.refresh()) as EventListener }, 'Try again'));
+  }
+  if (!list.length) {
+    return h('div', { class: 'section' }, h('p', { class: 'empty' },
+      'Nothing yet. Replies, approved hours, jobs you take and team posts show up here.'));
+  }
+
+  const open = async (n: Note) => {
+    if (!n.read_at) await markRead([n.id]);
+    const to = parseLink(n.link);
+    if (to) ctx.go(to.tab, to.section); else ctx.refresh();
+  };
+  const item = (n: Note, today: boolean) => h('button', {
+    type: 'button', class: 'note' + (n.read_at ? '' : ' unread'), onclick: (() => { void open(n); }) as EventListener,
+  },
+  h('span', { class: 'note-dot', 'aria-hidden': 'true' }),
+  h('span', { class: 'note-main' },
+    h('span', { class: 'note-title' }, n.title, n.read_at ? null : h('span', { class: 'sr' }, ' (unread)')),
+    n.body ? h('span', { class: 'note-body' }, n.body) : null),
+  h('span', { class: 'note-time' }, today ? time(n.created_at) : dayTime(n.created_at)));
+
+  const today = list.filter((n) => isToday(n.created_at));
+  const earlier = list.filter((n) => !isToday(n.created_at));
+  const unread = list.filter((n) => !n.read_at).length;
+  return h('div', { class: 'inbox' },
+    h('div', { class: 'row-line inbox-head' },
+      h('span', { class: 'meta muted' }, unread ? `${unread} unread` : 'All read'),
+      unread ? h('button', { type: 'button', class: 'btn small', onclick: (async () => ctx.refresh((await markAllRead()) ?? 'All marked read.')) as EventListener }, 'Mark all read') : null),
+    today.length ? h('div', { class: 'section' }, h('h3', {}, 'Today'), h('div', { class: 'notes' }, ...today.map((n) => item(n, true)))) : null,
+    earlier.length ? h('div', { class: 'section' }, h('h3', {}, 'Earlier'), h('div', { class: 'notes' }, ...earlier.map((n) => item(n, false)))) : null);
+}

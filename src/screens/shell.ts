@@ -17,12 +17,14 @@ import { setupScreen } from './setup';
 import { installGuideSeen, installScreen } from './install';
 import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../lib/offline';
 import { pendingClaimCount } from '../lib/claims';
-import { HOME, saveTab, savedTab, takeDeepLink } from '../lib/nav';
+import { HOME, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
+import { markRead, unreadCount } from '../lib/notify';
 import { jobs } from './tickets';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
 let unsubscribeBadges: (() => void) | null = null;
+let unsubscribeInbox: (() => void) | null = null;
 let shellGen = 0; // a newer shell() call makes older ones stop
 
 const EDITOR_ROLES = ['Editing', 'Graphic design'];
@@ -51,6 +53,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   }
 
   let viewing: string | null = null; // person id of an open team page
+  const noteId = takeNoteId(); // opened from a push: mark that notification read (0021)
+  if (noteId) void markRead([noteId]);
   const link = takeDeepLink();
   let current = link?.tab ?? savedTab(me.id) ?? '';
 
@@ -59,11 +63,13 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     unsubscribe?.(); unsubscribe = null;
     mount.replaceChildren(await setupScreen(me, () => { void shell(me, mount); }));
   };
+  // A link (notification, push) can name a tab this person doesn't have: go home instead.
+  const has = (key: string) => tabs.some((t) => t.key === key);
   const ctx: Ctx = {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { viewing = null; current = key; saveTab(me.id, key); closeSheet(); void draw(undefined, section); },
+    go: (key, section) => { viewing = null; current = has(key) ? key : has(HOME[navRole]) ? HOME[navRole] : tabs[0].key; saveTab(me.id, current); closeSheet(); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },
@@ -101,9 +107,18 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const title = h('h1', { class: 'title' });
   const syncDot = h('span', { class: 'sync', role: 'img', 'aria-label': 'Checking' });
   const initial = (me.name.trim()[0] || '?').toUpperCase();
+  // Bell: unread notifications, opens Inbox (0021). Hidden if Zuhayr switches Inbox off.
+  const bell = h('button', { type: 'button', class: 'bell', 'aria-label': 'Inbox', onclick: (() => ctx.go('inbox')) as EventListener }, icon('bell'));
+  const drawBell = () => {
+    const n = badges.inbox ?? 0;
+    bell.hidden = !tabs.some((t) => t.key === 'inbox');
+    bell.setAttribute('aria-label', n ? `Inbox, ${n} unread` : 'Inbox');
+    bell.replaceChildren(icon('bell'), ...(n ? [badge(n)!] : []));
+  };
   const top = h('header', { class: 'topbar' }, title,
     h('div', { class: 'top-right' },
       me.role === 'owner' ? h('button', { type: 'button', class: 'sync-btn', 'aria-label': 'Sync status', onclick: (() => ctx.go('dash', 'sync')) as EventListener }, syncDot) : syncDot,
+      bell,
       h('button', { type: 'button', class: 'avatar', 'aria-label': 'Me', onclick: (() => ctx.go('me')) as EventListener }, initial)));
   const side = h('nav', { class: 'side', 'aria-label': 'Sections' });
   const bar = h('nav', { class: 'tabbar', 'aria-label': 'Sections' });
@@ -129,6 +144,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   }, icon(t.key), h('span', { class: 'lbl' }, t.label), badge(badges[t.key] ?? 0));
 
   function drawNav(): void {
+    drawBell();
     const rest = nav.more.flatMap((g) => g.tabs);
     const more = rest.length ? h('button', {
       type: 'button', class: 'nav-item', 'aria-haspopup': 'dialog', 'aria-current': rest.some(isOn) ? 'page' : false,
@@ -158,6 +174,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       } else if (me.role === 'crew') {
         badges.hub = jobs((await listTickets()).filter(isOpenNow)).length;
       }
+      badges.inbox = await unreadCount();
       if (!stale()) drawNav();
     }, 300);
   };
@@ -279,7 +296,14 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   });
 
   // Live badges: a claim, request or ticket change anywhere updates the counts.
-  unsubscribeBadges = onChanges(['name_claims', 'needs', 'tickets'], countBadges);
+  unsubscribeBadges = onChanges(['name_claims', 'needs', 'tickets', 'notifications'], countBadges);
+  // Inbox open: redraw it when a notification comes in or is read elsewhere (0021).
+  unsubscribeInbox?.();
+  let ti: number | undefined;
+  unsubscribeInbox = onChanges(['notifications'], () => {
+    if (viewing || current !== 'inbox') return;
+    clearTimeout(ti); ti = window.setTimeout(() => { void draw(); }, 400);
+  });
 
   // Live updates. Tabs with forms (noLiveRedraw) aren't redrawn so nothing half-typed is wiped.
   let t: number | undefined;

@@ -9,7 +9,7 @@
 //   - Push: shows the notification and opens the app on tap.
 //
 // Bump VERSION when this file changes so old caches are cleared.
-const VERSION = 'crewhub-v1';
+const VERSION = 'crewhub-v2';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -73,10 +73,16 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// Tap on a notification: focus an open CrewHub window, or open one.
+// Tap on a notification: open its screen in an open CrewHub window (focus it), or open one.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || '/';
+  // The push carries the notification's in-app link, e.g. /?tab=hub&section=board&n=<id> (0021).
+  // Only CrewHub's own pages are opened.
+  let target = '/';
+  try {
+    const u = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin);
+    if (u.origin === self.location.origin) target = u.pathname + u.search;
+  } catch { /* bad url: open the app */ }
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
       for (const w of wins) {

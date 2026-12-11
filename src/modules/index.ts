@@ -21,6 +21,7 @@ import { deliveriesScreen } from '../screens/deliveries';
 import { editsScreen } from '../screens/edits';
 import { hoursScreen } from '../screens/hours';
 import { hubScreen } from '../screens/hub';
+import { inboxScreen } from '../screens/inbox';
 import { meScreen } from '../screens/me';
 import { payScreen } from '../screens/pay';
 import { peopleScreen } from '../screens/people';
@@ -48,6 +49,7 @@ export const MODULES: Record<string, ModuleDef> = {
   pay:      { label: 'Pay', roles: LEADS, sort: 80, group: 'Admin', primary: { owner: 4 }, noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payScreen(c.me, c.refresh) },
   log:      { label: 'Log', roles: ['owner'], sort: 90, group: 'Admin', load: (c) => auditScreen(c.me) },
   settings: { label: 'Settings', roles: ['owner'], sort: 95, group: 'Admin', noLiveRedraw: true, load: (c) => settingsScreen(c) },
+  inbox:    { label: 'Inbox', roles: ALL, sort: 98, group: 'You', load: (c) => inboxScreen(c) },
   me:       { label: 'Me', roles: ALL, sort: 100, group: 'You', load: (c) => meScreen(c.me, c.refresh, c.editSetup, c.openInstall) },
 
   // Future modules: off until built. Each is a placeholder screen for now.

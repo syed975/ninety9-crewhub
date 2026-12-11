@@ -4,11 +4,12 @@ import { signOut, type Person } from '../lib/auth';
 import { addNeed, myNeeds, myProfile } from '../lib/data';
 import { reviews } from '../lib/crew';
 import { linkSlack, mySlackId, slackInviteLink } from '../lib/claims';
+import { notifyPrefsSection } from './notify-prefs';
 
 const KINDS = ['Gear', 'Shoot details', 'Edit help', 'Pay or hours', 'Time off', 'Other'];
 
 export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void, openInstall: () => void): Promise<HTMLElement> {
-  const [p, needs, revs, slackId, invite] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id), slackInviteLink()]);
+  const [p, needs, revs, slackId, invite, prefs] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id), slackInviteLink(), notifyPrefsSection(me.id, refresh)]);
   const row = (k: string, v: string | null | undefined) => v ? h('div', { class: 'row' }, h('span', { class: 'meta' }, k), h('span', {}, v)) : null;
 
   const kind = h('select', { 'aria-label': 'Type' }, ...KINDS.map((k) => h('option', { value: k }, k))) as HTMLSelectElement;
@@ -45,7 +46,7 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
     slackSection,
     // Zuhayr doesn't ask himself.
     me.role === 'owner' ? null : h('div', { class: 'section' }, h('h2', {}, 'Ask Zuhayr'), h('div', { class: 'stack' }, kind, body, send)),
-    needs.length && me.role !== 'owner' ? h('div', { class: 'section' }, h('h3', {}, 'Your requests'),
+    needs.length && me.role !== 'owner' ? h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, 'Your requests'),
       h('div', { class: 'list' }, ...needs.map((n) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body, n.reply ? h('div', { class: 'meta' }, 'Reply: ' + n.reply) : null), h('span', { class: n.status === 'done' ? 'chip' : 'chip on' }, n.status === 'done' ? 'Done' : 'Open'))))) : null,
     // Reviews Zuhayr wrote about your shoots (RLS: only your own).
@@ -53,6 +54,7 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
       h('div', { class: 'list' }, ...revs.map((r) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, r.shoots?.title ?? 'Shoot'), r.note ? h('div', { class: 'meta' }, r.note) : null),
         h('span', { class: 'chip on' }, `${r.stars ?? '–'} / 5`))))) : null,
+    prefs,
     h('div', { class: 'section' }, h('h2', {}, 'This phone'),
       h('button', { type: 'button', class: 'btn', onclick: openInstall as EventListener }, 'Install and notifications')),
     h('button', { type: 'button', class: 'btn', onclick: (() => { void signOut(); }) as EventListener }, 'Sign out'),

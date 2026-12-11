@@ -13,6 +13,7 @@ import { shortDate } from './fmt';
 import { gearSection } from './gear';
 import { onboardingSection } from './onboarding';
 import { when } from './tickets';
+import { editStatus } from '../lib/status';
 
 const RSVP: Record<string, string> = { yes: 'Yes', no: 'No', maybe: 'Maybe', here: "I'm here", wrapped: 'Wrapped' };
 
@@ -121,7 +122,7 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
     h('div', { class: 'section' }, h('h3', {}, 'Edit queues'),
       queues.size ? h('div', { class: 'list' }, ...[...queues].map(([pid, es]) => h('div', { class: 'job' },
         h('div', { class: 'row-line' }, h('b', {}, name(pid)), h('span', { class: 'meta muted' }, `${es.length} open`)),
-        h('ul', { class: 'parts' }, ...es.map((e) => h('li', {}, h('span', {}, e.project), h('small', { class: 'muted' }, [e.status, e.due ? 'due ' + shortDate(e.due) : null].filter(Boolean).join(' · '))))))))
+        h('ul', { class: 'parts' }, ...es.map((e) => h('li', {}, h('span', {}, e.project), h('small', { class: 'muted' }, [editStatus(e.status), e.due ? 'due ' + shortDate(e.due) : null].filter(Boolean).join(' · '))))))))
         : h('p', { class: 'empty' }, 'No edits in progress.')),
 
     h('div', { class: 'section' }, h('h3', {}, 'Board'),

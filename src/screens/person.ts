@@ -17,6 +17,7 @@ import { money, shortDate } from './fmt';
 import { avatar, roleName } from './team';
 import { when } from './tickets';
 import '../styles/team.css';
+import { editStatus } from '../lib/status';
 
 const HOURS = Array.from({ length: 15 }, (_, i) => i + 8); // 8 AM..10 PM, same grid as Availability
 const label = (x: number) => (x % 12 || 12) + (x < 12 ? 'a' : 'p');
@@ -81,7 +82,7 @@ export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElem
     h('div', { class: 'section' }, h('h3', {}, 'Edits'),
       edits.length ? h('div', { class: 'list' }, ...edits.map((e) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, e.project), h('div', { class: 'meta' }, [e.client_name, e.due ? 'Due ' + shortDate(e.due) : null].filter(Boolean).join(' · '))),
-        h('span', { class: 'chip' }, e.status))))
+        h('span', { class: 'chip' }, editStatus(e.status)))))
         : h('p', { class: 'empty' }, 'No edits.')),
 
     h('div', { class: 'section' }, h('h3', {}, 'Hours this month'),

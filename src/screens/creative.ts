@@ -15,6 +15,7 @@ import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { needsYou, plural } from './needs';
 import { when } from './tickets';
+import { editStatus, shootStatus } from '../lib/status';
 
 const STEPS = ['Not started', 'In progress', 'In review', 'Delivered'];
 const D_STEPS = ['Not started', 'Shooting', 'Editing', 'In review', 'Revisions', 'Delivered'];
@@ -33,7 +34,7 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
   const select = (opts: string[], cur: string, aria: string, onchange: (v: string) => void) => {
     const s = h('select', { class: 'small', 'aria-label': aria }, ...opts.map((o) => {
-      const el = h('option', { value: o }, o) as HTMLOptionElement; el.selected = o === cur; return el;
+      const el = h('option', { value: o }, editStatus(o)) as HTMLOptionElement; el.selected = o === cur; return el;
     })) as HTMLSelectElement;
     s.onchange = () => onchange(s.value);
     return s;
@@ -53,14 +54,14 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
         late ? h('span', { class: 'chip late' }, 'Late') : null,
         e.changes_requested ? h('span', { class: 'chip eb-flag' }, 'Changes requested') : null) : null,
       h('div', { class: 'actions mt8' },
-        select(STEPS.filter((s) => s !== 'Delivered'), e.status, 'Step for ' + e.project, (v) => act(() => updateQueueEdit(e.id, { status: v }), `${e.project}: ${v}`)),
+        select(STEPS.filter((s) => s !== 'Delivered'), e.status, 'Step for ' + e.project, (v) => act(() => updateQueueEdit(e.id, { status: v }), `${e.project}: ${editStatus(v)}`)),
         due,
         h('button', { type: 'button', class: e.status === 'In review' ? 'btn small primary' : 'btn small',
           onclick: (() => ctx.go('edits', e.status === 'In review' ? 'review' : undefined)) as EventListener },
           e.status === 'In review' ? 'Review' : 'Open board')));
   };
 
-  // Schedule: Confirmed = Scheduled in Notion, Quoted = Tentative.
+  // Schedule: Confirmed = Scheduled in Notion, Inquiry = Tentative (src/lib/status.ts).
   const crewOn = (shootId: string, crewIds: string[]) => {
     const held = tickets.filter((t) => t.shoot_id === shootId && t.part === 'shoot' && t.person_id).map((t) => name(t.person_id));
     return [...new Set([...held, ...crewIds.map(name)].filter(Boolean))].join(', ');
@@ -142,7 +143,7 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
       shoots.length ? h('div', { class: 'list' }, ...shoots.map((s) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, s.title),
           h('div', { class: 'meta' }, [when({ day: s.day, due: null, start_time: s.start_time, end_time: null }), s.kind, s.place, crewOn(s.id, s.crew_ids)].filter(Boolean).join(' · '))),
-        h('span', { class: s.status === 'tentative' ? 'chip' : 'chip on' }, s.status === 'tentative' ? 'Quoted' : 'Confirmed'))))
+        h('span', { class: s.status === 'tentative' ? 'chip' : 'chip on' }, shootStatus(s.status, s.crew_ids.length > 0)))))
         : h('p', { class: 'empty' }, 'No shoots in the next 30 days.')),
 
     h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, 'Creative requests'),

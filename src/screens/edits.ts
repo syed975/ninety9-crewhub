@@ -20,6 +20,7 @@ import {
 import type { Ctx } from '../modules/types';
 import { dateTime, shortDate } from './fmt';
 import { needsYou, plural } from './needs';
+import { editStatus } from '../lib/status';
 
 // View and phone step survive redraws (live updates) for this session.
 let view: 'board' | 'list' = (localStorage.getItem('crewhub-edits-view') as 'board' | 'list') || 'board';
@@ -29,6 +30,13 @@ let step: Step | null = null;
 function localToday(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Jobs > My edits opens one edit's card here (0032): its step tab, scrolled to the card.
+let focus: string | null = null;
+export function openEditCard(ctx: Ctx, id: string): void {
+  focus = id;
+  ctx.go('edits', 'edit-' + id);
 }
 
 export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
@@ -44,6 +52,9 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
   const act = async (fn: () => Promise<string | null>, ok: string) => ctx.refresh((await fn()) ?? ok);
   const byStep = (s: Step) => rows.filter((e) => e.status === s);
   const waiting = byStep('In review').filter((e) => e.person_id !== me.id || me.role === 'owner');
+  const f = focus ? rows.find((e) => e.id === focus) : undefined;
+  focus = null;
+  if (f) { step = f.status as Step; view = 'board'; }
   if (!step) step = lead && waiting.length ? 'In review' : rows.some((e) => e.status === 'In progress') ? 'In progress' : 'Not started';
 
   // ---------------------------------------------------------------- one card
@@ -54,9 +65,9 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     const meta = [e.client, lead && !mine ? e.editor : null].filter(Boolean).join(' · ');
     const past = history.filter((r) => r.edit_id === e.id);
     const v = versionsOf(past);
-    return h('article', { class: 'job eb-card' + (late ? ' late' : ''), 'aria-label': e.title },
+    return h('article', { class: 'job eb-card' + (late ? ' late' : ''), id: 'sec-edit-' + e.id, 'aria-label': e.title },
       h('div', { class: 'row-line' }, h('b', { class: 'eb-title' }, e.title),
-        showStep ? h('span', { class: 'chip' + (e.status === 'In review' ? ' on' : '') }, e.status) : null),
+        showStep ? h('span', { class: 'chip' + (e.status === 'In review' ? ' on' : '') }, editStatus(e.status)) : null),
       meta ? h('div', { class: 'meta muted' }, meta) : null,
       h('div', { class: 'eb-tags' },
         versionChip(e, v),
@@ -136,10 +147,10 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     const cols = h('div', { class: 'eb-board' });
     for (const s of STEPS) {
       const list = byStep(s);
-      const col = h('section', { class: 'eb-col' + (s === step ? ' on' : ''), 'aria-label': s },
-        h('h3', { id: s === 'In review' ? 'sec-review' : undefined }, s, h('em', {}, String(list.length))),
+      const col = h('section', { class: 'eb-col' + (s === step ? ' on' : ''), 'aria-label': editStatus(s) },
+        h('h3', { id: s === 'In review' ? 'sec-review' : undefined }, editStatus(s), h('em', {}, String(list.length))),
         list.length ? h('div', { class: 'list' }, ...list.map((e) => card(e, false))) : empty(s));
-      const tab = h('button', { type: 'button', role: 'tab', 'aria-selected': s === step ? 'true' : 'false' }, s, h('span', { class: 'n' }, String(list.length)));
+      const tab = h('button', { type: 'button', role: 'tab', 'aria-selected': s === step ? 'true' : 'false' }, editStatus(s), h('span', { class: 'n' }, String(list.length)));
       tab.addEventListener('click', () => {
         step = s;
         tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', b === tab ? 'true' : 'false'));

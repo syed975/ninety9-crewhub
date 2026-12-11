@@ -26,6 +26,9 @@ const PATHS: Record<string, string> = {
   resources: 'M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z',
   office: 'M3 7h18v13H3zM8 7V4h8v3M3 12h18M10 12v2h4v-2',
   booking: 'M8 4h8v3H8zM6 5H4v16h16V5h-2M8 12h8M8 16h5',
+  // 0032 tabs: Jobs (a ticket stub), Team / Crew hub (same as Team)
+  jobs: 'M3 7h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4zM14 7v12',
+  teamhub: 'M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20a6 6 0 0 1 12 0M12.5 15.5A6 6 0 0 1 22 20',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   chevron: 'M9 6l6 6-6 6',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',

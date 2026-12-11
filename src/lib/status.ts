@@ -1,0 +1,33 @@
+// Status words, the same on every screen and the same as Notion (Structure.md):
+//   Shoots:  Inquiry → Booked → Confirmed → Done
+//   Edits:   To do → In progress → In review → Delivered
+//   Tickets: Open → Taken → Done
+// Display only. The stored values don't change (shoots.status, edits.status, tickets.status).
+
+/** Shoot: tentative (Notion Tentative, quoted) = Inquiry; scheduled = Booked, or Confirmed once
+ *  someone is on it (pass crewed when the screen knows); done = Done. */
+export function shootStatus(status: string | null | undefined, crewed = false): string {
+  switch (status) {
+    case 'tentative': return 'Inquiry';
+    case 'scheduled': return crewed ? 'Confirmed' : 'Booked';
+    case 'done': return 'Done';
+    case 'cancelled': return 'Cancelled';
+    default: return status || 'Booked';
+  }
+}
+
+/** Edit: "Not started" reads as To do; the other steps keep their names. */
+export function editStatus(status: string | null | undefined): string {
+  return status === 'Not started' ? 'To do' : status || 'To do';
+}
+
+/** Ticket (one job part): grabbed or in progress = Taken. */
+export function ticketStatus(status: string | null | undefined): string {
+  switch (status) {
+    case 'open': return 'Open';
+    case 'grabbed': case 'in_progress': return 'Taken';
+    case 'done': return 'Done';
+    case 'cancelled': return 'Cancelled';
+    default: return status || 'Open';
+  }
+}

@@ -66,9 +66,11 @@ function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: st
     h('button', {
       type: 'button', class: withEdit || j.parts.length === 1 ? 'btn primary' : 'btn',
       onclick: (async (ev: Event) => {
-        (ev.currentTarget as HTMLButtonElement).disabled = true;
+        const btn = ev.currentTarget as HTMLButtonElement; // currentTarget is null after the await
+        btn.disabled = true;
         const err = await grabTicket(t.id, withEdit);
-        if (err) { msg.className = 'msg err'; msg.textContent = err; (ev.currentTarget as HTMLButtonElement).disabled = false; return; }
+        // e.g. "Clashes with <shoot>": the server refuses a grab that overlaps one of my shoots (0032).
+        if (err) { msg.className = 'msg err'; msg.textContent = err; btn.disabled = false; return; }
         onDone(`Got it: ${j.title}`);
       }) as EventListener,
     }, label);

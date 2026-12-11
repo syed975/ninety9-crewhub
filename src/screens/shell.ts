@@ -1,4 +1,4 @@
-// Signed-in app frame. Phone: top bar + bottom tab bar (4 tabs + More sheet). Laptop
+// Signed-in app frame. Phone: top bar + bottom tab bar (4 tabs, no More; the rest is on Me). Laptop
 // (>=900px): left sidebar with every tab. Tabs come from the modules registry
 // (src/modules/index.ts + the `modules` table, 0010; bar slots in config.primary, 0019).
 //
@@ -17,7 +17,7 @@ import { setupScreen } from './setup';
 import { installGuideSeen, installScreen } from './install';
 import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../lib/offline';
 import { pendingClaimCount } from '../lib/claims';
-import { homeTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
+import { homeTab, resolveTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
 import { markRead, unreadCount } from '../lib/notify';
 import { clearShootLink } from '../lib/shootlink';
 import { searchButton } from './search';
@@ -58,7 +58,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const noteId = takeNoteId(); // opened from a push: mark that notification read (0021)
   if (noteId) void markRead([noteId]);
   const link = takeDeepLink();
-  let current = link?.tab ?? savedTab(me.id) ?? '';
+  // Old keys (?tab=shoots) open the tab they moved into (0032).
+  let current = resolveTab(link?.tab ?? savedTab(me.id) ?? '');
 
   // "Edit my info" on Me reopens the setup steps, then comes back to the app.
   const editSetup = async () => {
@@ -71,11 +72,12 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { clearShootLink(); viewing = null; current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); saveTab(me.id, current); closeSheet(); void draw(undefined, section); },
+    go: (key, section) => { clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); saveTab(me.id, current); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },
     openInstall: () => { mount.replaceChildren(installScreen(me, () => { void shell(me, mount); })); },
+    nav: () => nav,
   };
 
   // ------------------------------------------------------------ tabs for this person
@@ -128,17 +130,13 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       h('button', { type: 'button', class: 'avatar', 'aria-label': 'Me', onclick: (() => ctx.go('me')) as EventListener }, initial)));
   const side = h('nav', { class: 'side', 'aria-label': 'Sections' });
   const bar = h('nav', { class: 'tabbar', 'aria-label': 'Sections' });
-  const sheet = h('dialog', { class: 'sheet', 'aria-label': 'More' }) as HTMLDialogElement;
   const ptr = h('div', { class: 'ptr', 'aria-hidden': 'true' });
   const offline = h('p', { class: 'offline', role: 'status', hidden: true });
   const pane = h('div', { class: 'pane', id: 'main' });
   const toastEl = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' });
   const mainCol = h('div', { class: 'main' }, top, offline, ptr, pane);
-  mount.replaceChildren(h('div', { class: 'app' }, side, mainCol, bar, sheet, toastEl));
+  mount.replaceChildren(h('div', { class: 'app' }, side, mainCol, bar, toastEl));
 
-  // Tap outside the sheet (on the dimmed backdrop) closes it.
-  sheet.addEventListener('click', (e) => { if (e.target === sheet) closeSheet(); });
-  function closeSheet(): void { if (sheet.open) sheet.close(); }
 
   // ------------------------------------------------------------ nav + badges
   const badges: Record<string, number> = {};
@@ -151,22 +149,14 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 
   function drawNav(): void {
     drawBell();
-    const rest = nav.more.flatMap((g) => g.tabs);
-    const more = rest.length ? h('button', {
-      type: 'button', class: 'nav-item', 'aria-haspopup': 'dialog', 'aria-current': rest.some(isOn) ? 'page' : false,
-      onclick: (() => sheet.showModal()) as EventListener,
-    }, icon('more'), h('span', { class: 'lbl' }, 'More'), badge(rest.reduce((s, t) => s + (badges[t.key] ?? 0), 0))) : null;
-    bar.replaceChildren(...nav.bar.map(item), ...(more ? [more] : []));
+    // 4 tabs, no More (0032): everything else is on Me (Everything else) and the laptop sidebar.
+    bar.replaceChildren(...nav.bar.map(item));
 
     const group = (name: string, list: Tab[]) => h('div', { class: 'nav-group' }, h('h2', {}, name), ...list.map(item));
     side.replaceChildren(
       h('div', { class: 'brand side-brand' }, brandMark(), h('span', {}, 'Slate')),
       h('div', { class: 'nav-group' }, ...nav.bar.map(item)),
       ...nav.more.map((g) => group(g.group, g.tabs)));
-    sheet.replaceChildren(h('div', { class: 'sheet-body' },
-      h('div', { class: 'grip', 'aria-hidden': 'true' }),
-      ...nav.more.map((g) => group(g.group, g.tabs)),
-      h('button', { type: 'button', class: 'btn mt10', onclick: closeSheet as EventListener }, 'Close')));
   }
 
   // Owner: name claims + open requests on Crew hub.
@@ -271,7 +261,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   let pulled = 0;
   const PULL = 70;
   mainCol.addEventListener('touchstart', (e) => {
-    startY = window.scrollY <= 0 && !sheet.open ? e.touches[0].clientY : -1;
+    startY = window.scrollY <= 0 ? e.touches[0].clientY : -1;
     pulled = 0;
   }, { passive: true });
   mainCol.addEventListener('touchmove', (e) => {

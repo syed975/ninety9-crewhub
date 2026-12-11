@@ -64,6 +64,8 @@ const READ_ONLY_RPCS = {
   gear_shoots: {},
   // 0030 Home: one jsonb for the caller; null without a signed-in person
   home_dashboard: {},
+  // 0032 hubs: counts for the caller; null without a signed-in person
+  hub_counts: {},
 };
 
 // ---------- scanner ----------

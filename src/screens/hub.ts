@@ -10,6 +10,7 @@ import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { longDay, myOffers, partName, respondOffer, type MyOffer } from '../lib/shoots';
 import { openShoot } from '../lib/shootlink';
+import { onboardingCard } from './onboarding';
 import { openTicketsView, partLabel, when } from './tickets';
 import { boardGotIt, boardReceipts, boardSeen, myBoardReads, type Receipt } from '../lib/notify';
 import type { Post } from '../lib/hub';
@@ -19,12 +20,13 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   const lead = me.role !== 'crew';
   const owner = me.role === 'owner';
-  const [board, tickets, team, schedule, people, blocks, offers] = await Promise.all([
-    posts(), listTickets(), teamBoard(), teamSchedule(14), teamList(), hubBlocks(), myOffers(),
+  const [board, tickets, team, schedule, people, blocks, offers, onboard] = await Promise.all([
+    posts(), listTickets(), teamBoard(), teamSchedule(14), teamList(), hubBlocks(), myOffers(), onboardingCard(ctx),
   ]);
   const block = (key: string) => blocks.find((b) => b.key === key);
   const root = h('div', {});
   const toShoot = (id: string) => openShoot(ctx, id, 'hub');
+  if (onboard) root.append(onboard); // new crew: Getting started checklist until it's done (0023)
 
   // Offers from Zuhayr / Huzaifa: Accept grabs it (same path as Grab), Decline frees it.
   if (offers.length) root.append(h('section', { class: 'section offers', id: 'sec-offers' }, h('h2', {}, 'Offered to you'),
@@ -80,8 +82,9 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
       h('span', { class: 'chip on' }, t.person ?? '—'))))
       : h('p', { class: 'empty' }, 'No one has work in the next two weeks.')));
 
-  // The team. Owner and partner can open each person's page (partner: not Zuhayr's).
-  const canOpen = (p: TeamMember) => owner || (me.role === 'partner' && p.role !== 'owner');
+  // The team. Everyone can open a teammate's card; Zuhayr and Huzaifa get the full page
+  // (partner: not Zuhayr's). person.ts decides which.
+  const canOpen = (_p: TeamMember) => true;
   root.append(h('div', { class: 'section' }, h('h2', {}, 'Team'),
     h('div', { class: 'team' }, ...people.map((p) => h('div', { class: 'member' },
       h('div', { class: 'row-line' }, h('b', {}, dot(p.color), ' ', p.name), h('span', { class: 'meta muted' }, roleName(p.role))),

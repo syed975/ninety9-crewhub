@@ -11,6 +11,7 @@ import { allNeeds, editQueue, pinPost, posts, replyNeed, rsvpsFor, type Need } f
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { gearSection } from './gear';
+import { onboardingSection } from './onboarding';
 import { when } from './tickets';
 
 const RSVP: Record<string, string> = { yes: 'Yes', no: 'No', maybe: 'Maybe', here: "I'm here", wrapped: 'Wrapped' };
@@ -19,8 +20,8 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Crew hub is Zuhayr\'s page.');
   const from = new Date(Date.now() - 56 * 864e5).toISOString().slice(0, 10);
-  const [people, needs, tickets, lines, revs, queue, board, claims] = await Promise.all([
-    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12), pendingClaims(),
+  const [people, needs, tickets, lines, revs, queue, board, claims, onboard] = await Promise.all([
+    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12), pendingClaims(), onboardingSection(ctx),
   ]);
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
   const name = (id: string | null) => people.find((p) => p.id === id)?.name ?? 'Unknown';
@@ -88,6 +89,8 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
       fold('Not signed up yet', notSignedUp, (p) => (p.email || p.phone ? 'Invited, not signed in yet' : 'Name not claimed yet')),
       fold('Signed in, setup not done', noSetup, () => 'Setup not done'),
       h('button', { type: 'button', class: 'btn small mt8', onclick: (() => ctx.go('people')) as EventListener }, 'Add or turn off people')),
+
+    onboard,
 
     h('div', { class: 'section' }, h('h3', {}, "Everyone's pages"),
       active.length ? h('div', { class: 'list' }, ...active.map((p) => h('div', { class: 'row' },

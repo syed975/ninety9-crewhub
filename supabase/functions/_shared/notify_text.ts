@@ -1,7 +1,7 @@
 // Notification text helpers (no database, no network) so they can be unit tested.
 import { APP_URL } from './slack.ts';
 
-export type Kind = 'claim' | 'grab' | 'shoot' | 'reply' | 'hours' | 'edit' | 'board' | 'offer' | 'pay';
+export type Kind = 'claim' | 'grab' | 'shoot' | 'reply' | 'hours' | 'edit' | 'board' | 'offer' | 'pay' | 'onboarding';
 
 /**
  * Kinds whose Slack DM is sent from here. grab and shoot already have their own DMs

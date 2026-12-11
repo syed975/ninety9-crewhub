@@ -57,8 +57,12 @@ export async function mountCommand(ctx: Ctx, host: HTMLElement): Promise<void> {
   const chips = () => {
     const lay = ccLayout();
     const nDec = data ? openDecisions(data).length : 0;
-    return h('nav', { class: 'cc-nav', 'aria-label': 'Command sections' }, ...SECTIONS.filter((s) => lay !== 'focus' || s.focus).map((s) =>
-      h('button', { type: 'button', class: 'cc-navb', onclick: (() => jump(s.id)) as EventListener }, s.label, s.id === 'decisions' && nDec ? h('b', {}, String(nDec)) : null)));
+    const navb = (s: { id: string; label: string }) =>
+      h('button', { type: 'button', class: 'cc-navb', onclick: (() => jump(s.id)) as EventListener }, s.label, s.id === 'decisions' && nDec ? h('b', {}, String(nDec)) : null);
+    // Sales desk (0039) is its own screen; its chip sits right after Sales.
+    const desk = h('button', { type: 'button', class: 'cc-navb', onclick: (() => ctx.go('salesdesk')) as EventListener }, 'Sales desk');
+    return h('nav', { class: 'cc-nav', 'aria-label': 'Command sections' }, ...SECTIONS.filter((s) => lay !== 'focus' || s.focus).flatMap((s) =>
+      (s.id === 'sales' ? [navb(s), desk] : s.id === 'crew' && lay === 'focus' ? [navb(s), desk] : [navb(s)])));
   };
 
   const jump = (id: string) => {

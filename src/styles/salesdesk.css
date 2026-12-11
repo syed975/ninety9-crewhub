@@ -1,0 +1,64 @@
+/* Sales desk (0039, src/screens/salesdesk.ts). Slate tokens only. Phone first; agent cards go
+   two or three across on a laptop. Status is a word plus a color (.chip.ok/.wn/.dg/.in). */
+
+.salesdesk { display: grid; gap: 4px; min-width: 0; }
+.sd-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.sd-head h2 { margin-bottom: 0; }
+.sd-head .meta { margin: 0 0 10px; }
+
+.sd-groups { display: grid; gap: 18px; }
+.sd-ghead { display: flex; align-items: center; gap: 10px; }
+.sd-ghead h3 { margin: 4px 0 8px; }
+.sd-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sd-lead {
+  display: grid; gap: 6px; min-width: 0; padding: 12px 14px;
+  border: var(--border-w, 1px) solid var(--border); border-radius: var(--r-card); background: var(--surface);
+}
+.sd-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.sd-top .grow { flex: 1; }
+.sd-nm { color: var(--text); font: 700 16px/1.3 var(--font-body); overflow-wrap: anywhere; }
+a.sd-nm { text-decoration: underline; text-decoration-color: var(--text3); text-underline-offset: 3px; }
+.sd-move, .sd-body { margin: 0; color: var(--text); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.sd-body { white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.sd-lead .meta { margin: 0; }
+.salesdesk .late { color: var(--danger); font-weight: 600; }
+.sd-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sd-acts .btn { min-height: var(--touch-min); }
+.sd-addrow { margin-bottom: 12px; }
+
+/* Agents */
+.sd-agents { display: grid; gap: 12px; }
+.sd-agent {
+  display: grid; gap: 8px; min-width: 0; padding: 14px;
+  border: var(--border-w, 1px) solid var(--border); border-radius: var(--r-card); background: var(--surface);
+}
+.sd-agent.off { opacity: .6; }
+.sd-agent .meta { margin: 0; }
+.sd-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.sd-stats div { display: grid; gap: 2px; padding: 8px; border-radius: var(--r-control, 10px); background: var(--surface2); }
+.sd-stats dt { color: var(--text2); font-size: 11px; line-height: 1.2; }
+.sd-stats dd { margin: 0; color: var(--text); font: 700 18px/1.1 var(--font-display); }
+.sd-log { color: var(--text2); font-size: 13px; }
+.sd-hand { margin: 0; padding-left: 18px; color: var(--text); font-size: 13px; display: grid; gap: 2px; }
+.sd-cmd { display: grid; gap: 8px; }
+.sd-cmd textarea { width: 100%; font-size: 16px; min-height: 64px; }
+.sd-push { border-color: var(--accent); color: var(--accent-text); }
+
+/* Sheets */
+.sd-sheet .sheet-body { padding: 6px 16px calc(18px + env(safe-area-inset-bottom)); }
+.sd-sheet .btn { width: 100%; min-height: var(--touch-min); }
+.sd-sheet { max-height: 92vh; overflow-y: auto; }
+.sd-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sd-field .klbl { margin: 0; }
+.sd-field input, .sd-field select, .sd-field textarea { width: 100%; font-size: 16px; min-height: 44px; }
+.sd-field .field-hint { color: var(--text2); font-size: 12px; }
+.sd-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }
+.sd-crew { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; }
+.sd-sheet .cbx { min-height: 44px; }
+
+@media (max-width: 380px) { .sd-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 900px) {
+  .sd-agents { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }
+  .sd-rows { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); align-items: start; }
+  .sd-sheet { max-width: 520px; margin: auto; border: 1px solid var(--control-border); border-radius: var(--r-card); }
+}

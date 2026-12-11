@@ -1,0 +1,333 @@
+// Sales desk (0039, owner only): Zuhayr runs the sales and research agents from Slate.
+//
+// Tabs: Warming (live convos by agent), Finalize (deals → a Notion Shoot → open tickets),
+// Agents (one card per agent: open handoffs, last log, a command box, Outreach now) and Log
+// (the last 50 commands). Every tab is drawn from sales_agents, so a new agent (Agents → Add)
+// shows up everywhere with no code change.
+//
+// Nothing here talks to an agent directly. A command is a row; brain-sync writes it into the
+// brain as a handoff note to that agent, which acts on it at its own next run. Agents'
+// scheduled tasks are never edited, fired or moved from here.
+import '../styles/salesdesk.css';
+import { h } from '../lib/dom';
+import {
+  fetchSalesDesk, finalizeLead, finalStatus, retryFinalize, saveAgent, sendCommand, whenText,
+  type AgentKind, type CmdKind, type SalesDesk, type SdAgent, type SdLead,
+} from '../lib/salesdesk';
+import { toast } from '../lib/undo';
+import { ago, dayShort } from '../lib/when';
+import type { Ctx } from '../modules/types';
+
+type Tab = 'warming' | 'finalize' | 'agents' | 'log';
+let tab: Tab = 'warming';
+
+const OUTREACH = 'Zuhayr asked for an outreach push now: do your outreach step first this run, max volume within your daily caps and Rules.md';
+const RESEARCH = 'Zuhayr asked for a research round now: do your research step first this run, max volume within your daily caps and Rules.md';
+const KIND_LABEL: Record<AgentKind, string> = { sales: 'Sales', research: 'Research', desk: 'Deals desk' };
+const CMD_STATUS: Record<string, [string, string]> = { queued: ['Queued', 'wn'], exported: ['In the brain', 'in'], done: ['Done', 'ok'] };
+
+const usd = (n: number | null | undefined) => (n == null ? '—' : '$' + Math.round(n).toLocaleString('en-US'));
+const link = (name: string, url: string | null) => (url && /^https:\/\//.test(url)
+  ? h('a', { class: 'sd-nm', href: url, target: '_blank', rel: 'noopener' }, name) : h('b', { class: 'sd-nm' }, name));
+const btn = (label: string, on: () => void, cls = 'btn small') => h('button', { type: 'button', class: cls, onclick: on as EventListener }, label);
+const desk = (d: SalesDesk) => d.agents.find((a) => a.active && a.kind === 'desk') ?? null;
+
+export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
+  const root = h('div', { class: 'salesdesk' });
+  if (ctx.me.role !== 'owner') { root.append(h('p', { class: 'empty' }, 'Sales desk is for Zuhayr.')); return root; }
+  let data: SalesDesk | null = null;
+
+  const draw = () => {
+    if (!data) {
+      root.replaceChildren(h('h2', {}, 'Sales desk'), h('p', { class: 'empty' }, 'Sales desk didn\'t load.'), btn('Try again', () => void load()));
+      return;
+    }
+    const d = data;
+    const warming = d.leads.filter((l) => l.warming);
+    const fin = d.leads.filter((l) => l.finalize);
+    const segs: [Tab, string, number | null][] = [['warming', 'Warming', warming.length], ['finalize', 'Finalize', fin.length],
+      ['agents', 'Agents', d.agents.filter((a) => a.active).length], ['log', 'Log', null]];
+    const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sales desk' }, ...segs.map(([k, label, n]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: (() => { tab = k; draw(); }) as EventListener },
+        label, n != null ? h('span', { class: 'n' }, String(n)) : null)));
+    const env: Env = { d, reload: load };
+    const body = tab === 'warming' ? warmingTab(env, warming) : tab === 'finalize' ? finalizeTab(env, fin)
+      : tab === 'agents' ? agentsTab(env) : logTab(env);
+    const asof = [d.leads_synced_at ? `Leads synced ${ago(d.leads_synced_at).toLowerCase()}` : 'Leads not synced yet',
+      d.brain_at ? `brain ${ago(d.brain_at).toLowerCase()}` : null].filter(Boolean).join(' · ');
+    root.replaceChildren(h('div', { class: 'sd-head' }, h('h2', {}, 'Sales desk'), h('p', { class: 'meta muted' }, asof)), tabs, h('div', { id: 'sec-' + tab }, body));
+  };
+
+  async function load(): Promise<void> {
+    data = await fetchSalesDesk();
+    draw();
+  }
+
+  root.append(h('h2', {}, 'Sales desk'), h('div', { class: 'skel', 'aria-busy': 'true' }, h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' })));
+  await load();
+  return root;
+}
+
+interface Env { d: SalesDesk; reload: () => Promise<void> }
+
+// ---------------------------------------------------------------- Warming
+
+function warmingTab(env: Env, leads: SdLead[]): HTMLElement {
+  const { d } = env;
+  if (!d.leads_synced_at) return h('p', { class: 'empty' }, 'Leads not connected yet. They show here once Notion Leads has synced.');
+  if (!leads.length) return h('p', { class: 'empty' }, 'No warm conversations right now.');
+  const groups = [...d.agents.filter((a) => a.active).map((a) => ({ agent: a as SdAgent | null, rows: leads.filter((l) => l.agent_id === a.id) })),
+    { agent: null, rows: leads.filter((l) => !l.agent_id || !d.agents.some((a) => a.active && a.id === l.agent_id)) }].filter((g) => g.rows.length);
+  return h('div', { class: 'sd-groups' }, ...groups.map((g) => h('section', { class: 'sd-group' },
+    h('div', { class: 'sd-ghead' }, h('h3', {}, g.agent?.name ?? 'Unassigned'), h('span', { class: 'chip' }, `${g.rows.length} warm`)),
+    h('ul', { class: 'sd-rows' }, ...g.rows.map((l) => warmRow(env, l, g.agent))))));
+}
+
+function warmRow(env: Env, l: SdLead, agent: SdAgent | null): HTMLElement {
+  const late = !!l.follow_up && l.follow_up < env.d.today;
+  const heat = l.stage != null ? `Heat ${l.stage}` : null;
+  return h('li', { class: 'sd-lead' },
+    h('div', { class: 'sd-top' }, link(l.business, l.url), heat ? h('span', { class: 'chip ' + ((l.stage ?? 0) >= 8 ? 'dg' : (l.stage ?? 0) >= 6 ? 'wn' : 'in') }, heat) : null,
+      l.status ? h('span', { class: 'chip' }, l.status) : null),
+    h('p', { class: 'sd-move' }, l.next_move ? `Next: ${l.next_move}` : 'No next move set'),
+    h('p', { class: 'meta' }, h('span', { class: late ? 'late' : '' }, l.follow_up ? (late ? 'Follow-up late · ' : 'Follow up ') + dayShort(l.follow_up) : 'No follow-up set'),
+      l.source ? ` · ${l.source}` : '', l.value ? ` · ${usd(l.value)}` : ''),
+    h('div', { class: 'sd-acts' },
+      btn(agent ? `Tell ${agent.name}…` : 'Tell an agent…', () => commandSheet(env, { agent, lead: l })),
+      btn('Hand to another agent', () => handSheet(env, l, agent)),
+      btn('Mark lost', () => lostSheet(env, l))));
+}
+
+// ---------------------------------------------------------------- Finalize
+
+function finalizeTab(env: Env, leads: SdLead[]): HTMLElement {
+  const { d } = env;
+  const recent = d.finals.filter((f) => f.status !== 'done' || (f.done_at && Date.now() - Date.parse(f.done_at) < 3 * 864e5));
+  const recentEl = recent.length ? h('section', { class: 'section' }, h('h3', {}, 'Finalized'), h('ul', { class: 'sd-rows' }, ...recent.map((f) => {
+    const st: Record<string, [string, string]> = { queued: ['Sending', 'wn'], working: ['Creating Shoot', 'wn'], done: ['Shoot created', 'ok'], error: ['Didn\'t go through', 'dg'] };
+    return h('li', { class: 'sd-lead' },
+      h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, f.business), h('span', { class: 'chip ' + st[f.status][1] }, st[f.status][0])),
+      h('p', { class: 'meta' }, [f.service, dayShort(f.day) + (f.start ? ' ' + f.start : ''), f.place, usd(f.price)].filter(Boolean).join(' · ')),
+      f.status === 'error' ? h('p', { class: 'msg err' }, f.error ?? 'Unknown error') : null,
+      h('div', { class: 'sd-acts' },
+        f.shoot_url && /^https:\/\//.test(f.shoot_url) ? h('a', { class: 'btn small', href: f.shoot_url, target: '_blank', rel: 'noopener' }, 'Open Shoot') : null,
+        f.status === 'error' ? btn('Try again', async () => { const e = await retryFinalize(f.id); toast(e ?? 'Trying again.'); await env.reload(); }) : null));
+  }))) : null;
+  if (!d.leads_synced_at) return h('div', {}, recentEl, h('p', { class: 'empty' }, 'Leads not connected yet.'));
+  return h('div', {}, recentEl, h('section', { class: 'section' }, h('h3', {}, 'Ready to finalize'),
+    leads.length ? h('ul', { class: 'sd-rows' }, ...leads.map((l) => h('li', { class: 'sd-lead' },
+      h('div', { class: 'sd-top' }, link(l.business, l.url), h('span', { class: 'chip ' + (/Yes|Approved|Signed|Deposit|Booked/.test(l.deal_stage ?? '') ? 'ok' : 'in') }, l.deal_stage ?? '')),
+      h('p', { class: 'meta' }, [l.value ? usd(l.value) : 'No price yet', l.deal_date ? 'event ' + dayShort(l.deal_date) : 'no date yet', l.owner_chat].filter(Boolean).join(' · ')),
+      l.next_move ? h('p', { class: 'sd-move' }, `Next: ${l.next_move}`) : null,
+      h('div', { class: 'sd-acts' }, btn('Finalize', () => finalizeSheet(env, l), 'btn small primary')))))
+      : h('p', { class: 'empty' }, 'No deals waiting. Deals show here once Deal Desk moves a lead to Warm or later.')));
+}
+
+// ---------------------------------------------------------------- Agents
+
+function agentsTab(env: Env): HTMLElement {
+  const { d } = env;
+  const cards = d.agents.map((a) => {
+    const hand = d.handoffs.filter((x) => x.to.toLowerCase() === a.name.toLowerCase());
+    const pending = d.commands.filter((c) => c.agent_id === a.id && c.status !== 'done');
+    const chat = d.chats.find((c) => c.role.toLowerCase() === a.name.toLowerCase());
+    const warm = d.leads.filter((l) => l.warming && l.agent_id === a.id).length;
+    const box = h('textarea', { rows: '2', maxlength: '2000', placeholder: `Tell ${a.name} what to do`, 'aria-label': `Command for ${a.name}` }) as HTMLTextAreaElement;
+    const send = btn('Send', async () => {
+      if (!box.value.trim()) { toast('Write what the agent should do.'); return; }
+      (send as HTMLButtonElement).disabled = true;
+      const e = await sendCommand(a.name, 'command', box.value);
+      (send as HTMLButtonElement).disabled = false;
+      if (e) { toast(e); return; }
+      box.value = '';
+      toast(whenText(d, a.name));
+      await env.reload();
+    }, 'btn small primary');
+    const push = a.kind !== 'desk' && a.active ? btn(a.kind === 'research' ? 'Research round now' : 'Outreach now', async () => {
+      const e = await sendCommand(a.name, 'outreach', a.kind === 'research' ? RESEARCH : OUTREACH, null, true);
+      toast(e ?? whenText(d, a.name));
+      if (!e) await env.reload();
+    }, 'btn small sd-push') : null;
+    return h('section', { class: 'sd-agent' + (a.active ? '' : ' off') },
+      h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, a.name), h('span', { class: 'chip ' + (a.kind === 'desk' ? 'ok' : a.kind === 'research' ? 'in' : 'on') }, KIND_LABEL[a.kind]),
+        a.active ? null : h('span', { class: 'chip' }, 'Off'), h('span', { class: 'grow' }), btn('Edit', () => agentSheet(env, a))),
+      h('p', { class: 'meta muted' }, [a.channel, a.match.length ? 'matches ' + a.match.join(', ') : 'no Owner chat match'].filter(Boolean).join(' · ')),
+      h('dl', { class: 'sd-stats' },
+        h('div', {}, h('dt', {}, 'Open handoffs'), h('dd', {}, d.brain_at ? String(hand.length) : '—')),
+        h('div', {}, h('dt', {}, 'From Slate, open'), h('dd', {}, String(pending.length))),
+        h('div', {}, h('dt', {}, 'Warm leads'), h('dd', {}, String(warm))),
+        h('div', {}, h('dt', {}, 'Last log'), h('dd', {}, chat?.last_at ? ago(chat.last_at) : '—'))),
+      chat?.last_line ? h('p', { class: 'meta sd-log' }, chat.last_line) : null,
+      hand.length ? h('ul', { class: 'sd-hand' }, ...hand.slice(0, 3).map((x) => h('li', { class: x.overdue ? 'late' : '' }, x.title, x.due ? ` · due ${dayShort(x.due)}` : ''))) : null,
+      a.active ? h('div', { class: 'sd-cmd' }, box, h('div', { class: 'sd-acts' }, send, push)) : null);
+  });
+  return h('div', {}, h('div', { class: 'sd-acts sd-addrow' }, btn('Add agent', () => agentSheet(env, null))),
+    cards.length ? h('div', { class: 'sd-agents' }, ...cards) : h('p', { class: 'empty' }, 'No agents yet. Add one.'),
+    h('p', { class: 'meta muted' }, 'Commands go into the brain as a handoff note to the agent. It acts on it at its next run and marks it done there.'));
+}
+
+// ---------------------------------------------------------------- Log
+
+function logTab(env: Env): HTMLElement {
+  const rows = env.d.commands;
+  if (!rows.length) return h('p', { class: 'empty' }, 'No commands sent yet.');
+  return h('ul', { class: 'sd-rows sd-log-list' }, ...rows.map((c) => h('li', { class: 'sd-lead' },
+    h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, c.agent), h('span', { class: 'chip' }, c.kind === 'command' ? 'Command' : c.kind === 'outreach' ? 'Outreach' : 'Finalize'),
+      c.urgent ? h('span', { class: 'chip dg' }, 'Urgent') : null, h('span', { class: 'chip ' + CMD_STATUS[c.status][1] }, CMD_STATUS[c.status][0])),
+    h('p', { class: 'sd-body' }, c.body),
+    h('p', { class: 'meta muted' }, [ago(c.created_at), c.lead, c.done_at ? 'done ' + ago(c.done_at).toLowerCase() : c.exported_at ? 'in the brain ' + ago(c.exported_at).toLowerCase() : null].filter(Boolean).join(' · ')))));
+}
+
+// ---------------------------------------------------------------- sheets
+
+/** A bottom sheet with a title, fields and a primary button. Returns close(). */
+function sheet(title: string, fields: (HTMLElement | null)[], primary: string, onSave: (msg: HTMLElement, save: HTMLButtonElement) => Promise<boolean>): void {
+  const msg = h('p', { class: 'msg', role: 'alert' });
+  const save = h('button', { type: 'button', class: 'btn primary big' }, primary) as HTMLButtonElement;
+  const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel') as HTMLButtonElement;
+  const dlg = h('dialog', { class: 'sheet sd-sheet', 'aria-label': title },
+    h('div', { class: 'sheet-body' }, h('div', { class: 'grip', 'aria-hidden': 'true' }), h('p', { class: 'ask-q' }, title),
+      h('div', { class: 'stack' }, ...fields), msg, h('div', { class: 'stack mt10' }, save, cancel))) as HTMLDialogElement;
+  save.onclick = async () => {
+    save.disabled = true;
+    msg.className = 'msg';
+    msg.textContent = '';
+    const done = await onSave(msg, save);
+    if (done) dlg.close(); else save.disabled = false;
+  };
+  cancel.onclick = () => dlg.close();
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+const fld = (label: string, el: HTMLElement, hint?: string) => h('label', { class: 'sd-field' }, h('span', { class: 'klbl' }, label), hint ? h('span', { class: 'field-hint' }, hint) : null, el);
+const err = (msg: HTMLElement, text: string) => { msg.className = 'msg err'; msg.textContent = text; return false; };
+const agentPick = (d: SalesDesk, sel: SdAgent | null, filter: (a: SdAgent) => boolean = () => true) =>
+  h('select', {}, ...d.agents.filter((a) => a.active && filter(a)).map((a) => { const o = h('option', { value: a.name }, a.name) as HTMLOptionElement; o.selected = a.id === sel?.id; return o; })) as HTMLSelectElement;
+
+function commandSheet(env: Env, o: { agent: SdAgent | null; lead?: SdLead; kind?: CmdKind; body?: string }): void {
+  const pick = agentPick(env.d, o.agent);
+  const body = h('textarea', { rows: '5', maxlength: '2000', placeholder: 'What should the agent do' }) as HTMLTextAreaElement;
+  body.value = o.body ?? (o.lead ? `${o.lead.business}: ` : '');
+  const urgent = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  sheet(o.lead ? `Tell an agent about ${o.lead.business}` : 'Tell an agent', [
+    fld('Agent', pick), fld('Command', body), h('label', { class: 'cbx' }, urgent, 'Urgent: do it first on the next run'),
+    h('p', { class: 'meta muted' }, 'It goes into the brain as a handoff note to this agent.'),
+  ], 'Send', async (msg) => {
+    if (!body.value.trim()) return err(msg, 'Write what the agent should do.');
+    const e = await sendCommand(pick.value, o.kind ?? 'command', body.value, o.lead?.id ?? null, urgent.checked);
+    if (e) return err(msg, e);
+    toast(whenText(env.d, pick.value));
+    void env.reload();
+    return true;
+  });
+  body.focus();
+}
+
+function handSheet(env: Env, l: SdLead, from: SdAgent | null): void {
+  const dd = desk(env.d);
+  if (!dd) { toast('Add a Deals desk agent first (Agents → Add agent).'); return; }
+  const to = agentPick(env.d, null, (a) => a.kind === 'sales' && a.id !== from?.id);
+  const note = h('textarea', { rows: '3', maxlength: '600', placeholder: 'Why, or what to say first (optional)' }) as HTMLTextAreaElement;
+  sheet(`Hand ${l.business} to another agent`, [fld('New owner', to), fld('Note', note),
+    h('p', { class: 'meta muted' }, `${dd.name} sets Owner chat in Notion and passes the thread on.`)], 'Send to ' + dd.name, async (msg) => {
+    if (!to.value) return err(msg, 'Pick an agent.');
+    const text = `Move ${l.business} to ${to.value}: set Owner chat to ${to.value} in Notion (was ${l.owner_chat || 'empty'}) and hand them the thread with the last message and the price quoted.` +
+      (note.value.trim() ? ` Zuhayr's note: ${note.value.trim()}` : '');
+    const e = await sendCommand(dd.name, 'command', text, l.id);
+    if (e) return err(msg, e);
+    toast(whenText(env.d, dd.name));
+    void env.reload();
+    return true;
+  });
+}
+
+function lostSheet(env: Env, l: SdLead): void {
+  const dd = desk(env.d);
+  if (!dd) { toast('Add a Deals desk agent first (Agents → Add agent).'); return; }
+  const why = h('input', { type: 'text', maxlength: '300', placeholder: 'Went quiet, chose someone else…' }) as HTMLInputElement;
+  sheet(`Mark ${l.business} lost`, [fld('Reason', why), h('p', { class: 'meta muted' }, `${dd.name} sets Status and Deal stage to Lost in Notion. Nothing changes until it runs.`)],
+    'Send to ' + dd.name, async (msg) => {
+      const text = `Zuhayr marked ${l.business} lost in Slate. Set Status Lost and Deal stage Lost, append a line to Notes, stop follow-ups, and tell ${l.owner_chat || 'the owner chat'}.` +
+        (why.value.trim() ? ` Reason: ${why.value.trim()}` : '');
+      const e = await sendCommand(dd.name, 'command', text, l.id);
+      if (e) return err(msg, e);
+      toast(whenText(env.d, dd.name));
+      void env.reload();
+      return true;
+    });
+}
+
+function agentSheet(env: Env, a: SdAgent | null): void {
+  const name = h('input', { type: 'text', maxlength: '60', placeholder: 'Same name the agent uses in handoffs' }) as HTMLInputElement;
+  const kind = h('select', {}, ...(['sales', 'research', 'desk'] as AgentKind[]).map((k) => { const o = h('option', { value: k }, KIND_LABEL[k]) as HTMLOptionElement; o.selected = (a?.kind ?? 'sales') === k; return o; })) as HTMLSelectElement;
+  const channel = h('input', { type: 'text', maxlength: '80', placeholder: 'Email, Instagram, Nextdoor…' }) as HTMLInputElement;
+  const match = h('input', { type: 'text', maxlength: '300', placeholder: 'Instagram Closer, Instagram' }) as HTMLInputElement;
+  const sort = h('input', { type: 'number', min: '0', max: '9999', step: '1' }) as HTMLInputElement;
+  const active = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  name.value = a?.name ?? ''; channel.value = a?.channel ?? ''; match.value = (a?.match ?? []).join(', ');
+  sort.value = String(a?.sort ?? (Math.max(0, ...env.d.agents.map((x) => x.sort)) + 10)); active.checked = a?.active ?? true;
+  sheet(a ? `Edit ${a.name}` : 'Add agent', [
+    fld('Name', name, 'Must match the "to:" name in its handoffs'), fld('Kind', kind), fld('Channel', channel),
+    fld('Owner chat match', match, 'Comma separated. Leads whose Owner chat contains one of these are this agent\'s.'),
+    fld('Order', sort), h('label', { class: 'cbx' }, active, 'On'),
+  ], 'Save', async (msg) => {
+    const e = await saveAgent({ id: a?.id ?? null, name: name.value.trim(), kind: kind.value as AgentKind, channel: channel.value,
+      match: match.value.split(',').map((s) => s.trim()).filter(Boolean), active: active.checked, sort: Number(sort.value) || 100 });
+    if (e) return err(msg, e);
+    toast(a ? 'Saved.' : `${name.value.trim()} added.`);
+    void env.reload();
+    return true;
+  });
+  name.focus();
+}
+
+function finalizeSheet(env: Env, l: SdLead): void {
+  const { d } = env;
+  const date = h('input', { type: 'date', min: d.today }) as HTMLInputElement;
+  date.value = l.deal_date && l.deal_date >= d.today ? l.deal_date : '';
+  const start = h('input', { type: 'time', step: '900' }) as HTMLInputElement;
+  const hours = h('input', { type: 'number', min: '0.5', max: '24', step: '0.5' }) as HTMLInputElement;
+  hours.value = '2';
+  const place = h('input', { type: 'text', maxlength: '300', placeholder: 'Address or venue' }) as HTMLInputElement;
+  const type = h('select', {}, ...d.types.map((t) => h('option', { value: t }, t))) as HTMLSelectElement;
+  const open = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
+  const crewBoxes = d.crew.map((n) => h('input', { type: 'checkbox', value: n }) as HTMLInputElement);
+  const crewList = h('div', { class: 'sd-crew', hidden: true }, ...crewBoxes.map((b) => h('label', { class: 'cbx' }, b, b.value)));
+  open.onchange = () => { crewList.hidden = open.checked; };
+  const price = h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' }) as HTMLInputElement;
+  price.value = l.value ? String(l.value) : '';
+  const deposit = h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' }) as HTMLInputElement;
+  deposit.value = l.deposit != null ? String(l.deposit) : l.value ? String(Math.round(l.value / 2)) : '';
+  const note = h('textarea', { rows: '2', maxlength: '1000', placeholder: 'Parking, contact on the day… (goes on the Shoot)' }) as HTMLTextAreaElement;
+  sheet(`Finalize ${l.business}`, [
+    h('div', { class: 'sd-two' }, fld('Date', date), fld('Start', start)),
+    h('div', { class: 'sd-two' }, fld('Hours', hours), fld('Type', type)),
+    fld('Place', place),
+    h('label', { class: 'cbx' }, open, 'No crew yet: open tickets'), crewList,
+    h('div', { class: 'sd-two' }, fld('Price', price, 'Zuhayr only'), fld('Deposit', deposit)),
+    fld('Note', note),
+    h('p', { class: 'meta muted' }, `Creates the Notion Shoot (no price on it), marks the lead Won, and sends ${desk(d)?.name ?? 'Deal Desk'} the deal to confirm in writing, contract and deposit.`),
+  ], 'Finalize', async (msg, save) => {
+    if (!date.value) return err(msg, 'Pick a date.');
+    if (!(Number(hours.value) > 0)) return err(msg, 'Enter the hours.');
+    if (price.value === '' || Number(price.value) < 0) return err(msg, 'Enter the price.');
+    const crew = open.checked ? [] : crewBoxes.filter((b) => b.checked).map((b) => b.value);
+    if (!open.checked && !crew.length) return err(msg, 'Pick crew, or tick open tickets.');
+    const r = await finalizeLead({ lead: l.id, day: date.value, start_time: start.value || null, hours: Number(hours.value), place: place.value.trim(),
+      service: type.value, crew, price: Number(price.value), deposit: Number(deposit.value || 0), note: note.value.trim() });
+    if (r.error) return err(msg, r.error);
+    // Wait for the sales-desk function (it runs in a few seconds), up to ~30 s.
+    save.textContent = 'Creating the Shoot…';
+    for (let i = 0; i < 15; i++) {
+      await new Promise((res) => setTimeout(res, 2000));
+      const s = await finalStatus(r.id!);
+      if (s?.status === 'done') { toast('Shoot created · tickets open in about 5 min'); void env.reload(); return true; }
+      if (s?.status === 'error') { void env.reload(); save.textContent = 'Finalize'; return err(msg, `Didn't go through: ${s.error ?? 'unknown error'}. Try again from Finalize.`); }
+    }
+    toast('Queued. The Shoot is made when the sales-desk function runs.');
+    void env.reload();
+    return true;
+  });
+}

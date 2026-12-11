@@ -39,3 +39,7 @@ verify_jwt = false
 # mega-folders is started by mega_kick() / mega_queue() (0035) through pg_net with x-cron-secret.
 [functions.mega-folders]
 verify_jwt = false
+
+# sales-desk is started by sales_desk_kick() (0039) through pg_net with x-cron-secret.
+[functions.sales-desk]
+verify_jwt = false

@@ -3823,5 +3823,142 @@ exception when insufficient_privilege then
 end $$;
 reset role;
 
+-- ---------------------------------------------------------------- 39. Sales desk (0039)
+-- sales_agents, agent_commands and sales_finalizations are owner only (client prices): crew and
+-- the partner (even with partner_money on) read nothing and can't call the writes; sales_desk()
+-- is null for them; anon can't touch any of it. The owner's writes work and validate.
+-- Own rows by fixed id (rolled back).
+reset role;
+insert into public.leads_mirror (notion_id, business, stage, status, warm, job_value, deal_stage, owner_chat, deal_date) values
+  ('rls-lead-39', 'RLS Desk Co', 9, 'Interested', true, 800, 'Yes', 'Email Manager', public.central_today() + 7)
+on conflict (notion_id) do nothing;
+insert into public.sales_agents (id, name, kind, channel, owner_chat_match, sort) values
+  ('00000000-0000-0000-0000-0000000039a1', 'RLS Agent 39', 'sales', 'RLS', '{RLS Agent 39}', 999)
+on conflict (id) do nothing;
+insert into public.agent_commands (id, agent_id, kind, body, lead_notion_id) values
+  ('00000000-0000-0000-0000-0000000039c1', '00000000-0000-0000-0000-0000000039a1', 'command', 'RLS command 39', 'rls-lead-39')
+on conflict (id) do nothing;
+insert into public.sales_finalizations (id, lead_notion_id, business, day, hours, price, deposit) values
+  ('00000000-0000-0000-0000-0000000039f1', 'rls-lead-39', 'RLS Desk Co', public.central_today() + 7, 2, 800, 400)
+on conflict (id) do nothing;
+
+-- Crew A, then the partner with partner_money off and on: nothing.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.sales_desk() is not null then raise exception 'FAIL: crew gets sales_desk()'; end if;
+  if exists (select 1 from public.sales_agents where id = '00000000-0000-0000-0000-0000000039a1') then raise exception 'FAIL: crew reads sales_agents'; end if;
+  if exists (select 1 from public.agent_commands where id = '00000000-0000-0000-0000-0000000039c1') then raise exception 'FAIL: crew reads agent_commands'; end if;
+  if exists (select 1 from public.sales_finalizations where id = '00000000-0000-0000-0000-0000000039f1') then raise exception 'FAIL: crew reads sales_finalizations'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', 'x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'RLS Crew Agent', 'sales', null, '{}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize_retry('00000000-0000-0000-0000-0000000039f1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.sales_finalize_claim()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.agent_commands (agent_id, kind, body) values ('00000000-0000-0000-0000-0000000039a1', 'command', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.sales_agents set active = false$q$, 'permission denied');
+end $$;
+reset role;
+do $$
+declare pm boolean;
+begin
+  foreach pm in array array[false, true] loop
+    update public.settings set partner_money = pm where id = 1;
+    set local role authenticated;
+    perform set_config('request.jwt.claims',
+      '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+    if public.sales_desk() is not null then raise exception 'FAIL: partner gets sales_desk() (partner_money %)', pm; end if;
+    if exists (select 1 from public.sales_agents) or exists (select 1 from public.agent_commands) or exists (select 1 from public.sales_finalizations) then
+      raise exception 'FAIL: partner reads a Sales desk table (partner_money %)', pm; end if;
+    perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'outreach', 'x', null, true)$q$, 'OWNER_ONLY');
+    perform pg_temp.rls_expect($q$select public.cc_sales_agent_save('00000000-0000-0000-0000-0000000039a1', 'RLS Agent 39', 'sales', null, '{}', false)$q$, 'OWNER_ONLY');
+    perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'OWNER_ONLY');
+    perform pg_temp.rls_expect($q$select * from public.sales_finalize_claim()$q$, 'permission denied');
+    reset role;
+  end loop;
+  update public.settings set partner_money = false where id = 1;
+end $$;
+reset role;
+
+-- Owner: reads the screen, sends a command, edits an agent, finalizes once.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  cid uuid;
+  fid uuid;
+begin
+  j := public.sales_desk();
+  if j is null then raise exception 'FAIL: owner gets no sales_desk()'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'agents') a where a ->> 'name' = 'RLS Agent 39') then raise exception 'FAIL: sales_desk agents'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'agents') a where a ->> 'name' = 'Deal Desk' and a ->> 'kind' = 'desk') then raise exception 'FAIL: Deal Desk not seeded'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'leads') l where l ->> 'id' = 'rls-lead-39' and (l ->> 'warming')::boolean
+                   and l ->> 'agent_id' = (select id::text from public.sales_agents where name = 'Email Manager')) then
+    raise exception 'FAIL: sales_desk lead not matched to Email Manager'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'commands') c where c ->> 'id' = '00000000-0000-0000-0000-0000000039c1') then raise exception 'FAIL: sales_desk commands'; end if;
+  cid := public.cc_agent_command('RLS Agent 39', 'outreach', '  Outreach now  ', null, true);
+  if (select body from public.agent_commands where id = cid) <> 'Outreach now' or not (select urgent from public.agent_commands where id = cid) then
+    raise exception 'FAIL: cc_agent_command row'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('No Such Agent', 'command', 'x')$q$, 'NO_AGENT');
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', '   ')$q$, 'EMPTY');
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', 'x', 'rls-no-lead')$q$, 'NOT_FOUND');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'Bad/Name', 'sales', null, '{}')$q$, 'BAD_NAME');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'deal desk', 'desk', null, '{}')$q$, 'NAME_TAKEN');
+  perform public.cc_sales_agent_save('00000000-0000-0000-0000-0000000039a1', 'RLS Agent 39', 'research', 'RLS 2', '{a,b}', false, 5);
+  if (select kind from public.sales_agents where id = '00000000-0000-0000-0000-0000000039a1') <> 'research' then raise exception 'FAIL: agent edit'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Agent 39', 'command', 'x')$q$, 'NO_AGENT'); -- inactive now
+  -- The fixed test row already finalizes rls-lead-39.
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'ALREADY');
+exception when insufficient_privilege then
+  raise exception 'FAIL: owner Sales desk: %', sqlerrm;
+end $$;
+reset role;
+update public.sales_finalizations set status = 'error' where id = '00000000-0000-0000-0000-0000000039f1';
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare fid uuid;
+begin
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 900, null)$q$, 'BAD_DEPOSIT');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '25:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'BAD_TIME');
+  fid := public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'Plano', 'Video', '{}', 800, 400, 'Side door');
+  if (select status from public.sales_finalizations where id = fid) <> 'queued' then raise exception 'FAIL: finalize not queued'; end if;
+  if exists (select 1 from jsonb_array_elements(public.sales_desk() -> 'leads') l where l ->> 'id' = 'rls-lead-39' and (l ->> 'finalize')::boolean) then
+    raise exception 'FAIL: a finalized lead still shows in Finalize'; end if;
+exception when insufficient_privilege then
+  raise exception 'FAIL: owner Sales desk: %', sqlerrm;
+end $$;
+reset role;
+
+-- Service role: claims the queue.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if not exists (select 1 from public.sales_finalize_claim() c where c.lead_notion_id = 'rls-lead-39' and c.status = 'working') then
+    raise exception 'FAIL: sales_finalize_claim'; end if;
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.sales_agents', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.agent_commands', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.sales_finalizations', 'permission denied');
+  perform pg_temp.rls_expect('select public.sales_desk()', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('Deal Desk', 'command', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'X', 'sales', null, '{}')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

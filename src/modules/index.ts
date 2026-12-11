@@ -88,6 +88,8 @@ export const MODULES: Record<string, ModuleDef> = {
   office:   { label: 'Office', roles: ['owner'], sort: 8, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.office()).officeScreen(c) },
   gear:     { label: 'Gear', roles: ALL, sort: 45, group: 'Shoots', load: async (c) => (await S.gear()).gearScreen(c) },
   clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
+  // Sales desk (0039): Zuhayr runs the sales and research agents (Warming, Finalize, Agents, Log).
+  salesdesk: { label: 'Sales desk', roles: ['owner'], sort: 9, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/salesdesk')).salesDeskScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

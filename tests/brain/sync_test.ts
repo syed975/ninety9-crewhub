@@ -9,6 +9,11 @@ import { plan, syncOnce } from '../../scripts/brain-sync-core.mjs';
 const fixture = new URL('./fixture', import.meta.url).pathname;
 const now = new Date('2026-12-10T22:00:00Z');
 
+// 0039 Sales desk: one queued command (fixture row, made-up).
+const CMD: Record<string, unknown> = { id: '00000000-0000-0000-0000-0000000039c1', agent: 'Email Manager', kind: 'outreach', urgent: true, status: 'queued', path: null,
+  created_at: '2026-12-10T21:20:00Z', lead: null, lead_url: null,
+  body: 'Zuhayr asked for an outreach push now: do your outreach step first this run, max volume within your daily caps and Rules.md' };
+
 // A fake Management API: per-project office rows, stored hashes, and a log of every call.
 function fakeDb() {
   const calls: { project: string; sql: string }[] = [];
@@ -24,17 +29,20 @@ function fakeDb() {
     paygot: [{ lead_id: 'lead-1', deal: 'Fixture Dental', pay_status: 'Deposit due', amount: 450, url: 'https://www.notion.so/lead1', marked_at: '2026-12-10T21:10:00Z' }],
     todos: [{ key: 'todo:1', title: 'Pick up the gimbal', created_at: '2026-12-10T21:00:00Z', done: false }],
   };
+  // 0039 Sales desk commands (empty unless a test adds CMD).
+  const commands: Record<string, unknown>[] = [];
   const query = (project: string, sql: string) => {
     calls.push({ project, sql });
     // 0034: the Command tables exist on prod in this fake; staging is never asked.
     if (sql.includes('to_regclass')) return Promise.resolve([{ ok: project === 'prod' }]);
     if (sql.includes('deal_paid_marks')) return Promise.resolve([cc]);
+    if (sql.includes('from public.agent_commands c')) return Promise.resolve([{ cmds: commands }]);
     if (sql.includes('json_agg')) return Promise.resolve([rows[project]]);
     if (sql.startsWith('select input_hash')) return Promise.resolve([{ input_hash: hash[project] }]);
     if (sql.includes('insert into public.brain_snapshot')) hash[project] = /'([0-9a-f]{64})'/.exec(sql)![1];
     return Promise.resolve([]);
   };
-  return { calls, query };
+  return { calls, query, commands };
 }
 
 async function tree(dir: string, base = ''): Promise<Record<string, string>> {
@@ -106,5 +114,45 @@ Deno.test('both: answers are read from prod only, never staging', async () => {
   const all = Object.values(await tree(brain)).join('\n');
   assert(!all.includes('Fake answer') && !all.includes('Seeded test tick'), 'staging data reached the brain');
   assertEquals(db.calls.filter((c) => c.sql.includes('insert into public.brain_snapshot')).map((c) => c.project).sort(), ['prod', 'staging']);
+  await Deno.remove(brain, { recursive: true });
+});
+
+Deno.test('Sales desk: a queued command becomes a handoff to its agent; done in the note → done in the app', async () => {
+  const brain = await copyBrain();
+  const db = fakeDb();
+  db.commands.push({ ...CMD });
+  const r = await syncOnce({ brain, sha: 'abc1234', target: 'prod', query: db.query, now, log: quiet });
+  const rel = 'Handoffs/2026-12-10 Slate outreach Zuhayr asked for an outreach push now do (Email Manager).md';
+  assert(r.changed.includes(rel), 'no handoff: ' + r.changed.join(', '));
+  const note = await readFile(join(brain, rel), 'utf8');
+  assert(note.startsWith('---\nto: Email Manager\nfrom: Zuhayr (via Slate)\nstatus: open\ndate: 2026-12-10\n'), note);
+  assert(note.includes('max volume within your daily caps') && note.includes('Urgent:** yes'));
+  const up = db.calls.find((c) => c.sql.includes("set status = 'exported'"));
+  assert(up && up.project === 'prod' && up.sql.includes(rel));
+  // The agent closes it; the next run marks the command done and writes no new note.
+  db.commands[0] = { ...db.commands[0], status: 'exported', path: rel };
+  await Deno.writeTextFile(join(brain, rel), note.replace('status: open', 'status: done'));
+  const r2 = await syncOnce({ brain, sha: 'def5678', target: 'prod', query: db.query, now, log: quiet });
+  assert(!r2.changed.some((x) => x.includes(' Slate ')), 'wrote a second note');
+  assert(db.calls.some((c) => c.sql.includes("set status = 'done'") && c.sql.includes('0000000039c1')));
+  // Staging never exports commands.
+  const b2 = await copyBrain();
+  const db2 = fakeDb();
+  db2.commands.push({ ...CMD });
+  const r3 = await syncOnce({ brain: b2, sha: 'abc1234', target: 'staging', query: db2.query, now, log: quiet });
+  assertEquals(r3.changed, []);
+  assert(!db2.calls.some((c) => c.sql.includes('agent_commands')));
+  await Deno.remove(brain, { recursive: true });
+  await Deno.remove(b2, { recursive: true });
+});
+
+Deno.test('Sales desk: an exported note missing from the brain is written again', async () => {
+  const brain = await copyBrain();
+  const db = fakeDb();
+  const rel = 'Handoffs/2026-12-10 Slate command Lost note (Deal Desk).md';
+  db.commands[0] = { ...CMD, agent: 'Deal Desk', kind: 'command', status: 'exported', path: rel, body: 'Lost note' };
+  const r = await syncOnce({ brain, sha: 'abc1234', target: 'prod', query: db.query, now, log: quiet });
+  assert(r.changed.includes(rel));
+  assert((await readFile(join(brain, rel), 'utf8')).includes('to: Deal Desk'));
   await Deno.remove(brain, { recursive: true });
 });

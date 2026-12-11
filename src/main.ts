@@ -10,15 +10,35 @@ import { catchSlackCode, pendingSlackCode } from './lib/claims';
 import { privacyScreen } from './screens/privacy';
 import { shell } from './screens/shell';
 import { registerServiceWorker } from './lib/push';
+import { peek } from './lib/offline';
+import { h } from './lib/dom';
+import type { Person } from './lib/auth';
 
 const app = document.getElementById('app')!;
 
+// JSON of the person the app frame is showing ('' = a sign-in or setup page is showing).
+// A redraw for the same person (e.g. a token refresh) leaves the open app alone.
+let shown = '';
+let renders = 0;
+
 function show(el: HTMLElement): void {
+  shown = '';
+  document.body.classList.remove('appmode');
   app.classList.remove('wide');
+  app.setAttribute('aria-live', 'polite');
   app.replaceChildren(el);
 }
 
+function openApp(me: Person): void {
+  shown = JSON.stringify(me);
+  document.body.classList.add('appmode');
+  app.classList.add('wide');
+  app.removeAttribute('aria-live'); // the app has its own status messages (toast, offline line)
+  void shell(me, app);
+}
+
 async function render(): Promise<void> {
+  const n = ++renders;
   // Public page, no sign-in needed (linked from Google's sign-in screen).
   if (window.location.pathname === '/privacy') return show(privacyScreen());
   if (!configured) return show(setupMissingScreen());
@@ -26,15 +46,19 @@ async function render(): Promise<void> {
   catchSlackCode();
   const session = await getSession();
   if (!session) return show(loginScreen(!!pendingSlackCode()));
+  // Instant open: the person saved on this phone. The server's answer below replaces it if it changed.
+  const saved = await peek<Person>('me');
+  if (saved && !shown && !pendingSlackCode()) openApp(saved);
+  else if (!shown) show(h('div', { class: 'skel boot', 'aria-busy': 'true', 'aria-label': 'Loading' }, h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' })));
   const me = await loadMe();
+  if (n !== renders) return; // a newer render took over
   // Signed in but not linked to a person yet: pick your name, wait for Zuhayr (0012).
   if (!me) return show(await claimScreen(session.user.email || session.user.phone, () => { void render(); }));
   stopClaimLive();
   // A Slack code is waiting (from /link-slack, maybe before sign-in): ask to link first.
   const code = pendingSlackCode();
   if (code) return show(linkSlackScreen(me, code, () => { void render(); }));
-  app.classList.add('wide');
-  await shell(me, app);
+  if (JSON.stringify(me) !== shown) openApp(me);
 }
 
 onAuthChange(() => { void render(); });

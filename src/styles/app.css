@@ -15,6 +15,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
   font: 400 16px/1.5 Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -69,7 +70,7 @@ a.btn { display: block; text-align: center; text-decoration: none; color: inheri
 /* ---------- M2: signed-in app ---------- */
 #app.wide { max-width: 720px; }
 h2 { font: 700 18px/1.3 'Inter Tight', Inter, sans-serif; margin: 0 0 12px; letter-spacing: -0.01em; }
-h3 { font: 600 14px Inter, sans-serif; margin: 18px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+h3 { font: 600 15px Inter, sans-serif; margin: 20px 0 8px; color: var(--muted); }
 .tabs { display: flex; gap: 4px; overflow-x: auto; margin: 0 -4px 16px; padding: 0 4px; scrollbar-width: none; }
 .tabs button { flex: none; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 600 14px Inter, sans-serif; cursor: pointer; }
 .tabs button[aria-selected="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
@@ -119,7 +120,7 @@ textarea { min-height: 80px; resize: vertical; }
 .row-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .job.off { opacity: .6; }
 .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; word-break: break-all; }
-select.small { width: auto; padding: 8px 10px; font-size: 13px; }
+select.small { width: auto; padding: 8px 10px; font-size: 16px; }
 .actions input { flex: 2 1 140px; width: auto; }
 .actions select { flex: 1 1 auto; width: auto; }
 .row input { width: 90px; }
@@ -148,8 +149,8 @@ textarea.tall { min-height: 160px; }
 .avail td .slot { display: block; width: 22px; height: 18px; border-radius: 4px; border: 1px solid var(--line); background: var(--bg); }
 .avail td .slot.free { background: #1f3a2c; border-color: #2e6b49; }
 .avail td .slot.busy { background: #3a1f1f; border-color: #6b2e2e; }
-input.num { width: 72px; padding: 8px 10px; font-size: 13px; }
-input.small { width: auto; padding: 8px 10px; font-size: 13px; }
+input.num { width: 80px; padding: 8px 10px; font-size: 16px; }
+input.small { width: auto; padding: 8px 10px; font-size: 16px; }
 .row-line h2 { margin: 0; }
 @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, 1fr); } }
 /* 0012: Who are you? name picker. */
@@ -157,3 +158,147 @@ input.small { width: auto; padding: 8px 10px; font-size: 13px; }
 /* Folded lists (Command: past or undated jobs; Crew hub: not signed up yet). */
 .fold > summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
 .fold[open] > summary { color: var(--text); }
+
+/* ---------- App frame (shell.ts): top bar, bottom tab bar, More sheet, laptop sidebar ---------- */
+:root { --bar-h: 62px; --ok: #3ecf8e; --warn: #f5b840; }
+body.appmode { padding: 0; }
+#app.wide { max-width: none; padding: 0; }
+input, select, textarea { font-size: 16px; } /* 16px+ so iOS doesn't zoom into fields */
+.row .grow { overflow-wrap: anywhere; }
+:is(button, a, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.main { max-width: 720px; margin: 0 auto; padding: 0 16px calc(var(--bar-h) + env(safe-area-inset-bottom) + 28px); overflow-x: clip; }
+.topbar {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 -16px 12px; padding: calc(env(safe-area-inset-top) + 6px) 8px 6px 16px;
+  background: rgba(14, 14, 15, 0.94); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line);
+}
+.title { font: 700 22px/1.2 'Inter Tight', Inter, sans-serif; letter-spacing: -0.02em; margin: 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Loading: a thin accent bar under the top bar while fresh data comes in. */
+.topbar.loading::after { content: ''; position: absolute; left: 0; bottom: -1px; height: 2px; width: 30%; background: var(--accent); animation: slide 1.1s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+.top-right { display: flex; align-items: center; }
+.sync { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.sync.ok { background: var(--ok); } .sync.warn { background: var(--warn); } .sync.bad { background: var(--err); }
+.top-right > .sync { margin: 0 14px; }
+.sync-btn, .avatar { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; border-radius: 50%; }
+.avatar { position: relative; isolation: isolate; font: 600 15px 'Inter Tight', Inter, sans-serif; }
+.avatar::before { content: ''; position: absolute; inset: 5px; z-index: -1; border-radius: 50%; background: #26262b; border: 1px solid #34343a; }
+
+/* The screen title lives in the top bar, so a screen's own first h2 is hidden. */
+.pane > div > h2:first-child { display: none; }
+[id^="sec-"] { scroll-margin-top: calc(env(safe-area-inset-top) + 72px); }
+
+.ico { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.ico.dots { stroke-width: 3.2; }
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+  padding: 4px 6px env(safe-area-inset-bottom); background: rgba(14, 14, 15, 0.96);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border-top: 1px solid var(--line);
+}
+.nav-item {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 54px; padding: 6px 2px; border: 0; border-radius: 10px; background: none; color: var(--muted);
+  font: 500 11px/1 Inter, sans-serif; cursor: pointer;
+}
+.nav-item[aria-current="page"] { color: var(--text); }
+.nav-item[aria-current="page"] .ico { color: var(--accent); }
+.badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font: 700 11px/18px Inter, sans-serif; text-align: center; }
+.tabbar .badge { position: absolute; top: 3px; left: calc(50% + 5px); }
+.side { display: none; }
+
+/* More sheet (a <dialog>, so it traps focus and closes on Escape). */
+.sheet {
+  margin: auto 0 0; width: 100%; max-width: 100%; max-height: 86dvh; padding: 0; border: 0; border-radius: 18px 18px 0 0;
+  background: var(--panel); color: var(--text); overflow-y: auto; overscroll-behavior: contain;
+}
+.sheet::backdrop { background: rgba(0, 0, 0, 0.6); }
+.sheet[open] { animation: rise 0.2s ease-out; }
+@keyframes rise { from { transform: translateY(24px); opacity: 0.4; } to { transform: none; opacity: 1; } }
+.sheet-body { padding: 6px 10px calc(14px + env(safe-area-inset-bottom)); }
+.grip { width: 36px; height: 4px; margin: 4px auto 4px; border-radius: 2px; background: #3a3a40; }
+.nav-group h2 { font: 600 13px Inter, sans-serif; color: var(--muted); margin: 16px 12px 4px; }
+:is(.sheet, .side) .nav-item { flex-direction: row; justify-content: flex-start; gap: 14px; width: 100%; min-height: 48px; padding: 0 12px; color: var(--text); font: 500 16px Inter, sans-serif; }
+:is(.sheet, .side) .nav-item .ico { color: var(--muted); }
+:is(.sheet, .side) .nav-item[aria-current="page"] { background: #232327; }
+:is(.sheet, .side) .nav-item[aria-current="page"] .ico { color: var(--accent); }
+:is(.sheet, .side) .badge { margin-left: auto; }
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 12px); z-index: 40;
+  max-width: calc(100% - 32px); padding: 12px 16px; border-radius: 12px; background: var(--text); color: #0e0e0f;
+  font: 500 14px/1.4 Inter, sans-serif; opacity: 0; pointer-events: none; transform: translate(-50%, 12px);
+  transition: opacity 0.2s, transform 0.2s;
+}
+.toast:empty { display: none; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Pull to refresh (phone). Grows from nothing; text says what letting go will do. */
+.ptr { height: 0; overflow: hidden; display: grid; place-items: center; color: var(--muted); font-size: 13px; transition: height 0.15s; }
+.ptr.pull { height: 40px; } .ptr.ready { color: var(--text); } .ptr.busy { color: var(--accent); }
+
+/* Skeleton rows while a screen loads for the first time on this phone. */
+.skel { display: grid; gap: 10px; padding-top: 4px; }
+.skel-row { height: 64px; border-radius: 12px; background: linear-gradient(90deg, #17171a 0%, #202024 50%, #17171a 100%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+.skel.boot { max-width: 480px; margin: 22vh auto 0; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* "Needs you" (Command, Creative): count, one line, chevron. The count is the loud part. */
+.needs { margin: 6px 0 22px; }
+.needs h2 { font: 700 15px 'Inter Tight', Inter, sans-serif; color: var(--muted); margin: 0 0 10px; }
+.needs-list { display: grid; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--panel); }
+.need {
+  display: grid; grid-template-columns: 44px 1fr 18px; align-items: center; gap: 8px; min-height: 60px; padding: 8px 14px;
+  border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: 500 16px/1.35 Inter, sans-serif; text-align: left; cursor: pointer;
+}
+.need:first-child { border-top: 0; }
+.need:active, .need:hover { background: #1d1d21; }
+.need-n { font: 700 28px/1 'Inter Tight', Inter, sans-serif; letter-spacing: -0.03em; color: var(--accent); font-variant-numeric: tabular-nums; }
+.chev { width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.job .msg:empty { display: none; } /* grab errors only take space when there is one */
+.clear { margin: 0; padding: 18px 16px; border: 1px solid var(--line); border-radius: 14px; color: var(--muted); }
+
+/* Command: today rows and the one-line week list. */
+.day-row { align-items: flex-start; }
+.day-row .when { flex: none; width: 66px; font: 600 15px/1.5 'Inter Tight', Inter, sans-serif; }
+.compact { border-top: 1px solid var(--line); }
+.line { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 12px 2px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.line .when { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.line .what { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tag { max-width: 38vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
+.tag.warn { color: var(--accent); }
+.command .stats { grid-template-columns: repeat(2, 1fr); }
+.command .fold { margin: 0; border-top: 1px solid var(--line); }
+.command .fold > summary { min-height: 48px; display: flex; align-items: center; color: var(--text); font-weight: 600; font-size: 15px; }
+.command .fold[open] { padding-bottom: 14px; }
+.command a { color: var(--text); }
+
+/* Phones: 44px tap targets. */
+@media (pointer: coarse) {
+  .btn, button.chip, select, input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; }
+  .cbx { min-height: 44px; }
+  .cbx input[type="checkbox"] { width: 22px; height: 22px; }
+  .fold > summary { min-height: 44px; display: flex; align-items: center; }
+}
+
+/* Laptop: sidebar with every tab, no bottom bar. */
+@media (min-width: 900px) {
+  :root { --bar-h: 0px; }
+  .tabbar { display: none; }
+  .side {
+    position: fixed; top: 0; bottom: 0; left: 0; width: 240px; display: flex; flex-direction: column; gap: 2px;
+    padding: 22px 12px; border-right: 1px solid var(--line); background: var(--bg); overflow-y: auto;
+  }
+  .side .brand { padding: 0 12px 14px; color: var(--text); }
+  .side .nav-item { min-height: 40px; font-size: 14px; gap: 12px; }
+  .side .ico { width: 20px; height: 20px; }
+  .main { max-width: none; margin: 0 0 0 240px; padding: 0 40px 48px; }
+  .main > :not(.topbar) { max-width: 760px; }
+  .topbar { margin: 0 -40px 20px; padding: 14px 32px 14px 40px; }
+  .toast { bottom: 24px; }
+  .command .stats { grid-template-columns: repeat(4, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

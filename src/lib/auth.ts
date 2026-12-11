@@ -4,6 +4,7 @@
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { clearOffline, remember } from './offline';
+import { clearTab } from './nav';
 
 export type Role = 'owner' | 'partner' | 'crew';
 
@@ -38,6 +39,7 @@ export async function signInWithGoogle(): Promise<string | null> {
 
 export async function signOut(): Promise<void> {
   await clearOffline(); // don't leave this person's saved data on a shared phone
+  clearTab(); // the next sign-in lands on its own home tab
   await supabase.auth.signOut();
 }
 

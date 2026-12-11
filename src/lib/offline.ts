@@ -70,3 +70,14 @@ export async function clearOffline(): Promise<void> {
   if (!db) return;
   db.transaction(STORE, 'readwrite').objectStore(STORE).clear();
 }
+
+/** The last saved copy of a read, without touching the network or the "offline" banner. */
+export async function peek<T>(key: string): Promise<T | null> {
+  const saved = await get<T>(key);
+  return saved ? saved.value : null;
+}
+
+// Screen snapshots: the HTML of the last time a tab was drawn, shown (read only) the moment
+// the tab opens while fresh data loads. Same store as the reads, so sign-out clears it too.
+export const saveSnap = (key: string, html: string): Promise<void> => put('snap:' + key, html);
+export const loadSnap = (key: string): Promise<string | null> => peek<string>('snap:' + key);

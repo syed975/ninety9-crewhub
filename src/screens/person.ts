@@ -17,7 +17,7 @@ const label = (x: number) => (x % 12 || 12) + (x < 12 ? 'a' : 'p');
 
 export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElement> {
   const { me } = ctx;
-  const back = h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.go(sessionStorage.getItem('crewhub-tab') || 'hub')) as EventListener }, 'Back');
+  const back = h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.back()) as EventListener }, 'Back');
   const p = await personRow(personId);
   // Crew can only open their own page; partner never opens Zuhayr's.
   if (!p || me.role === 'crew' || (me.role === 'partner' && p.role === 'owner')) {

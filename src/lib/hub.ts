@@ -90,6 +90,12 @@ export async function allNeeds(limit = 60): Promise<Need[]> {
   return (data as unknown as Need[]) ?? [];
 }
 
+// Open requests (badge on Crew hub for the owner). 0 on any error.
+export async function openNeedCount(): Promise<number> {
+  const { count, error } = await supabase.from('needs').select('id', { count: 'exact', head: true }).eq('status', 'open');
+  return error ? 0 : count ?? 0;
+}
+
 export async function replyNeed(id: string, reply: string, close: boolean, personId: string): Promise<string | null> {
   const patch: Record<string, unknown> = { reply: reply.trim() || null, replied_by: personId, replied_at: new Date().toISOString() };
   if (close) patch.status = 'done';

@@ -62,7 +62,7 @@ Add `http://localhost:5173` to the Supabase project's Auth → URL Configuration
 ## Deploys
 
 - Push to `main` = live at crewhub.ninety9studios.com.
-- Push to any other branch = a Netlify preview link. Previews use the **staging** Supabase project (`crewhub-staging`), so nothing is tested on live crew.
+- Open a pull request = a free preview at **https://preview--ninety9-crewhub.netlify.app** (`preview.yml`, Netlify draft deploy, alias `preview`). One fixed address for every PR, so it's allow-listed once in Supabase Auth redirect URLs; the newest PR push is what it shows. Previews use the site's deploy-preview environment variables (the **staging** Supabase project, `crewhub-staging`), so nothing is tested on live crew.
 - Live deploys cost Netlify credits shared with the main website (15 each), so batch changes and merge to `main` about twice a week.
 
 ## Database changes
@@ -130,7 +130,7 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
 
 ### Deploys
-`deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`; there are no Netlify preview links.
+`deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`. Pull requests get the preview address above from `preview.yml` (same Netlify site, never `--prod`).
 
 ## HUB System (M5)
 
@@ -138,8 +138,8 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 
 | Tab (module key) | Who | What |
 |---|---|---|
-| Command (`dash`) | owner | Shoots today / next 7 days, open tickets, crew requests, hours to approve, pay owed, edits due, sync status, link to the Command Center artifact. Sales/pipeline stay in the artifact for now. |
-| Creative (`creative`) | owner, partner | Huzaifa's dashboard: edit queue (step, holder, due, revisions), crew workload in hours (booked + quoted, next 14 days), schedule next 30 days (Confirmed / Quoted), creative requests with replies, deliverables tracker. **No money anywhere.** |
+| Command (`dash`) | owner | Zuhayr's home. **Needs you** (name claims, crew requests, hours to approve, shoots in 3 days with no crew, late edits, past/undated jobs; each row opens where it gets done), Today, Next 7 days, numbers (pay owed etc.), then folded: edits due, past or undated jobs, new ticket, sync, crew last seen. Sales/pipeline stay in the Command Center artifact for now. |
+| Creative (`creative`) | owner, partner | Huzaifa's home. **Needs you** (edits due in 3 days, deliverables in revisions, creative requests), then edit queue (step, holder, due, revisions), crew workload in hours (booked + quoted, next 14 days), schedule next 30 days (Confirmed / Quoted), creative requests with replies, deliverables tracker. **No money anywhere.** |
 | Crew hub (`crewhub`) | owner | Approvals, everyone's pages, Ask Zuhayr inbox with replies, shoot check-ins, hours waiting, feedback, edit queues, board pins, gear. Links to People / Pay / Shoots for the full screens. |
 | Hub (`hub`) | everyone | Team HUB: posts (pinned first), open tickets to grab, confirmed shoots next 14 days, who has what, the team, Links / How a shoot runs / Ground rules (owner + partner edit). |
 | Shoots, Availability, Edits, Deliveries, Hours, Me | everyone | Each person's own page. |
@@ -154,6 +154,15 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 **Default rate for new crew (0016).** `pay_settings.default_rate`, set in **Settings → Pay**. Money: owner reads/writes, partner reads only with `partner_money`, crew never. Empty by default. When set, approving a crew name claim adds a `pay_rates` row at that rate from that day, if the person has no rate yet.
 
 **Private clients.** `clients.private = true` (set it in the SQL editor for now): crew see the job type only (no client name, no address) on the Hub.
+
+## Navigation (0019)
+
+- Opening the app always lands on the role's home: Zuhayr → Command, partner → Creative, crew → Hub, editor-only crew → Edits (`src/lib/nav.ts`). The open tab is remembered for the session only, and only if the app was used in the last 30 minutes. Links win: `/link-slack`, and `?tab=<module key>&section=<name>` (e.g. `?tab=crewhub&section=approvals`).
+- Phone (under 900px): bottom bar with 4 tabs + More. More opens a sheet with the rest, grouped. Laptop: left sidebar with every tab.
+- Which 4 tabs: `modules.config.primary`, e.g. `{"owner":1,"partner":3,"crew":2}` (slot per role; `editor` = crew who only edit or design). Group: `modules.config.group` (`Work`, `Team`, `Admin`, `You`). Defaults for both are in `src/modules/index.ts`; 0019 writes them to the table once and never overwrites a changed value.
+- Badges: Crew hub = name claims + open requests (owner). Hub = open jobs to grab (crew).
+- First paint uses what the phone already has (saved module list, a read-only snapshot of the screen from last time, or skeleton rows), then fresh data replaces it. Snapshots live in the same IndexedDB store as the offline reads and are cleared on sign-out.
+- Screens add `id="sec-<name>"` to sections that links and "Needs you" rows jump to.
 
 ## How to add a module
 

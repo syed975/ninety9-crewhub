@@ -11,7 +11,7 @@
 // Add a module: scripts/new-module.sh <key> "<Label>" (see README "How to add a module").
 import type { Role } from '../lib/auth';
 import type { ModuleRow } from '../lib/hub';
-import type { Ctx, ModuleDef } from './types';
+import type { Ctx, ModuleDef, NavRole } from './types';
 import { auditScreen } from '../screens/audit';
 import { availabilityScreen } from '../screens/availability';
 import { commandScreen } from '../screens/dashboard';
@@ -28,27 +28,27 @@ import { settingsScreen } from '../screens/settings';
 import { shootsScreen } from '../screens/shoots';
 import { stubScreen } from '../screens/stub';
 
-export type { Ctx, ModuleDef } from './types';
+export type { Ctx, ModuleDef, NavRole } from './types';
 
 const ALL: Role[] = ['owner', 'partner', 'crew'];
 const LEADS: Role[] = ['owner', 'partner'];
 
 export const MODULES: Record<string, ModuleDef> = {
-  dash:     { label: 'Command', roles: ['owner'], sort: 5, load: (c) => commandScreen(c) },
-  creative: { label: 'Creative', roles: LEADS, sort: 6, load: (c) => creativeScreen(c) },
-  crewhub:  { label: 'Crew hub', roles: ['owner'], sort: 7, noLiveRedraw: true, load: (c) => crewHubScreen(c) },
-  hub:      { label: 'Hub', roles: ALL, sort: 10, load: (c) => hubScreen(c) },
-  shoots:   { label: 'Shoots', roles: ALL, sort: 20, load: (c) => shootsScreen(c.me, c.refresh) },
-  avail:    { label: 'Availability', roles: ALL, sort: 30, noLiveRedraw: true, load: (c) => availabilityScreen(c.me, c.refresh) },
-  edits:    { label: 'Edits', roles: ALL, sort: 40, load: (c) => editsScreen(c.me, c.refresh) },
-  deliv:    { label: 'Deliveries', roles: ALL, sort: 50, load: (c) => deliveriesScreen(c.me, c.refresh) },
-  hours:    { label: 'Hours', roles: ALL, sort: 60, load: (c) => hoursScreen(c.me, c.refresh) },
-  people:   { label: 'People', roles: ['owner'], sort: 70, noLiveRedraw: true, load: (c) => peopleScreen(c.me, c.refresh, c.openPerson) },
+  dash:     { label: 'Command', roles: ['owner'], sort: 5, group: 'Admin', primary: { owner: 1 }, load: (c) => commandScreen(c) },
+  creative: { label: 'Creative', roles: LEADS, sort: 6, group: 'Work', primary: { partner: 1 }, load: (c) => creativeScreen(c) },
+  crewhub:  { label: 'Crew hub', roles: ['owner'], sort: 7, group: 'Team', primary: { owner: 2 }, noLiveRedraw: true, load: (c) => crewHubScreen(c) },
+  hub:      { label: 'Hub', roles: ALL, sort: 10, group: 'Work', primary: { partner: 2, crew: 1, editor: 2 }, load: (c) => hubScreen(c) },
+  shoots:   { label: 'Shoots', roles: ALL, sort: 20, group: 'Work', primary: { owner: 3, partner: 3, crew: 2 }, load: (c) => shootsScreen(c.me, c.refresh) },
+  avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Team', noLiveRedraw: true, load: (c) => availabilityScreen(c.me, c.refresh) },
+  edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Work', primary: { partner: 4, crew: 3, editor: 1 }, load: (c) => editsScreen(c.me, c.refresh) },
+  deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Work', primary: { editor: 3 }, load: (c) => deliveriesScreen(c.me, c.refresh) },
+  hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Team', primary: { crew: 4, editor: 4 }, load: (c) => hoursScreen(c.me, c.refresh) },
+  people:   { label: 'People', roles: ['owner'], sort: 70, group: 'Team', noLiveRedraw: true, load: (c) => peopleScreen(c.me, c.refresh, c.openPerson) },
   // Partner sees Pay (read only) only when Zuhayr turns partner_money on. RLS enforces it anyway.
-  pay:      { label: 'Pay', roles: LEADS, sort: 80, noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payScreen(c.me, c.refresh) },
-  log:      { label: 'Log', roles: ['owner'], sort: 90, load: (c) => auditScreen(c.me) },
-  settings: { label: 'Settings', roles: ['owner'], sort: 95, noLiveRedraw: true, load: (c) => settingsScreen(c) },
-  me:       { label: 'Me', roles: ALL, sort: 100, load: (c) => meScreen(c.me, c.refresh, c.editSetup, c.openInstall) },
+  pay:      { label: 'Pay', roles: LEADS, sort: 80, group: 'Admin', primary: { owner: 4 }, noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payScreen(c.me, c.refresh) },
+  log:      { label: 'Log', roles: ['owner'], sort: 90, group: 'Admin', load: (c) => auditScreen(c.me) },
+  settings: { label: 'Settings', roles: ['owner'], sort: 95, group: 'Admin', noLiveRedraw: true, load: (c) => settingsScreen(c) },
+  me:       { label: 'Me', roles: ALL, sort: 100, group: 'You', load: (c) => meScreen(c.me, c.refresh, c.editSetup, c.openInstall) },
 
   // Future modules: off until built. Each is a placeholder screen for now.
   sales:    { label: 'Sales', roles: ['owner'], sort: 200, off: true, load: (c) => stubScreen(c) },
@@ -58,7 +58,7 @@ export const MODULES: Record<string, ModuleDef> = {
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 
-export interface Tab { key: string; label: string; def: ModuleDef; row?: ModuleRow }
+export interface Tab { key: string; label: string; def: ModuleDef; row?: ModuleRow; group: string; primary: Partial<Record<NavRole, number>> }
 
 /**
  * The tabs this person sees: registry defaults, overridden by the modules table.
@@ -75,7 +75,35 @@ export function tabsFor(rows: ModuleRow[] | null, ctx: Ctx): Tab[] {
     const forced = key === 'settings' && role === 'owner';
     if (!forced && (!enabled || !roles.includes(role))) continue;
     if (def.visible && !def.visible({ ...ctx, row })) continue;
-    out.push({ key, label: row?.label || def.label, def, row, sort: row?.sort ?? def.sort });
+    const cfg = row?.config ?? {};
+    const group = typeof cfg.group === 'string' && cfg.group.trim() ? cfg.group : def.group ?? 'Other';
+    const primary = isSlots(cfg.primary) ? cfg.primary : def.primary ?? {};
+    out.push({ key, label: row?.label || def.label, def, row, group, primary, sort: row?.sort ?? def.sort });
   }
   return out.sort((a, b) => a.sort - b.sort);
 }
+
+// config.primary must look like {"owner": 1, "crew": 3}. Anything else is ignored (defaults win).
+function isSlots(v: unknown): v is Partial<Record<NavRole, number>> {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((n) => typeof n === 'number');
+}
+
+// Group order in the More sheet and sidebar. Unknown groups go after these, A to Z.
+const GROUPS = ['Work', 'Team', 'Admin', 'Other', 'You'];
+
+export interface Nav { bar: Tab[]; more: { group: string; tabs: Tab[] }[] }
+
+/**
+ * Split the tabs into the bottom bar (4 + More, or all of them when there are 5 or fewer)
+ * and the grouped rest. Slots come from primary[role]; empty slots fill in tab order.
+ */
+export function navFor(tabs: Tab[], role: NavRole): Nav {
+  if (tabs.length <= 5) return { bar: tabs, more: [] };
+  const slot = (t: Tab) => t.primary[role];
+  const bar = tabs.filter((t) => slot(t) !== undefined).sort((a, b) => slot(a)! - slot(b)!).slice(0, 4);
+  for (const t of tabs) if (bar.length < 4 && !bar.includes(t)) bar.push(t);
+  const rest = tabs.filter((t) => !bar.includes(t));
+  const names = [...new Set(rest.map((t) => t.group))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  return { bar, more: names.map((group) => ({ group, tabs: rest.filter((t) => t.group === group) })) };
+}
+const rank = (g: string) => (GROUPS.includes(g) ? GROUPS.indexOf(g) : GROUPS.indexOf('Other') + 0.5);

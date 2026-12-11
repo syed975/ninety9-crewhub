@@ -1,12 +1,14 @@
-// Command: Zuhayr's dashboard inside the app (the Command Center essentials, from CrewHub
-// data). Today and the next 7 days of shoots, open tickets, crew requests, hours waiting for
-// approval, pay owed, edits due, sync status, then the ticket form and the test switch.
+// Command: Zuhayr's home screen (the Command Center essentials, from CrewHub data).
+// Phone first: "Needs you" (things waiting on him, each opens where it gets done), today's
+// shoots, the next 7 days, the numbers, then folded: edits due, past jobs, new ticket, sync.
 // Sales and pipeline stay in the Command Center artifact for now (module "sales" is a stub).
 // Owner only: pay owed is money, and RLS returns nothing to anyone else anyway.
 import { h } from '../lib/dom';
-import { cancelJob, clientNames, closeNeed, crewList, isOpenNow, listTickets, openNeeds, postJob, setShowTests, settings, today, type NewJob } from '../lib/data';
+import { cancelJob, clientNames, crewList, isOpenNow, listTickets, openNeeds, postJob, setShowTests, settings, today, type NewJob } from '../lib/data';
 import { payLines, rateOn, rates } from '../lib/admin';
-import { editQueue, shootsBetween, syncStatus } from '../lib/hub';
+import { editQueue, shootsBetween, syncStatus, type ShootRow } from '../lib/hub';
+import { pendingClaimCount } from '../lib/claims';
+import { needsYou, plural } from './needs';
 import type { Ctx } from '../modules/types';
 import { dateTime, money, shortDate } from './fmt';
 import { jobs, when } from './tickets';
@@ -20,84 +22,103 @@ const SERVICES: [NewJob['service'], string][] = [
 export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Command is Zuhayr\'s page.');
-  const t0 = today(), t7 = addDays(t0, 7);
+  const t0 = today(), t3 = addDays(t0, 3), t7 = addDays(t0, 7);
   const from = addDays(t0, -56); // pay lines: last 8 weeks, same as Pay
-  const [tickets, needs, crew, s, clients, shoots, sync, lines, allRates, edits] = await Promise.all([
+  const [tickets, needs, crew, s, clients, shoots, sync, lines, allRates, edits, claims] = await Promise.all([
     listTickets(), openNeeds(), crewList(), settings(), clientNames(), shootsBetween(t0, t7), syncStatus(),
-    payLines(from), rates(), editQueue(),
+    payLines(from), rates(), editQueue(), pendingClaimCount(),
   ]);
   const real = tickets.filter((t) => !t.is_test);
   // Counts use current jobs only (0016 is_current, same rule as Slack). Past or undated open
   // jobs go in their own folded list below so Zuhayr can cancel them.
   const open = real.filter(isOpenNow);
   const past = jobs(real.filter((t) => t.status === 'open' && !isOpenNow(t)));
-  const soon = open.filter((t) => t.part === 'shoot' && t.day && t.day <= addDays(t0, 3));
   const pending = lines.filter((l) => l.status === 'pending');
+  const pendingHours = pending.reduce((a, l) => a + l.hours, 0);
   const owed = lines.filter((l) => l.status === 'approved').reduce((sum, l) => sum + l.hours * (l.rate_at_time ?? rateOn(allRates, l.person_id, l.date) ?? 0), 0);
   const due = edits.filter((e) => e.due && e.due <= t7);
   const late = due.filter((e) => e.due! < t0);
-  const nameOf = (id: string | null) => crew.find((c) => c.id === id)?.name.split(' ')[0] ?? null;
+  const first = (id: string | null) => crew.find((c) => c.id === id)?.name.split(' ')[0] ?? null;
+  // Crew on a shoot: whoever holds its shoot ticket, plus anyone set on the shoot itself.
+  const crewOn = (x: ShootRow) => [...new Set([
+    ...real.filter((t) => t.shoot_id === x.id && t.part === 'shoot' && t.person_id).map((t) => first(t.person_id)),
+    ...x.crew_ids.map(first),
+  ].filter(Boolean))] as string[];
+  const confirmed = shoots.filter((x) => x.status === 'scheduled');
+  const noCrew = confirmed.filter((x) => x.day && x.day <= t3 && !crewOn(x).length);
 
-  const root = h('div', {},
-    h('div', { class: 'row-line' }, h('h2', {}, 'Command'),
-      h('a', { class: 'btn small', href: COMMAND_CENTER, target: '_blank', rel: 'noopener' }, 'Command Center')),
-    h('div', { class: 'stats' },
-      stat(shoots.filter((x) => x.day === t0 && x.status === 'scheduled').length, 'shoots today'),
-      stat(shoots.filter((x) => x.status === 'scheduled').length, 'shoots, next 7 days'),
-      stat(open.length, 'open tickets'),
-      stat(needs.length, 'crew requests'),
-      stat(pending.length, `hours entries to approve (${pending.reduce((a, l) => a + l.hours, 0)}h)`),
-      h('div', { class: 'stat' }, h('b', {}, money(owed)), h('span', {}, 'pay owed (approved, not paid)')),
-      stat(due.length, `edits due in 7 days${late.length ? `, ${late.length} late` : ''}`),
-      stat(soon.length, 'shoots in 3 days, no crew'),
-    ),
-  );
+  const root = h('div', { class: 'command' },
+    needsYou([
+      { n: claims, text: `${plural(claims, 'name claim')} to approve`, go: () => ctx.go('crewhub', 'approvals') },
+      { n: needs.length, text: `crew ${plural(needs.length, 'request')} open`, go: () => ctx.go('crewhub', 'requests') },
+      { n: pending.length, text: `hours ${plural(pending.length, 'entry', 'entries')} to approve (${pendingHours}h)`, go: () => ctx.go('pay') },
+      { n: noCrew.length, text: `${plural(noCrew.length, 'shoot')} in the next 3 days with no crew`, go: () => ctx.go('shoots') },
+      { n: late.length, text: `${plural(late.length, 'edit')} past due`, go: () => ctx.go('creative', 'queue') },
+      { n: past.length, text: `past or undated ${plural(past.length, 'job')} still open`, go: () => ctx.go('dash', 'past') },
+    ]));
 
-  // Today and the next 7 days. Quoted = Tentative in Notion (crew don't see these).
-  root.append(h('div', { class: 'section' }, h('h3', {}, 'Next 7 days'),
-    shoots.length ? h('div', { class: 'list' }, ...shoots.map((x) => {
-      const held = real.filter((t) => t.shoot_id === x.id && t.part === 'shoot' && t.person_id).map((t) => nameOf(t.person_id)).filter(Boolean);
-      return h('div', { class: 'row' },
+  // Today: time, place, crew. Quoted = Tentative in Notion (crew don't see these).
+  const today_ = shoots.filter((x) => x.day === t0);
+  root.append(h('section', { class: 'section', id: 'sec-today' }, h('h3', {}, 'Today'),
+    today_.length ? h('div', { class: 'list' }, ...today_.map((x) => {
+      const names = crewOn(x);
+      return h('div', { class: 'row day-row' },
+        h('span', { class: 'when' }, x.start_time || 'All day'),
         h('div', { class: 'grow' }, h('b', {}, x.title),
-          h('div', { class: 'meta' }, [when({ day: x.day, due: null, start_time: x.start_time, end_time: null }), x.place, x.clients?.name].filter(Boolean).join(' · '))),
-        h('span', { class: x.status === 'tentative' ? 'chip' : 'chip on' }, x.status === 'tentative' ? 'Quoted' : held.length ? held.join(', ') : 'Needs crew'));
-    })) : h('p', { class: 'empty' }, 'No shoots in the next 7 days.')));
+          h('div', { class: 'meta' }, [x.place, x.clients?.name].filter(Boolean).join(' · ') || 'No place set'),
+          h('div', { class: 'meta' }, x.status === 'tentative' ? 'Quoted' : names.length ? names.join(', ') : 'Needs crew')));
+    })) : h('p', { class: 'empty' }, 'No shoots today.')));
 
-  // Past or undated open jobs: hidden from the Hub and the counts. Cancel marks the open parts
-  // cancelled (never deletes); parts someone holds are left alone.
-  if (past.length) {
-    root.append(h('div', { class: 'section' },
-      h('details', { class: 'fold' }, h('summary', {}, `Past or undated (${past.length})`),
-        h('div', { class: 'list mt8' }, ...past.map((j) => h('div', { class: 'row' },
-          h('div', { class: 'grow' }, h('b', {}, j.title), h('div', { class: 'meta' }, `${j.client} · ${when(j.lead)}`)),
-          h('button', { type: 'button', class: 'btn small', onclick: (async () => {
-            if (!confirm(`Cancel ${j.title}?`)) return;
-            refresh((await cancelJob(j.lead.group_id)) ?? `Cancelled: ${j.title}`);
-          }) as EventListener }, 'Cancel')))))));
-  }
+  // Next 7 days, one line each.
+  const week = shoots.filter((x) => x.day !== t0);
+  root.append(h('section', { class: 'section', id: 'sec-week' }, h('h3', {}, 'Next 7 days'),
+    week.length ? h('div', { class: 'compact' }, ...week.map((x) => {
+      const names = crewOn(x);
+      const tag = x.status === 'tentative' ? 'Quoted' : names.length ? names.join(', ') : 'Needs crew';
+      return h('div', { class: 'line' },
+        h('span', { class: 'when' }, x.day ? dayLabel(x.day) : 'No date'),
+        h('span', { class: 'what' }, x.title),
+        h('span', { class: tag === 'Needs crew' ? 'tag warn' : 'tag' }, tag));
+    })) : h('p', { class: 'empty' }, 'Nothing else this week.')));
 
-  // Hours and pay: approve on the Pay tab.
-  root.append(h('div', { class: 'section' }, h('h3', {}, 'Hours and pay'),
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, `${pending.length} ${pending.length === 1 ? 'entry' : 'entries'} waiting · ${money(owed)} approved, not paid`),
-      h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.go('pay')) as EventListener }, 'Open Pay'))));
+  // Numbers (owner only: pay owed is money; RLS returns nothing to anyone else anyway).
+  root.append(h('section', { class: 'section', id: 'sec-numbers' }, h('h3', {}, 'Numbers'),
+    h('div', { class: 'stats' },
+      stat(money(owed), 'pay owed (approved, not paid)'),
+      stat(`${pendingHours}h`, `waiting for approval`),
+      stat(String(open.length), plural(open.length, 'open ticket')),
+      stat(String(due.length), `edits due in 7 days${late.length ? `, ${late.length} late` : ''}`)),
+    h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.go('pay')) as EventListener }, 'Open Pay')));
 
-  // Edits due
   if (due.length) {
-    root.append(h('div', { class: 'section' }, h('h3', {}, 'Edits due'),
+    root.append(fold('edits', `Edits due (${due.length})`,
       h('div', { class: 'list' }, ...due.map((e) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, e.project), h('div', { class: 'meta' }, [e.people?.name, e.status].filter(Boolean).join(' · '))),
         h('span', { class: e.due! < t0 ? 'chip on' : 'chip' }, (e.due! < t0 ? 'Late · ' : 'Due ') + shortDate(e.due!)))))));
   }
 
-  // Crew requests (reply from Crew hub; Done here closes it)
-  root.append(h('div', { class: 'section' }, h('h3', {}, 'Crew requests'),
-    needs.length ? h('div', { class: 'list' }, ...needs.map((n) => h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body, h('div', { class: 'meta' }, n.people?.name ?? '')),
-      h('button', { type: 'button', class: 'btn small', onclick: (async () => { const err = await closeNeed(n.id); refresh(err ?? 'Closed.'); }) as EventListener }, 'Done'),
-    ))) : h('p', { class: 'empty' }, 'No open requests.')));
+  // Past or undated open jobs: hidden from the Hub and the counts. Cancel marks the open parts
+  // cancelled (never deletes); parts someone holds are left alone.
+  if (past.length) {
+    root.append(fold('past', `Past or undated (${past.length})`,
+      h('div', { class: 'list' }, ...past.map((j) => h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('b', {}, j.title), h('div', { class: 'meta' }, `${j.client} · ${when(j.lead)}`)),
+        h('button', { type: 'button', class: 'btn small', onclick: (async () => {
+          if (!confirm(`Cancel ${j.title}?`)) return;
+          refresh((await cancelJob(j.lead.group_id)) ?? `Cancelled: ${j.title}`);
+        }) as EventListener }, 'Cancel'))))));
+  }
 
-  // Sync status: Notion, inbox, Slack (sync_state), and the latest errors (sync_log).
-  root.append(h('div', { class: 'section' }, h('h3', {}, 'Sync'),
+  // New ticket, plus the test switch.
+  const tog = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  tog.checked = Boolean(s?.show_test_tickets);
+  tog.onchange = async () => { const err = await setShowTests(tog.checked); refresh(err ?? (tog.checked ? 'Test tickets visible to crew.' : 'Test tickets hidden.')); };
+  root.append(fold('ticket', 'New ticket', ticketForm(clients, refresh),
+    h('label', { class: 'cbx mt10' }, tog, 'Show test tickets to crew')));
+
+  // Sync status: Notion, inbox, Slack (sync_state), and the latest errors (sync_log). Open when something failed.
+  const syncBad = sync.state.some((x) => x.last_error);
+  root.append(fold('sync', syncBad ? 'Sync (error)' : 'Sync',
     sync.state.length ? h('div', { class: 'list' }, ...sync.state.map((x) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('b', {}, x.source), x.last_error ? h('div', { class: 'meta' }, 'Error: ' + x.last_error.slice(0, 160)) : null),
       h('span', { class: x.last_error ? 'chip on' : 'chip' }, x.last_synced ? dateTime(x.last_synced) : 'Never'))))
@@ -107,22 +128,24 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
       h('span', { class: 'meta' }, dateTime(e.at))))) : null));
 
   // Who's active (last sign-in)
-  root.append(h('div', { class: 'section' }, h('h3', {}, 'Crew'),
+  root.append(fold('crew', 'Crew last seen',
     h('div', { class: 'list' }, ...crew.filter((c) => c.active).map((c) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('b', {}, c.name), h('div', { class: 'meta' }, c.role)),
       h('span', { class: 'meta' }, c.last_seen_at ? 'Seen ' + new Date(c.last_seen_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Not signed in yet'))))));
 
-  root.append(ticketForm(clients, refresh));
-  const tog = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  tog.checked = Boolean(s?.show_test_tickets);
-  tog.onchange = async () => { const err = await setShowTests(tog.checked); refresh(err ?? (tog.checked ? 'Test tickets visible to crew.' : 'Test tickets hidden.')); };
-  root.append(h('div', { class: 'section' }, h('h3', {}, 'Testing'),
-    h('label', { class: 'cbx' }, tog, 'Show test tickets to crew')));
-  root.append(h('p', { class: 'meta muted' }, 'Sales and pipeline are in the Command Center for now.'));
+  root.append(h('p', { class: 'meta muted mt10' }, 'Sales and pipeline are in the ',
+    h('a', { href: COMMAND_CENTER, target: '_blank', rel: 'noopener' }, 'Command Center'), '.'));
   return root;
 }
 
-const stat = (n: number, label: string) => h('div', { class: 'stat' }, h('b', {}, String(n)), h('span', {}, label));
+// A folded section with an id, so "Needs you" rows and links can open it (shell reveal()).
+function fold(id: string, label: string, ...body: (Node | null)[]): HTMLElement {
+  return h('details', { class: 'fold section', id: 'sec-' + id }, h('summary', {}, label), h('div', { class: 'mt8' }, ...body));
+}
+// "Sat 12"
+const dayLabel = (d: string) => { const x = new Date(d + 'T12:00:00'); return x.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + x.getDate(); };
+
+const stat = (big: string, label: string) => h('div', { class: 'stat' }, h('b', {}, big), h('span', {}, label));
 function addDays(d: string, n: number): string { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); }
 
 // Owner ticket form. A shoot with editing posts two parts (shoot + edit) so crew can grab
@@ -167,7 +190,6 @@ function ticketForm(clients: string[], refresh: (msg?: string) => void): HTMLEle
     refresh(err ?? 'Ticket posted.');
   }) as EventListener }, 'Post ticket');
 
-  return h('div', { class: 'section' }, h('h3', {}, 'New ticket'),
-    h('div', { class: 'stack' }, svc, title, client, list, shootRow, editTog, editRow, note,
-      h('label', { class: 'cbx' }, isTest, 'Test ticket (crew only see it when testing is on)'), post, msg));
+  return h('div', { class: 'stack' }, svc, title, client, list, shootRow, editTog, editRow, note,
+    h('label', { class: 'cbx' }, isTest, 'Test ticket (crew only see it when testing is on)'), post, msg);
 }

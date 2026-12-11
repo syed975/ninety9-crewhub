@@ -1,6 +1,7 @@
 // Stroke icons for the bottom bar, sidebar and More sheet. Plain SVG paths (24x24, drawn
 // with currentColor) so they follow the text color and need no icon font or image files.
 const PATHS: Record<string, string> = {
+  home: 'M3 15a9 9 0 0 1 18 0M12 15l4.5-4.5M3 19h18M12 15h.01',
   dash: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z',
   creative: 'M3 4h18v16H3zM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4',
   crewhub: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M16 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.6',

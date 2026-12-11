@@ -62,6 +62,8 @@ const READ_ONLY_RPCS = {
   edit_board: { days: 30 },
   gear_desk: {},
   gear_shoots: {},
+  // 0030 Home: one jsonb for the caller; null without a signed-in person
+  home_dashboard: {},
 };
 
 // ---------- scanner ----------

@@ -379,7 +379,10 @@ do $$
 begin
   update public.modules set enabled = true where key = 'sales';
   if not exists (select 1 from public.modules where key = 'sales' and enabled) then raise exception 'FAIL: owner cannot toggle a module'; end if;
-  if not exists (select 1 from public.modules where key = 'dash' and config->'primary'->>'owner' = '1' and config->>'group' = 'Admin') then raise exception 'FAIL: 0019 bottom bar slots missing'; end if;
+  -- 0030 moves Command off slot 1 (Home takes it); the group from 0019 stays.
+  if not exists (select 1 from public.modules where key = 'dash' and config->>'group' = 'Admin' and config ? 'primary') then raise exception 'FAIL: 0019 bottom bar slots missing'; end if;
+  if not exists (select 1 from public.modules where key = 'home' and config->'primary'->>'crew' = '1' and config->'primary'->>'owner' = '1') then raise exception 'FAIL: 0030 Home is not slot 1'; end if;
+  if exists (select 1 from public.modules where key = 'hub' and 'crew' = any (roles)) then raise exception 'FAIL: 0030 Hub still a crew tab'; end if;
   if not exists (select 1 from public.crew_workload(14) where name = 'Test Owner') then raise exception 'FAIL: owner workload misses own row'; end if;
   if not exists (select 1 from public.hours where person_id = '00000000-0000-0000-0000-0000000000c1') then raise exception 'FAIL: owner cannot open crew pages'; end if;
   update public.settings set partner_money = true where id = 1;
@@ -2586,6 +2589,155 @@ begin
   perform pg_temp.rls_expect('select * from public.edit_board(30)', 'permission denied');
   perform pg_temp.rls_expect('select * from public.gear_checkouts', 'permission denied');
   perform pg_temp.rls_expect('select * from public.edit_reviews', 'permission denied');
+end $$;
+
+-- 30. Home (0030): home_dashboard() returns one jsonb for the caller only. Crew get no one
+-- else's pay, no client prices, no private client names, no quotes/office/booking intake;
+-- partner without partner_money gets no $; anon can't call it; home_layout is own-row only.
+reset role;
+create temp table _home (who text, j jsonb) on commit drop;
+grant all on _home to authenticated;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Clash: crew A holds a 10 AM–12 PM shoot today; an open 11 AM job the same day overlaps it.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, status) values
+  ('00000000-0000-0000-0000-0000000030a1', '00000000-0000-0000-0000-00000000c11e', 'RLS home held', 'Video', public.central_today(), '10 AM', '12 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-0000000030a2', '00000000-0000-0000-0000-00000000c11e', 'RLS home open clash', 'Video', public.central_today(), '11 AM', null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000000030a3', '00000000-0000-0000-0000-00000000c11e', 'RLS home open later', 'Video', public.central_today(), '3 PM', null, 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, start_time, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000030f1', '00000000-0000-0000-0000-0000000030b1', '00000000-0000-0000-0000-0000000030a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS home held', public.central_today(), '10 AM', 'grabbed', '00000000-0000-0000-0000-0000000000c1', 2),
+  ('00000000-0000-0000-0000-0000000030f2', '00000000-0000-0000-0000-0000000030b2', '00000000-0000-0000-0000-0000000030a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS home open clash', public.central_today(), '11 AM', 'open', null, 2),
+  ('00000000-0000-0000-0000-0000000030f3', '00000000-0000-0000-0000-0000000030b3', '00000000-0000-0000-0000-0000000030a3', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS home open later', public.central_today(), '3 PM', 'open', null, 2);
+set local role authenticated;
+
+-- Crew A
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+insert into _home select 'crew', public.home_dashboard();
+do $$
+declare j jsonb := (select j from _home where who = 'crew');
+begin
+  if not exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
+                  where x->>'ticket_id' = '00000000-0000-0000-0000-0000000030f2' and x->>'clash' = 'RLS home held') then
+    raise exception 'FAIL: crew Home job that overlaps their own shoot has no clash'; end if;
+  if exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
+              where x->>'ticket_id' = '00000000-0000-0000-0000-0000000030f3' and x->>'clash' is not null) then
+    raise exception 'FAIL: crew Home job that does not overlap shows a clash'; end if;
+end $$;
+do $$
+declare j jsonb := (select j from _home where who = 'crew');
+begin
+  if j is null or j->>'role' <> 'crew' then raise exception 'FAIL: crew Home is empty'; end if;
+  if j ?| array['needs', 'nums', 'decisions', 'intake', 'sync', 'crewnow', 'creative', 'load', 'sched', 'days'] then
+    raise exception 'FAIL: crew Home has owner/partner cards (needs, numbers, decisions, intake, sync ...)'; end if;
+  if j::text ~* '(zedprivate|private person|secret st|1 home st|smith proposal|rls intake client|rls search decision|rls quote lead|rls search note b|b edit|995|777|\$500)' then
+    raise exception 'FAIL: crew Home leaks a private client, someone else''s row, a price or decision dollars'; end if;
+  if (j->'week'->>'est_pay')::numeric is distinct from
+     (select round(coalesce(sum(est_pay), 0), 2) from public.my_week((j->'week'->>'start')::date)) then
+    raise exception 'FAIL: crew Home week pay is not the caller''s own my_week()'; end if;
+  if not exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
+                  where x->>'shoot_id' = '00000000-0000-0000-0000-0000000005b7' and x->>'title' = 'Headshots' and x->>'place' is null)
+     and (j->'jobs'->>'n')::int <= 4 then
+    raise exception 'FAIL: crew Home jobs miss a private job by its public title (or show its place)'; end if;
+  if (j->'inbox'->>'unread')::int <> (select count(*) from public.notifications where person_id = public.my_person_id() and read_at is null) then
+    raise exception 'FAIL: crew Home inbox count is not their own'; end if;
+  if octet_length(j::text) > 16000 then raise exception 'FAIL: crew Home payload over 16 KB (%)', octet_length(j::text); end if;
+  raise notice 'home payload crew: % bytes', octet_length(j::text);
+end $$;
+
+-- Layout: own row only, cleaned, read back through home_dashboard().
+select public.set_home_layout('{"order":["week","next","BAD KEY","edits"],"hidden":["posts"],"extra":"x"}');
+do $$
+declare l jsonb := public.home_dashboard()->'layout';
+begin
+  if l->'order' <> '["week","next","edits"]'::jsonb or l->'hidden' <> '["posts"]'::jsonb or l ? 'extra' then
+    raise exception 'FAIL: set_home_layout did not save a clean layout (%)', l; end if;
+  update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c2';
+  if exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c2' and home_layout is not null) then
+    raise exception 'FAIL: crew changed someone else''s Home layout'; end if;
+  begin
+    perform public.set_home_layout('[1,2]');
+    raise exception 'FAIL: set_home_layout took a non-object';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+end $$;
+
+-- Partner, money off: creative, load, schedule, intake; no $ and no owner cards.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+insert into _home select 'partner', public.home_dashboard();
+do $$
+declare j jsonb := (select j from _home where who = 'partner');
+begin
+  if not (j ?& array['creative', 'load', 'sched', 'intake', 'week']) then raise exception 'FAIL: partner Home misses its cards'; end if;
+  if j ?| array['needs', 'nums', 'decisions', 'sync', 'crewnow'] then raise exception 'FAIL: partner Home has owner-only cards'; end if;
+  if (j->>'pay')::boolean or j->'week'->>'est_pay' is not null then raise exception 'FAIL: partner without partner_money gets $ on Home'; end if;
+  if j::text ~* '(\$500|rls-intake@|995|777)' then raise exception 'FAIL: partner Home has a budget, contact, price or decision dollars'; end if;
+  if not exists (select 1 from jsonb_array_elements(j->'intake'->'list') x where x->>'id' = 'rls-test-intake') then
+    raise exception 'FAIL: partner Home misses booking intake'; end if;
+  update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c1';
+  if exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c1' and home_layout->'order' = '["x"]') then
+    raise exception 'FAIL: partner changed crew''s Home layout'; end if;
+  raise notice 'home payload partner: % bytes', octet_length(j::text);
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.home_dashboard()->'week'->>'est_pay' is null then raise exception 'FAIL: partner with partner_money gets no week pay'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Owner: the Command cards; can't change someone else's layout either.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+insert into _home select 'owner', public.home_dashboard();
+do $$
+declare j jsonb := (select j from _home where who = 'owner');
+begin
+  if not (j ?& array['needs', 'nums', 'days', 'decisions', 'intake', 'crewnow', 'sync']) then raise exception 'FAIL: owner Home misses Command cards'; end if;
+  if j ? 'jobs' or j ? 'week' then raise exception 'FAIL: owner Home has crew cards'; end if;
+  if j->'nums'->>'owed' is null then raise exception 'FAIL: owner Home has no pay owed'; end if;
+  if j::text ~* '(\$500|rls-intake@)' then raise exception 'FAIL: owner Home carries intake budgets or contacts (Booking intake has them)'; end if;
+  begin
+    update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c2';
+    raise exception 'FAIL: owner changed crew''s Home layout';
+  exception when insufficient_privilege then null;
+  end;
+  raise notice 'home payload owner: % bytes', octet_length(j::text);
+end $$;
+
+-- No linked person gets null; anon can't call either function.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if public.home_dashboard() is not null then raise exception 'FAIL: home_dashboard returns data with no signed-in person'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform public.home_dashboard();
+    raise exception 'FAIL: anon can call home_dashboard';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.set_home_layout('{}');
+    raise exception 'FAIL: anon can call set_home_layout';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 reset role;

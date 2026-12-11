@@ -7,6 +7,7 @@ import { h } from '../lib/dom';
 import { cancelJob, clientNames, crewList, isOpenNow, listTickets, openNeeds, postJob, setShowTests, settings, today, type NewJob } from '../lib/data';
 import { payLines, rateOn, rates } from '../lib/admin';
 import { editQueue, shootsBetween, syncStatus, type ShootRow } from '../lib/hub';
+import { setupNeed } from '../lib/syncsetup';
 import { pendingClaimCount } from '../lib/claims';
 import { payrollReady } from '../lib/pay';
 import { waitingDecisions } from '../lib/office';
@@ -131,13 +132,20 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   root.append(fold('testrun', 'Test run as crew', testRunBlock(ctx, crew)));
 
   // Sync status: Notion, inbox, Slack (sync_state), and the latest errors (sync_log). Open when something failed.
-  const syncBad = sync.state.some((x) => x.last_error);
+  // Setup waiting on Zuhayr (F24) shows as "Needs setup" with the fix, not as an error.
+  const realErrs = sync.errors.filter((e) => !setupNeed(e.source, e.message)).slice(0, 5);
+  const syncBad = sync.state.some((x) => x.last_error && !setupNeed(x.source, x.last_error));
   root.append(fold('sync', syncBad ? 'Sync (error)' : 'Sync',
-    sync.state.length ? h('div', { class: 'list' }, ...sync.state.map((x) => h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('b', {}, x.source), x.last_error ? h('div', { class: 'meta' }, 'Error: ' + x.last_error.slice(0, 160)) : null),
-      h('span', { class: x.last_error ? 'chip on' : 'chip' }, x.last_synced ? dateTime(x.last_synced) : 'Never'))))
+    sync.state.length ? h('div', { class: 'list' }, ...sync.state.map((x) => {
+      const need = setupNeed(x.source, x.last_error);
+      return h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('b', {}, x.source),
+          need ? h('div', { class: 'meta' }, `Needs setup: ${need.what}. ${need.fix}`)
+            : x.last_error ? h('div', { class: 'meta' }, 'Error: ' + x.last_error.slice(0, 160)) : null),
+        h('span', { class: x.last_error && !need ? 'chip on' : 'chip' }, need ? 'Setup' : x.last_synced ? dateTime(x.last_synced) : 'Never'));
+    }))
       : h('p', { class: 'empty' }, 'No sync has run yet.'),
-    sync.errors.length ? h('div', { class: 'list mt8' }, ...sync.errors.map((e) => h('div', { class: 'row' },
+    realErrs.length ? h('div', { class: 'list mt8' }, ...realErrs.map((e) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('b', {}, e.source), h('div', { class: 'meta' }, (e.message ?? '').slice(0, 200))),
       h('span', { class: 'meta' }, dateTime(e.at))))) : null));
 

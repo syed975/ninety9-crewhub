@@ -25,6 +25,7 @@ import type { Ctx } from '../modules/types';
 import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
 import { isLate, setTaskDone } from '../lib/tasks';
+import { setupNeeds } from '../lib/syncsetup';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -104,6 +105,20 @@ export function glance(d: HomeData | null, ctx: Ctx, offline: boolean): HTMLElem
 
 function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
   const n = d.next;
+  // Editors (editing / design only) don't shoot: with no shoot booked, the hero is their next
+  // edit, not "No shoots booked. Grab a job" (F24).
+  const e = !n && d.editor ? (d.edits?.list ?? [])[0] : undefined;
+  if (e) {
+    const late = !!e.due && e.due < d.today;
+    return [h('section', { class: 'card hero', id: 'sec-hero' },
+      h('div', { class: 'hero-top' },
+        h('span', { class: 'klbl hero-lbl' + (late || e.due === d.today ? ' live' : '') }, 'Next edit'),
+        h('span', { class: late ? 'chip dg' : e.status === 'In review' ? 'chip wn' : 'chip in' }, late ? 'Late' : editStatus(e.status))),
+      h('button', { type: 'button', class: 'hero-title disp', onclick: (() => ctx.go('edits')) as EventListener }, e.title),
+      h('p', { class: 'hero-big disp' }, e.due ? (late ? 'Due ' + dayLabel(e.due, d.today).replace(/^(Yesterday)$/, 'yesterday') : 'Due ' + dayLabel(e.due, d.today).replace(/^(Today|Tomorrow)$/, (w) => w.toLowerCase())) : 'No due date'),
+      h('p', { class: 'hero-sub muted' }, [`${d.edits?.n ?? 1} ${plural(d.edits?.n ?? 1, 'edit')} on you`, e.revisions ? `${e.revisions} ${plural(e.revisions, 'revision')}` : null].filter(Boolean).join(' · '))),
+      shortcuts([['My edits', () => ctx.go('edits')], ['To edit', () => ctx.go('jobs')], ['Hours', () => ctx.go('hours')]])];
+  }
   if (!n) {
     return [h('section', { class: 'card hero', id: 'sec-hero' },
       h('p', { class: 'klbl hero-lbl' }, 'Next shoot'),
@@ -183,7 +198,7 @@ function shortcuts(list: [string, () => void][]): HTMLElement {
 
 // ---------------------------------------------------------------- 4. Needs you
 
-interface NeedRow { rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
+interface NeedRow { id?: string; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
 
 function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   const out: NeedRow[] = [];
@@ -191,10 +206,13 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   for (const e of d.edits?.list ?? []) {
     if (!e.due || e.due > soon) continue;
     const late = e.due < d.today;
-    out.push({ rank: late ? 0 : e.due === d.today ? 1 : 1.5, chip: [late ? 'Late' : e.due === d.today ? 'Today' : dayLabel(e.due, d.today).split(',')[0], late || e.due === d.today ? 'dg' : 'wn'],
+    out.push({ id: e.id, rank: late ? 0 : e.due === d.today ? 1 : 1.5, chip: [late ? 'Late' : e.due === d.today ? 'Today' : dayLabel(e.due, d.today).split(',')[0], late || e.due === d.today ? 'dg' : 'wn'],
       title: e.title, detail: `Edit · ${editStatus(e.status)}`, actions: [go('Open', () => ctx.go('edits'))] });
   }
   for (const x of d.deliv ?? []) {
+    // Same edit already listed above (due soon): add "Review link not sent" to that row, not a second row.
+    const dup = x.type === 'edit' ? out.find((r) => r.id === x.id) : undefined;
+    if (dup) { dup.detail += ' · Review link not sent'; continue; }
     out.push({ rank: x.due && x.due < d.today ? 0 : 1.6, chip: [x.due && x.due < d.today ? 'Late' : x.due ? dayLabel(x.due, d.today).split(',')[0] : 'Link', 'wn'],
       title: x.title, detail: [x.what, x.type === 'edit' ? 'Review link not sent' : x.step].filter(Boolean).join(' · '), actions: [go('Upload', () => ctx.go(x.type === 'edit' ? 'edits' : 'deliv'))] });
   }
@@ -237,7 +255,10 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
     [d.intake?.n ?? 0, 3, ['New', 'in'], `${d.intake?.n ?? 0} new ${plural(d.intake?.n ?? 0, 'booking')}`, (d.intake?.list ?? []).map((x) => x.who).filter(Boolean).join(', ') || 'Booking intake', 'Open', () => ctx.go('booking')],
     [n.past, 3, ['Old', 'wn'], `${n.past} past ${plural(n.past, 'job')} still open`, 'Command', 'Open', () => ctx.go('dash', 'past')],
   ];
-  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...teamTaskNeeds(d, ctx)];
+  // Setup waiting on Zuhayr (F24): calm, with the one-line fix. Real sync failures stay red in the header.
+  const setup: NeedRow[] = setupNeeds(d.sync?.state ?? []).map((x) => ({ rank: 2.5, chip: ['Setup', 'in'] as [string, string],
+    title: `Needs setup: ${x.what}`, detail: x.fix, actions: [go('Details', () => ctx.go('dash', 'sync'))] }));
+  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...teamTaskNeeds(d, ctx)];
 }
 
 /** Zuhayr / Huzaifa: crew tasks that are late, and ones done in the last day (0036). */

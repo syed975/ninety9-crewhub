@@ -4,6 +4,7 @@
 // No prices or rates anywhere: team_schedule() and team_list() (0009) don't return any,
 // and private clients come back as the job type only.
 import { dot, h } from '../lib/dom';
+import { ask } from '../lib/ask';
 import { undoable } from '../lib/undo';
 import { listTickets, postBoard, teamBoard } from '../lib/data';
 import { hubBlocks, pinPost, posts, removePost, saveHubBlock, teamList, teamSchedule, type HubBlock, type TeamMember } from '../lib/hub';
@@ -47,7 +48,7 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
         postFoot(p, me.id, reads, receipts.find((r) => r.board_id === p.id), refresh)),
       owner ? h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'btn small', onclick: (async () => refresh((await pinPost(p.id, !p.pinned)) ?? (p.pinned ? 'Unpinned.' : 'Pinned.'))) as EventListener }, p.pinned ? 'Unpin' : 'Pin'),
-        h('button', { type: 'button', class: 'btn small', onclick: (async () => { if (confirm('Remove this post?')) refresh((await removePost(p.id)) ?? 'Removed.'); }) as EventListener }, 'Remove'),
+        h('button', { type: 'button', class: 'btn small', onclick: (async () => { if (await ask('Remove this post?', 'Remove', 'Crew stop seeing it on Home.')) refresh((await removePost(p.id)) ?? 'Removed.'); }) as EventListener }, 'Remove'),
       ) : null))));
     // Mark what's on screen as seen (only posts I haven't seen yet, so no needless writes).
     const unseen = ids.filter((id) => !reads.some((r) => r.board_id === id));

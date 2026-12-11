@@ -2,6 +2,7 @@
 // Since 0032 the shell adds My hours / Inbox under the profile and "Everything else" (every
 // other page, by hub) before This phone: see everything.ts.
 import { h } from '../lib/dom';
+import { ask } from '../lib/ask';
 import { signOut, type Person } from '../lib/auth';
 import { addNeed, myNeeds, myProfile } from '../lib/data';
 import { reviews } from '../lib/crew';
@@ -71,6 +72,6 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
     h('div', { id: 'sec-appearance' }, appearanceSection(me.id, me.role === 'owner')),
     h('div', { class: 'section', id: 'sec-phone' }, h('h2', {}, 'This phone'),
       h('button', { type: 'button', class: 'btn', onclick: openInstall as EventListener }, 'Install and notifications')),
-    h('button', { type: 'button', class: 'btn', onclick: (() => { void signOut(); }) as EventListener }, 'Sign out'),
+    h('button', { type: 'button', class: 'btn', onclick: (async () => { if (await ask('Sign out of Slate?', 'Sign out', 'You sign back in with your email link or Google.')) void signOut(); }) as EventListener }, 'Sign out'),
   );
 }

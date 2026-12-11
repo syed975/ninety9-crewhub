@@ -163,7 +163,7 @@ export interface SyncLog { at: string; source: string; ok: boolean; message: str
 export async function syncStatus(): Promise<{ state: SyncState[]; errors: SyncLog[] }> {
   const [{ data: state }, { data: errors }] = await Promise.all([
     supabase.from('sync_state').select('source, last_synced, last_error').order('source'),
-    supabase.from('sync_log').select('at, source, ok, message').eq('ok', false).order('at', { ascending: false }).limit(5),
+    supabase.from('sync_log').select('at, source, ok, message').eq('ok', false).order('at', { ascending: false }).limit(30), // setup ones are filtered out on Command (F24)
   ]);
   return { state: (state as SyncState[]) ?? [], errors: (errors as SyncLog[]) ?? [] };
 }

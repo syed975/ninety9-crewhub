@@ -2041,8 +2041,10 @@ insert into public.office_task_done (task_key, title, done_by) values
   ('rls-test-task', 'RLS task', '00000000-0000-0000-0000-0000000000a1') on conflict (task_key) do nothing;
 insert into public.office_answers (decision_key, decision, answer, answered_by) values
   ('rls-test-decision', 'RLS decision', 'Yes', '00000000-0000-0000-0000-0000000000a1') on conflict (decision_key) do nothing;
-insert into public.booking_intake (notion_id, client, service, status) values
-  ('rls-test-intake', 'RLS Intake Client', 'Video', 'New') on conflict (notion_id) do nothing;
+-- Submitted in the far future so it sorts first in Home's 3-row intake list, however many
+-- real New bookings prod has (F24: no check may depend on real data).
+insert into public.booking_intake (notion_id, client, service, status, submitted_at) values
+  ('rls-test-intake', 'RLS Intake Client', 'Video', 'New', now() + interval '100 years') on conflict (notion_id) do nothing;
 insert into public.booking_intake_private (notion_id, budget, email) values
   ('rls-test-intake', '$500 to $1000', 'rls-intake@example.test') on conflict (notion_id) do nothing;
 update public.settings set partner_money = true where id = 1; -- even with money on, the partner gets no budgets
@@ -2617,15 +2619,24 @@ set local role authenticated;
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
 insert into _home select 'crew', public.home_dashboard();
+-- F24 (0041): the test jobs are checked in the FULL list (home_open_jobs()), not Home's first 4,
+-- so real open jobs on prod can't push them out. Home's list must be that list's first 4.
 do $$
 declare j jsonb := (select j from _home where who = 'crew');
 begin
-  if not exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
-                  where x->>'ticket_id' = '00000000-0000-0000-0000-0000000030f2' and x->>'clash' = 'RLS home held') then
+  if not exists (select 1 from public.home_open_jobs() o
+                  where o.job->>'ticket_id' = '00000000-0000-0000-0000-0000000030f2' and o.job->>'clash' = 'RLS home held') then
     raise exception 'FAIL: crew Home job that overlaps their own shoot has no clash'; end if;
-  if exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
-              where x->>'ticket_id' = '00000000-0000-0000-0000-0000000030f3' and x->>'clash' is not null) then
-    raise exception 'FAIL: crew Home job that does not overlap shows a clash'; end if;
+  if not exists (select 1 from public.home_open_jobs() o where o.job->>'ticket_id' = '00000000-0000-0000-0000-0000000030f3')
+     or exists (select 1 from public.home_open_jobs() o
+                 where o.job->>'ticket_id' = '00000000-0000-0000-0000-0000000030f3' and o.job->>'clash' is not null) then
+    raise exception 'FAIL: crew Home job that does not overlap is missing or shows a clash'; end if;
+  if (j->'jobs'->>'n')::int <> (select count(*) from public.home_open_jobs())
+     or j->'jobs'->'list' <> coalesce((select jsonb_agg(z.job order by z.sort_key)
+                                         from (select * from public.home_open_jobs() o order by o.sort_key limit 4) z), '[]'::jsonb) then
+    raise exception 'FAIL: crew Home jobs card is not the first 4 of home_open_jobs()'; end if;
+  if exists (select 1 from public.home_open_jobs() o where o.job::text ~* '(zedprivate|private person|secret st|1 home st|\$500)') then
+    raise exception 'FAIL: crew open jobs leak a private client name or place'; end if;
 end $$;
 do $$
 declare j jsonb := (select j from _home where who = 'crew');
@@ -2640,9 +2651,8 @@ begin
   if (j->'week'->>'est_pay')::numeric is distinct from
      (select round(coalesce(sum(est_pay), 0), 2) from public.my_week((j->'week'->>'start')::date)) then
     raise exception 'FAIL: crew Home week pay is not the caller''s own my_week()'; end if;
-  if not exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
-                  where x->>'shoot_id' = '00000000-0000-0000-0000-0000000005b7' and x->>'title' = 'Headshots' and x->>'place' is null)
-     and (j->'jobs'->>'n')::int <= 4 then
+  if not exists (select 1 from public.home_open_jobs() o
+                  where o.job->>'shoot_id' = '00000000-0000-0000-0000-0000000005b7' and o.job->>'title' = 'Headshots' and o.job->>'place' is null) then
     raise exception 'FAIL: crew Home jobs miss a private job by its public title (or show its place)'; end if;
   if (j->'inbox'->>'unread')::int <> (select count(*) from public.notifications where person_id = public.my_person_id() and read_at is null) then
     raise exception 'FAIL: crew Home inbox count is not their own'; end if;
@@ -2677,6 +2687,7 @@ declare j jsonb := (select j from _home where who = 'partner');
 begin
   if not (j ?& array['creative', 'load', 'sched', 'intake', 'week']) then raise exception 'FAIL: partner Home misses its cards'; end if;
   if j ?| array['needs', 'nums', 'decisions', 'sync', 'crewnow'] then raise exception 'FAIL: partner Home has owner-only cards'; end if;
+  if exists (select 1 from public.home_open_jobs()) then raise exception 'FAIL: home_open_jobs() returns jobs to the partner (crew only)'; end if;
   if (j->>'pay')::boolean or j->'week'->>'est_pay' is not null then raise exception 'FAIL: partner without partner_money gets $ on Home'; end if;
   if j::text ~* '(\$500|rls-intake@|\m995\M|\m777\M)' then raise exception 'FAIL: partner Home has a budget, contact, price or decision dollars'; end if;
   if not exists (select 1 from jsonb_array_elements(j->'intake'->'list') x where x->>'id' = 'rls-test-intake') then
@@ -2708,6 +2719,7 @@ declare j jsonb := (select j from _home where who = 'owner');
 begin
   if not (j ?& array['needs', 'nums', 'days', 'decisions', 'intake', 'crewnow', 'sync']) then raise exception 'FAIL: owner Home misses Command cards'; end if;
   if j ? 'jobs' or j ? 'week' then raise exception 'FAIL: owner Home has crew cards'; end if;
+  if exists (select 1 from public.home_open_jobs()) then raise exception 'FAIL: home_open_jobs() returns jobs to the owner (crew only)'; end if;
   if j->'nums'->>'owed' is null then raise exception 'FAIL: owner Home has no pay owed'; end if;
   if j::text ~* '(\$500|rls-intake@)' then raise exception 'FAIL: owner Home carries intake budgets or contacts (Booking intake has them)'; end if;
   begin
@@ -2741,6 +2753,35 @@ begin
     raise exception 'FAIL: anon can call set_home_layout';
   exception when insufficient_privilege then null;
   end;
+  begin
+    perform public.home_open_jobs();
+    raise exception 'FAIL: anon can call home_open_jobs';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 30b. Setup isn't a sync error (0041). hub_counts() sync_errors goes up for a real failure,
+-- not for setup waiting on Zuhayr. Counted as a difference, so real sync_log rows don't matter.
+reset role;
+create temp table _se (n int) on commit drop;
+grant all on _se to authenticated;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+insert into _se select (public.hub_counts()->>'sync_errors')::int;
+reset role;
+insert into public.sync_log (source, ok, message) values
+  ('mega', false, 'GH_DISPATCH_TOKEN is not set, so the MEGA sorter was not started'),
+  ('notion_leads', false, 'error: Leads not shared with the CrewHub Notion connection'),
+  ('notion', false, 'RLS real failure');
+set local role authenticated;
+do $$
+begin
+  if not public.sync_is_setup('GH_DISPATCH_TOKEN is not set') or public.sync_is_setup('permission denied for function is_lead')
+     or public.sync_is_setup(null) then
+    raise exception 'FAIL: sync_is_setup() patterns'; end if;
+  if (public.hub_counts()->>'sync_errors')::int <> (select n from _se) + 1 then
+    raise exception 'FAIL: hub_counts() counts setup as sync errors (or misses a real one)'; end if;
 end $$;
 
 -- 31. Field polish (0031): Got it on the call time, parking note, offline-safe clock and
@@ -3613,15 +3654,23 @@ update public.crew_tasks set status = 'open' where id = '00000000-0000-0000-0000
 set local role service_role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 do $$
-declare n int;
+declare n int; m int; got int;
 begin
   if not exists (select 1 from public.mega_job_todo(false) where ticket_id = '00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: edit-only ticket not on the list'; end if;
   if not exists (select 1 from public.mega_job_todo(false) where task_id = '00000000-0000-0000-0000-0000000036b1') then raise exception 'FAIL: task with a folder not on the list'; end if;
   if exists (select 1 from public.mega_job_todo(false) where task_id = '00000000-0000-0000-0000-0000000036a1') then raise exception 'FAIL: task without Needs a folder on the list'; end if;
-  select count(*) into n from public.mega_job_claim(25, false) c
-   where (c.type = 'edit' and c.label = 'RLS 36 reel' and c.client is null)
-      or (c.type = 'edit' and c.label = 'RLS 36 B edit' and c.client = 'RLS Test Client')
-      or (c.type = 'task' and c.label = 'RLS 36 cut a reel');
+  -- Claim in batches of 25 until the queue is empty (F24): real queued jobs on prod can come
+  -- before the test ones. Everything claimed here is rolled back with the rest of the test.
+  n := 0;
+  for i in 1..40 loop
+    select count(*) filter (where (c.type = 'edit' and c.label = 'RLS 36 reel' and c.client is null)
+                               or (c.type = 'edit' and c.label = 'RLS 36 B edit' and c.client = 'RLS Test Client')
+                               or (c.type = 'task' and c.label = 'RLS 36 cut a reel')),
+           count(*)
+      into m, got from public.mega_job_claim(25, false) c;
+    n := n + m;
+    exit when got = 0 or n >= 3;
+  end loop;
   if n <> 3 then raise exception 'FAIL: mega_job_claim rows (%)', n; end if;
   if exists (select 1 from public.mega_job_todo(false) where ticket_id = '00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: claimed job still listed'; end if;
   update public.job_storage set status = 'made', folder_handle = 'rlsJ36a', folder_url = 'https://mega.nz/folder/rls36j#k', edits_url = 'https://mega.nz/folder/rls36e#k', folder_name = '_Inbox/x - Edit', locked_until = null

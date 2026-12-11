@@ -2,6 +2,7 @@
 // "Who are you?" → tap your name → "Waiting for Zuhayr to approve" → (approved) setup.
 // The list comes from unclaimed_names(): names only, nothing else about anyone.
 import { h, brandMark } from '../lib/dom';
+import { ask } from '../lib/ask';
 import { signOut } from '../lib/auth';
 import { cancelClaim, claimName, myClaim, onMyClaim, unclaimedNames } from '../lib/claims';
 import { notInvitedScreen } from './home';
@@ -58,7 +59,7 @@ export async function claimScreen(who: string | undefined, again: () => void): P
   }
   const names = await unclaimedNames();
   const pick = async (id: string, name: string) => {
-    if (!confirm(`You're ${name}?`)) return;
+    if (!(await ask(`Are you ${name}?`, `Yes, I'm ${name.split(' ')[0]}`, 'Zuhayr gets a message and lets you in. A wrong pick uses one of your tries.'))) return;
     const err = await claimName(id);
     if (err) { msg.textContent = err; return; }
     again();

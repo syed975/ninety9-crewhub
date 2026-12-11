@@ -18,6 +18,7 @@ import type { CommandCenter } from '../../lib/command-types';
 import { clock, todayCentral } from '../../lib/when';
 import { whenSettled } from '../../lib/undo';
 import { askAgents, takeAgentsHash } from '../../lib/agentslink';
+import { takePart } from '../../lib/deeplink';
 import type { Ctx } from '../../modules/types';
 import { open, type Env } from './parts';
 import { overview } from './overview';
@@ -110,5 +111,10 @@ export async function mountCommand(ctx: Ctx, host: HTMLElement): Promise<void> {
 
   redrawOnLayout = () => { if (host.isConnected) draw(); };
   draw();
+  // #/command/<part> (F24, lib/deeplink.ts): scroll to that part once it's drawn, and again
+  // after fresh data, since Home above it can still grow while it loads.
+  const part = takePart();
+  if (part) requestAnimationFrame(() => jump(part));
   if (!commandIsFresh()) await load();
+  if (part) whenSettled(() => window.setTimeout(() => { if (host.isConnected) jump(part); }, 300));
 }

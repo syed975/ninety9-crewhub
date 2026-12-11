@@ -141,7 +141,7 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
       return h('label', { class: 'cbx' }, box, ' ', i.item,
         p.lead && by ? h('span', { class: 'meta muted' }, ` (${by} ticked)`) : null,
         p.lead ? h('button', { type: 'button', class: 'btn small', 'aria-label': 'Remove ' + i.item,
-          onclick: ((e: Event) => { e.preventDefault(); void act(() => removeShot(i.id), 'Removed.'); }) as EventListener }, 'Remove') : null);
+          onclick: (async (e: Event) => { e.preventDefault(); if (await ask(`Remove "${i.item}" from the shot list?`, 'Remove')) void act(() => removeShot(i.id), 'Removed.'); }) as EventListener }, 'Remove') : null);
     };
     const add = p.lead ? (() => {
       const input = h('input', { placeholder: 'Add a shot', 'aria-label': 'Add a shot', maxlength: '200' }) as HTMLInputElement;

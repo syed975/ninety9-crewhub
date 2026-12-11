@@ -56,6 +56,8 @@ const READ_ONLY_RPCS = {
   onboarding_progress: {},
   // 0027 global search: security invoker; returns nothing without a signed-in person
   search_all: { q: 'test', lim: 8 },
+  // 0029 Schedule lanes: owner/partner only; nothing without a signed-in person
+  schedule_lanes: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },
 };
 
 // ---------- scanner ----------

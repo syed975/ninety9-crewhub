@@ -3,23 +3,26 @@
 // every shoot with crew colors, Quoted ones marked, and "Who's free" for a picked day from
 // Availability. Tap a shoot to open its page. Rows come from schedule_shoots() / who_is_free()
 // (0020): private clients by job type for crew, no prices for anyone.
+// Owner/partner also get Master / Lanes / Load (screens/schedule-lead.ts, 0029).
 import { dot, h } from '../lib/dom';
 import { addDays, centralToday, hourRuns, isoDay, longDay, scheduleShoots, whoIsFree, type SchedShoot } from '../lib/shoots';
 import { openShoot } from '../lib/shootlink';
 import type { Ctx } from '../modules/types';
+import { leadView, type LeadView } from './schedule-lead';
 import '../styles/shoots.css';
 
-type View = 'agenda' | 'week' | 'month';
+type View = 'agenda' | 'week' | 'month' | LeadView;
 const VIEW_KEY = 'crewhub-schedule-view';
 const VIEWS: [View, string][] = [['agenda', 'Agenda'], ['week', 'Week'], ['month', 'Month']];
+const LEAD_VIEWS: [View, string][] = [...VIEWS, ['master', 'Master'], ['lanes', 'Lanes'], ['load', 'Load']];
 
 // Kept between redraws (live updates, after an action) while the app is open.
 let anchor = '';      // a day inside the week/month on screen
 let picked = '';      // the day picked in Month/Week (shows its shoots + who's free)
 
-function savedView(): View {
+function savedView(views: [View, string][]): View {
   const v = localStorage.getItem(VIEW_KEY) as View | null;
-  if (v && VIEWS.some(([k]) => k === v)) return v;
+  if (v && views.some(([k]) => k === v)) return v;
   return window.matchMedia('(min-width: 900px)').matches ? 'month' : 'agenda';
 }
 
@@ -31,7 +34,15 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
   const today = centralToday();
   if (!anchor) anchor = today;
   if (!picked) picked = today;
-  const view = savedView();
+  const views = lead ? LEAD_VIEWS : VIEWS;
+  const view = savedView(views);
+
+  // Master / Lanes / Load: their own reads and drawing.
+  if (view === 'master' || view === 'lanes' || view === 'load') {
+    const root = h('div', { class: 'sched' }, h('h2', {}, 'Schedule'), viewTabs(views, view, () => ctx.refresh()));
+    await leadView(ctx, view, root);
+    return root;
+  }
 
   // Date range for the view.
   let from: string, to: string, heading: string;
@@ -54,10 +65,7 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
   const root = h('div', { class: 'sched' }, h('h2', {}, 'Schedule'));
 
   // View switch + prev/next.
-  root.append(h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'View' }, ...VIEWS.map(([k, label]) =>
-    h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === view), onclick: (() => {
-      localStorage.setItem(VIEW_KEY, k); redraw();
-    }) as EventListener }, label))));
+  root.append(viewTabs(views, view, redraw));
   if (view !== 'agenda') {
     const step = (n: number) => () => {
       anchor = view === 'week' ? addDays(anchor, 7 * n) : (() => { const x = new Date(monthStart(anchor) + 'T12:00:00'); x.setMonth(x.getMonth() + n); return isoDay(x); })();
@@ -121,6 +129,16 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
         : h('p', { class: 'empty' }, 'No one to show.')));
   }
   return root;
+}
+
+function viewTabs(views: [View, string][], view: View, redraw: () => void): HTMLElement {
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'View' }, ...views.map(([k, label]) =>
+    h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === view), onclick: (() => {
+      localStorage.setItem(VIEW_KEY, k); redraw();
+    }) as EventListener }, label)));
+  // Six tabs don't fit a phone: keep the open one in view.
+  requestAnimationFrame(() => tabs.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+  return tabs;
 }
 
 // One shoot line: time, title, place, crew dots (owner/partner) or "Yours" / "Open" (crew).

@@ -59,6 +59,18 @@ export async function whoIsFree(day: string): Promise<FreeRow[]> {
   return remember(`free:${day}`, error ? null : (data as FreeRow[]) ?? [], []);
 }
 
+/** One person on one shoot (0029). Owner/partner only. person_id null = nobody on it yet. */
+export interface LaneRow {
+  shoot_id: string; person_id: string | null; name: string | null; color: string | null; day: string;
+  start_time: string | null; end_time: string | null; starts_at: string | null; ends_at: string | null; timed: boolean;
+  title: string; kind: string | null; place: string | null; status: string; est_hours: number; clash: boolean;
+}
+
+export async function scheduleLanes(from: string, to: string): Promise<LaneRow[] | null> {
+  const { data, error } = await supabase.rpc('schedule_lanes', { from_day: from, to_day: to });
+  return remember<LaneRow[] | null>(`lanes:${from}:${to}`, error ? null : (data as LaneRow[]) ?? [], null);
+}
+
 export async function myOffers(): Promise<MyOffer[]> {
   const { data, error } = await supabase.rpc('my_offers');
   return remember('my_offers', error ? null : (data as MyOffer[]) ?? [], []);

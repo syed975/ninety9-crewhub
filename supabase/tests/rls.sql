@@ -2298,6 +2298,87 @@ begin
   end;
 end $$;
 
+-- 29. Schedule lanes (0029): schedule_lanes() is owner/partner only, real titles (crew can't call it),
+-- flags the same person on two overlapping timed shoots, and returns no money column.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, place, status, est_hours, crew_ids) values
+  ('00000000-0000-0000-0000-0000000029a1', '00000000-0000-0000-0000-00000000c12e', 'Lanesecret – event photos', 'Photo',
+   public.central_today() + 9, '2 PM', '5 PM', 'Frisco', 'scheduled', 3, '{}'),
+  ('00000000-0000-0000-0000-0000000029a2', '00000000-0000-0000-0000-00000000c11e', 'RLS lanes overlap', 'Video',
+   public.central_today() + 9, '4 PM', null, 'Plano', 'tentative', 2, '{00000000-0000-0000-0000-0000000000c2}'),
+  ('00000000-0000-0000-0000-0000000029a3', '00000000-0000-0000-0000-00000000c11e', 'RLS lanes nobody', 'Video',
+   public.central_today() + 9, 'morning', null, 'Plano', 'scheduled', 1, '{}');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000029f1', '00000000-0000-0000-0000-0000000029ab', '00000000-0000-0000-0000-0000000029a1',
+   '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Lanesecret – event photos', 'Photo', public.central_today() + 9, 'grabbed',
+   '00000000-0000-0000-0000-0000000000c2', 3);
+do $$
+begin
+  if exists (select 1 from pg_proc where proname = 'schedule_lanes'
+              and array_to_string(proargnames, ',') ~* '(price|rate|pay|amount|dollar)') then
+    raise exception 'FAIL: schedule_lanes returns a money column'; end if;
+end $$;
+set local role authenticated;
+
+-- Crew A: nothing.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 30)) then
+    raise exception 'FAIL: crew can read schedule_lanes'; end if;
+end $$;
+
+-- Partner: every lane, real titles, the clash flagged, an untimed shoot never clashes.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 13)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a2' and person_id = '00000000-0000-0000-0000-0000000000c2' and clash) then
+    raise exception 'FAIL: schedule_lanes misses a quoted shoot''s pencilled crew or its clash'; end if;
+  if not exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 13)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a1' and clash and title = 'Lanesecret – event photos') then
+    raise exception 'FAIL: partner schedule_lanes misses the real title or the clash'; end if;
+  if not exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 13)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a3' and person_id is null and not clash and not timed) then
+    raise exception 'FAIL: schedule_lanes misses a shoot with no crew'; end if;
+end $$;
+
+-- Owner: same rows, real titles.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.schedule_lanes(public.central_today() + 9, public.central_today() + 9)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a1' and title = 'Lanesecret – event photos') then
+    raise exception 'FAIL: owner schedule_lanes misses the real title'; end if;
+  if (select count(*) from public.schedule_lanes(public.central_today() + 9, public.central_today() + 9)
+       where shoot_id in ('00000000-0000-0000-0000-0000000029a1', '00000000-0000-0000-0000-0000000029a2', '00000000-0000-0000-0000-0000000029a3')) <> 3 then
+    raise exception 'FAIL: owner schedule_lanes misses rows'; end if;
+end $$;
+
+-- No linked person gets nothing; anon can't call it.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 30)) then
+    raise exception 'FAIL: schedule_lanes returns rows with no signed-in person'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.schedule_lanes(current_date, current_date);
+    raise exception 'FAIL: anon can call schedule_lanes';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

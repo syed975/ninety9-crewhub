@@ -38,8 +38,10 @@ jobs:
       - name: Test Edge Functions
         run: cd supabase/functions && deno test --node-modules-dir=none _shared/
       # src/lib/quote.ts vs the brain's quote.py (tests/quote/cases.json), to the cent.
-      - name: Test quote engine
-        run: deno test --node-modules-dir=none tests/
+      # Also the Office sync (scripts/brain-snapshot.mjs, brain-sync-core.mjs) on a temp copy of tests/brain/fixture:
+      # staging must never write to the brain.
+      - name: Test quote engine + Office snapshot
+        run: deno test --node-modules-dir=none --allow-read=tests,/tmp --allow-write=/tmp tests/
   rls-local:
     runs-on: ubuntu-latest
     steps:

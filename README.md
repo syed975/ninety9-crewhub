@@ -83,6 +83,7 @@ Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply
 | `backup` | nightly 3:17 AM Central | dump prod (schema + data) to `syed975/ninety9-crewhub-backups`, keep 30 | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `BRAIN_TOKEN` |
 | `brain-digest` | nightly 10:37 PM Central | counts (tickets, inactive crew, sync errors) to the brain's `Logs/crewhub/<date>.md`. No pay, no prices | `SUPABASE_ACCESS_TOKEN`, `BRAIN_TOKEN` |
 | `price-book` | nightly 11:07 PM Central, by hand, or `repository_dispatch` `price-book` | copies the brain's `Pricing/price-book.json` into `price_book` (staging until released; then set repo variable `PRICE_BOOK_TARGET=both`) | `BRAIN_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
+| `brain-sync` | hourly 8 AM–11 PM Central, or by hand (~17 runs a day, about 520 Actions minutes a month at most; unchanged hours write nothing) | brain → `brain_snapshot` for Office (staging until released; then set repo variable `BRAIN_SYNC_TARGET=both`); writes Zuhayr's Office ticks and answers back to the brain from **prod only** (two `.tools/state/crewhub-*.json` files + new `Handoffs/` notes to Chief of Staff, nothing else); a staging run never writes to the brain | `BRAIN_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
 | `health` | daily 8:23 AM Central | calls the `health` function; fails the job if not ok | none |
 
 Secrets are set in GitHub → Settings → Secrets → Actions (names only shown here). Every workflow can also be run by hand from the Actions tab (Run workflow).
@@ -204,7 +205,19 @@ and its registry line: `invoices: { label: 'Invoices', roles: ['owner'], sort: 3
 
 **Toggles are UI only.** Switching a module on, or giving a role access to it in Settings, only changes which tabs show. It never changes what data anyone can read: money and private tables are protected by row-level security on the tables themselves, whatever the toggles say. If the `modules` table is empty or can't be read, the app uses the defaults in `src/modules/index.ts`.
 
-Stubs already in the table, switched off: `sales` (owner), `quote` (owner + partner; will read `Pricing/price-book.json` from the brain, never a copy), `booking` (Booking Intake), `brain` (read-only brain views).
+Stubs already in the table, switched off: `sales` (owner). The old `brain` stub is hidden for everyone since 0025 (Office replaces it; the row is kept).
+
+## Office and Booking intake (0025)
+
+**Office** (owner only, Admin): the brain, read in the app. One page with jump chips:
+- **Today:** Zuhayr's tasks (open handoffs to Syed/Zuhayr, unticked items in `Systems/CrewHub App/Needs Zuhayr.md`, and `dash_inputs.json` `tasks` if Chief of Staff adds them) with a check box (`office_task_done`); Claude's tasks read only (dash_inputs `tasks` owner Claude, else open handoffs to chats due today or earlier).
+- **Decisions:** `dash_inputs.json` `decisions` with one-tap options (split on " · ", text in brackets is the hint) and an "Other answer" box. Taps go to `office_answers` (audited). Command's "Needs you" shows the count still waiting.
+- **Handoffs:** open `Handoffs/` notes, filter by role, late and due-today highlighted. Read only.
+- **Chats:** each role in `Roles.md` with its newest `Logs/<date>.md` section line and time (CrewHub App Builder from its Progress.md), plus when the brain last synced.
+
+Data: `brain_snapshot` (one row), built by `scripts/brain-snapshot.mjs` and written by `brain-sync.yml` / `scripts/brain-sync.mjs` after a shape check (a broken snapshot never replaces a good one). The workflow runs hourly 8 AM–11 PM Central with no npm install and a 3-minute cap; when the brain commit, day, ticks and answers hash matches `brain_snapshot.input_hash`, it writes nothing. **Expected cost: about 17 runs a day, each billed as 1 minute, so ~520 GitHub Actions minutes a month at most.** **Write-back is prod only:** staging is a test database, so a staging run reads the brain into staging's snapshot and writes nothing to the brain (`tests/brain/sync_test.ts` checks this). A prod run (`BRAIN_SYNC_TARGET=prod` or `both`) writes ticks to `.tools/state/crewhub-task-done.json` and answers to `.tools/state/crewhub-answers.json`, and adds one `Handoffs/<date> Zuhayr answered ... via CrewHub.md` note to Chief of Staff per new or changed answer. It never edits or deletes any other brain file; the workflow refuses to commit if anything else changed. All four tables are owner only.
+
+**Booking intake** (owner + partner, Work): read-only list of the Notion Booking Intake form, mirrored every 5 minutes by `notion-sync` (`_shared/booking.ts`, mapping in `_shared/booking_map.ts`). `booking_intake` has no money or contact details (owner + partner read); budget, Deal Desk notes, email, phone and extra notes are in `booking_intake_private` (owner only, even with `partner_money` on). "Make quote" opens Quotes filled in from the request (shown to the partner only with `partner_money`). Nothing is written to Notion.
 
 ## Quotes (0024)
 

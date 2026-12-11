@@ -13,6 +13,7 @@ import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updateP
 import { crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
+import { syncBookingIntake } from './booking.ts';
 import { notify, resetPrefs, sendNotifications, slackAllowed, type Kind } from './notify.ts';
 import { expireOffers } from './offers.ts';
 
@@ -431,6 +432,10 @@ export async function runSync(): Promise<Record<string, string>> {
     out.shoots = `${pages.length} page(s)${results.length ? ': ' + results.slice(0, 10).join('; ') : ''}`;
     await logSync('notion', true, out.shoots, true);
   } catch (e) { out.shoots = `error: ${(e as Error).message}`; await logSync('notion', false, out.shoots); }
+
+  // Booking Intake mirror (0025): read-only, owner + partner list in the app.
+  try { out.intake = await syncBookingIntake(); await logSync('booking_intake', true, out.intake, true); }
+  catch (e) { out.intake = `error: ${(e as Error).message}`; await logSync('booking_intake', false, out.intake); }
 
   try { out.inbox = `${await processInbox(people)} request(s)`; await logSync('inbox', true, out.inbox, true); }
   catch (e) { out.inbox = `error: ${(e as Error).message}`; await logSync('inbox', false, out.inbox); }

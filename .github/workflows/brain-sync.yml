@@ -15,8 +15,14 @@
 # Staging is a test database: with target "staging" the brain is only READ (into staging's
 #   snapshot). Ticks and answers are written back to the brain only from prod ("prod" or "both").
 # Needs BRAIN_TOKEN (read + push the brain) and SUPABASE_ACCESS_TOKEN.
+#
+# Sales desk (0039): the sales-desk Edge Function sends repository_dispatch "brain-sync" when
+# Zuhayr queues an agent command, so it lands in the brain in about a minute instead of at the
+# next :17. Same job and target as the hourly run; the 8 AM–11 PM gate doesn't apply to it.
 name: brain-sync
 on:
+  repository_dispatch:
+    types: [brain-sync]
   schedule:
     - cron: '17 0-5,13-23 * * *'
   workflow_dispatch:
@@ -36,7 +42,7 @@ jobs:
         id: gate
         run: |
           H=$(TZ=America/Chicago date +%-H)
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "$H" -ge 8 ] && [ "$H" -le 23 ]; }; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "repository_dispatch" ] || { [ "$H" -ge 8 ] && [ "$H" -le 23 ]; }; then
             echo "run=yes" >> "$GITHUB_OUTPUT"
           else
             echo "Outside 8 AM–11 PM Central ($H:xx); skipping."
@@ -72,13 +78,15 @@ jobs:
           [ -s "$RUNNER_TEMP/changed.txt" ] || { echo "Nothing new"; exit 0; }
           cd brain
           # Guard: only the four state files may change, and Handoffs notes may only be new (never
-          # edited or deleted). Anything else stops here.
+          # edited or deleted): Office answers "... via CrewHub.md" and Sales desk commands
+          # "<day> Slate <kind> ... (<Agent>).md" (0039). Anything else stops here.
           BAD=$(git status --porcelain | grep -vE '^(\?\?| M) \.tools/state/crewhub-(task-done|answers|paygot|todos)\.json$' \
-                                      | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' || true)
+                                      | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' \
+                                      | grep -vE '^\?\? "?Handoffs/[0-9]{4}-[0-9]{2}-[0-9]{2} Slate (command|outreach|finalize) [^/]+\)\.md"?$' || true)
           if [ -n "$BAD" ]; then echo "Unexpected brain changes, not committing:"; echo "$BAD"; exit 1; fi
           git config user.name "CrewHub Office sync"
           git config user.email "noreply@anthropic.com"
           while IFS= read -r f; do git add -- "$f"; done < "$RUNNER_TEMP/changed.txt"
-          git commit -q -m "CrewHub: Zuhayr's Office answers and ticks"
+          git commit -q -m "CrewHub: Zuhayr's Office answers, ticks and Sales desk commands"
           git pull --rebase -q || git pull --rebase -q --depth=50
           git -c push.negotiate=true push

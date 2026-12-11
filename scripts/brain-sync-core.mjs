@@ -13,6 +13,11 @@
 //        .tools/state/crewhub-task-done.json, .tools/state/crewhub-answers.json (when content changed)
 //        .tools/state/crewhub-paygot.json  ("Got it" taps on deals, 0034; Deal Desk marks them paid)
 //        .tools/state/crewhub-todos.json   (Zuhayr's personal to-dos from Command, 0034)
+//        Handoffs/<date> Slate <kind> <short> (<Agent>).md  (Sales desk commands, 0039: new files only,
+//                                                 one per queued agent_commands row, to that agent;
+//                                                 a file lost before its commit is written again)
+//      and in the database: agent_commands → exported (with the path), → done once the agent set
+//      `status: done` in that note.
 //        Handoffs/<date> Zuhayr answered <...> via CrewHub.md (new files only, one per new/changed answer,
 //                                                             to Chief of Staff; never overwritten)
 //      It never edits or deletes any other brain file.
@@ -20,7 +25,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { buildSnapshot, centralDay, validateSnapshot, TZ } from './brain-snapshot.mjs';
+import { buildSnapshot, centralDay, frontMatter, validateSnapshot, TZ } from './brain-snapshot.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -45,6 +50,50 @@ const iso = (col) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:S
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
 async function readJson(path) { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } }
 
+// ---------------------------------------------------------------- Sales desk commands (0039)
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The only handoff paths a command may have (also checked by the workflow before commit). */
+export const COMMAND_PATH = /^Handoffs\/\d{4}-\d{2}-\d{2} Slate (command|outreach|finalize) [^/]+\)\.md$/;
+const fileSafe = (s, n) => String(s ?? '').replace(/[^A-Za-z0-9 ,.'&-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n).trim();
+
+/** The note an agent receives for one agent_commands row. */
+export function commandNote(c, stamp) {
+  const day = centralDay(new Date(c.created_at));
+  const agent = fileSafe(c.agent, 60);
+  const lead = c.lead ? (c.lead_url && /^https:\/\//.test(c.lead_url) ? `[${oneLine(c.lead)}](${c.lead_url})` : oneLine(c.lead)) : null;
+  const title = c.kind === 'outreach' ? `Outreach push now (Zuhayr)`
+    : c.kind === 'finalize' ? `Finalized in Slate: ${oneLine(c.lead || 'deal')}`
+    : `Zuhayr: ${oneLine(c.body).slice(0, 80)}`;
+  return `---
+to: ${agent}
+from: Zuhayr (via Slate)
+status: open
+date: ${day}
+due: ${day}
+type: slate-${c.kind}
+urgent: ${c.urgent ? 'yes' : 'no'}
+slate_id: ${c.id}
+---
+**To:** [[Roles/${agent}]] · **From:** Zuhayr (Slate → Sales desk)
+
+# ${title}
+
+${String(c.body).trim()}
+
+${[lead ? `- **Lead:** ${lead}` : null, `- **Sent:** ${stamp} Central`, c.urgent ? '- **Urgent:** yes. Do this first on your next run.' : null].filter(Boolean).join('\n')}
+
+When it's done, set \`status: done\` here. Slate shows it as done after the next sync.
+`;
+}
+
+/** Handoffs/<day> Slate <kind> <short> (<Agent>)[ n].md */
+export function commandPath(c, n = 1) {
+  const day = centralDay(new Date(c.created_at));
+  const short = fileSafe(c.lead || c.body, 40) || 'note';
+  return `Handoffs/${day} Slate ${c.kind} ${short}${n > 1 ? ' ' + n : ''} (${fileSafe(c.agent, 60)}).md`;
+}
+
 /**
  * @param {{ brain: string, sha: string, target: string, query: (project: string, sql: string) => Promise<any[]>,
  *           now?: Date, log?: (s: string) => void }} o
@@ -62,6 +111,7 @@ export async function syncOnce(o) {
   let answers = [];
   let paygot = [];
   let todos = [];
+  let commands = [];
   let ccTables = false;
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
@@ -84,8 +134,20 @@ export async function syncOnce(o) {
       paygot = cc?.paygot ?? [];
       todos = cc?.todos ?? [];
     }
+    // 0039 Sales desk commands still on their way (queued) or waiting for the agent (exported).
+    const [hasCmd] = await query(writeBackFrom, `select to_regclass('public.agent_commands') is not null as ok`);
+    if (hasCmd?.ok) {
+      const [r] = await query(writeBackFrom, `select coalesce(json_agg(json_build_object('id', c.id, 'agent', a.name, 'kind', c.kind,
+          'body', c.body, 'urgent', c.urgent, 'status', c.status, 'path', c.handoff_path, 'created_at', ${iso('c.created_at')},
+          'lead', l.business, 'lead_url', l.url) order by c.created_at), '[]') as cmds
+        from public.agent_commands c join public.sales_agents a on a.id = c.agent_id
+        left join public.leads_mirror l on l.notion_id = c.lead_notion_id
+        where c.status in ('queued', 'exported')`);
+      commands = (r?.cmds ?? []).filter((c) => UUID.test(String(c.id)));
+    }
   }
-  const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos })).digest('hex');
+  const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
+    commands: commands.map((c) => [c.id, c.status]) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -169,6 +231,34 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       note: 'Written by CrewHub (scripts/brain-sync.mjs): Zuhayr\'s personal to-dos added in Command → You. done = ticked in the app.',
       todos,
     });
+
+    // Sales desk commands → new handoff notes; notes the agent closed → done.
+    const sql = [];
+    for (const c of commands) {
+      if (c.status === 'queued') {
+        let rel = null;
+        for (let n = 1; n < 50 && !rel; n++) { // never overwrite: pick a free name
+          const p = commandPath(c, n);
+          try { await writeFile(join(brain, p), commandNote(c, stamp(c.created_at)), { flag: 'wx' }); rel = p; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+        }
+        if (!rel) throw new Error('No free Handoffs file name for command ' + c.id);
+        changed.push(rel);
+        sql.push(`update public.agent_commands set status = 'exported', exported_at = now(), handoff_path = ${lit(rel)} where id = '${c.id}' and status = 'queued'`);
+      } else if (c.status === 'exported' && COMMAND_PATH.test(String(c.path ?? ''))) {
+        let text = null;
+        try { text = await readFile(join(brain, c.path), 'utf8'); } catch { /* missing */ }
+        if (text == null) { // the commit after the last export didn't land: write it again
+          await writeFile(join(brain, c.path), commandNote(c, stamp(c.created_at)));
+          changed.push(c.path);
+        } else if ((frontMatter(text).fm.status || '').toLowerCase() === 'done') {
+          sql.push(`update public.agent_commands set status = 'done', done_at = now() where id = '${c.id}' and status = 'exported'`);
+        }
+      }
+    }
+    if (sql.length) {
+      await query(writeBackFrom, sql.join(';\n') + ';');
+      log(`commands: ${sql.length} updated`);
+    }
 
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),

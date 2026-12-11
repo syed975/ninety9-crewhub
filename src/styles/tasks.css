@@ -11,3 +11,8 @@
 @media (min-width: 900px) {
   .task-sheet { max-width: 480px; margin: auto; border: 1px solid var(--control-border); border-radius: var(--r-card); }
 }
+
+/* Test run as crew (Command): the crew Home frame inside a sheet, read only. */
+.preview-sheet { max-height: 92vh; overflow-y: auto; }
+.preview-home { display: block; margin-top: 10px; }
+.preview-home .smart { position: static; margin-top: 12px; }

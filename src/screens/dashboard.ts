@@ -17,6 +17,7 @@ import { jobs, when } from './tickets';
 import { openShoot } from '../lib/shootlink';
 import { editStatus, shootStatus } from '../lib/status';
 import { ago, weekday } from '../lib/when';
+import { testRunBlock } from './crewpreview';
 
 const COMMAND_CENTER = 'https://claude.ai/artifact/BCvK8WB89UtpNvqJ9xCytZ';
 
@@ -126,6 +127,8 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   tog.onchange = async () => { const err = await setShowTests(tog.checked); refresh(err ?? (tog.checked ? 'Test tickets visible to crew.' : 'Test tickets hidden.')); };
   root.append(fold('ticket', 'New ticket', ticketForm(clients, refresh),
     h('label', { class: 'cbx mt10' }, tog, 'Show test tickets to crew')));
+  // v1 parity: preview a crew member's Home with test data (read only).
+  root.append(fold('testrun', 'Test run as crew', testRunBlock(ctx, crew)));
 
   // Sync status: Notion, inbox, Slack (sync_state), and the latest errors (sync_log). Open when something failed.
   const syncBad = sync.state.some((x) => x.last_error);

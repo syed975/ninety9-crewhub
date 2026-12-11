@@ -3555,7 +3555,7 @@ select set_config('request.jwt.claims',
 do $$
 begin
   perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005a35', 'x')$q$, 'OWNER_ONLY');
-  perform pg_temp.rls_expect('select * from public.mega_renames()', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.mega_ops()', 'permission denied');
   perform pg_temp.rls_expect($q$select * from public.mega_clients(array['00000000-0000-0000-0000-000000005c36']::uuid[])$q$, 'permission denied');
   if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ? 'rename_to' then raise exception 'FAIL: crew gets rename_to'; end if;
 end $$;
@@ -3585,13 +3585,84 @@ select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 do $$
 declare r record;
 begin
-  if not exists (select 1 from public.mega_renames() where shoot_id = '00000000-0000-0000-0000-000000005a35' and folder_handle = 'rlsH35a') then
-    raise exception 'FAIL: mega_renames misses the rename'; end if;
+  if not exists (select 1 from public.mega_ops() where store = 'shoot' and ref = '00000000-0000-0000-0000-000000005a35' and folder_handle = 'rlsH35a') then
+    raise exception 'FAIL: mega_ops misses the rename'; end if;
   for r in select * from public.mega_clients(array['00000000-0000-0000-0000-000000005b36', '00000000-0000-0000-0000-000000005c36']::uuid[]) loop
     if r.shoot_id = '00000000-0000-0000-0000-000000005b36' and r.client <> 'RLS Test Client' then raise exception 'FAIL: mega_clients %', r.client; end if;
     if r.shoot_id = '00000000-0000-0000-0000-000000005c36' and r.client <> 'Private clients' then
       raise exception 'FAIL: private client name in the folder: %', r.client; end if;
   end loop;
+end $$;
+reset role;
+
+-- 36c. Every job has a folder (0036): edit-only tickets and tasks with "Needs a folder" are on
+-- the function's list; crew read links only for their OWN tickets (ticket_folders), never
+-- job_storage; Done uploading only on their own part, and Zuhayr is told; Move to client is
+-- owner only. Own rows by fixed id.
+reset role;
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, due, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000aa36', null, null, 'edit', 'RLS 36 reel – edit', 'Editing', public.central_today() + 2, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f36b', '00000000-0000-0000-0000-00000000ab36', null, '00000000-0000-0000-0000-00000000c11e', 'edit', 'RLS 36 B edit', 'Editing', public.central_today() + 2, 'grabbed', '00000000-0000-0000-0000-0000000000c2');
+update public.crew_tasks set needs_folder = true where id = '00000000-0000-0000-0000-0000000036b1';
+update public.crew_tasks set status = 'open' where id = '00000000-0000-0000-0000-0000000036b1';
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare n int;
+begin
+  if not exists (select 1 from public.mega_job_todo(false) where ticket_id = '00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: edit-only ticket not on the list'; end if;
+  if not exists (select 1 from public.mega_job_todo(false) where task_id = '00000000-0000-0000-0000-0000000036b1') then raise exception 'FAIL: task with a folder not on the list'; end if;
+  if exists (select 1 from public.mega_job_todo(false) where task_id = '00000000-0000-0000-0000-0000000036a1') then raise exception 'FAIL: task without Needs a folder on the list'; end if;
+  select count(*) into n from public.mega_job_claim(25, false) c
+   where (c.type = 'edit' and c.label = 'RLS 36 reel' and c.client is null)
+      or (c.type = 'edit' and c.label = 'RLS 36 B edit' and c.client = 'RLS Test Client')
+      or (c.type = 'task' and c.label = 'RLS 36 cut a reel');
+  if n <> 3 then raise exception 'FAIL: mega_job_claim rows (%)', n; end if;
+  if exists (select 1 from public.mega_job_todo(false) where ticket_id = '00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: claimed job still listed'; end if;
+  update public.job_storage set status = 'made', folder_handle = 'rlsJ36a', folder_url = 'https://mega.nz/folder/rls36j#k', edits_url = 'https://mega.nz/folder/rls36e#k', folder_name = '_Inbox/x - Edit', locked_until = null
+   where ticket_id in ('00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000f36b');
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare r record;
+begin
+  if exists (select 1 from public.job_storage) then raise exception 'FAIL: crew reads job_storage'; end if;
+  select * into r from public.ticket_folders(array['00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000f36b', '00000000-0000-0000-0000-00000000f35a']::uuid[]) f
+   where f.ticket_id = '00000000-0000-0000-0000-00000000f36a';
+  if r.edits_url is distinct from 'https://mega.nz/folder/rls36e#k' or r.folder_name is not null or r.store is not null then raise exception 'FAIL: crew ticket_folders own row'; end if;
+  if exists (select 1 from public.ticket_folders(array['00000000-0000-0000-0000-00000000f36b']::uuid[])) then raise exception 'FAIL: crew reads B''s ticket folder'; end if;
+  if not exists (select 1 from public.ticket_folders(array['00000000-0000-0000-0000-00000000f35a']::uuid[]) where folder_url is not null) then
+    raise exception 'FAIL: crew shoot ticket folder'; end if;
+  perform pg_temp.rls_expect($q$select public.done_uploading('00000000-0000-0000-0000-00000000f36b')$q$, 'NOT_YOURS');
+  if public.done_uploading('00000000-0000-0000-0000-00000000f36a') is null then raise exception 'FAIL: done_uploading'; end if;
+  if public.done_uploading(null, '00000000-0000-0000-0000-000000005a35') is null then raise exception 'FAIL: done_uploading by shoot'; end if;
+  if (public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'uploaded_at') is null then raise exception 'FAIL: shoot_folder uploaded_at'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_move('job', '00000000-0000-0000-0000-000000000000', 'IANT')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect('select * from public.mega_job_claim(5, false)', 'permission denied');
+  if exists (select 1 from public.task_folders() where task_id = '00000000-0000-0000-0000-0000000036b1') then raise exception 'FAIL: crew A reads B''s task folder'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'upload'
+                  and ref = 'upload:00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: Zuhayr not told about the upload'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j uuid;
+begin
+  select ref into j from public.ticket_folders(array['00000000-0000-0000-0000-00000000f36a']::uuid[]);
+  if j is null then raise exception 'FAIL: owner gets no store ref'; end if;
+  perform pg_temp.rls_expect(format($q$select public.mega_move('job', %L, '_Inbox')$q$, j), 'EMPTY_NAME');
+  perform public.mega_move('job', j, 'IANT');
+  if (select move_to from public.job_storage where id = j) <> 'IANT' then raise exception 'FAIL: mega_move'; end if;
 end $$;
 reset role;
 

@@ -17,13 +17,13 @@ export const STEPS: Record<Part, string[]> = {
 
 /** The steps for these parts, as a short list. project fills in <Project> for edits. */
 export function uploadSteps(parts: Part[], project?: string): HTMLElement {
-  const fill = (s: string) => (project ? s.replace('<Project>', project.replace(/\s+/g, '')) : s);
+  const fill = (s: string) => (project ? s.replace('<Project>', project.trim().replace(/\s+/g, '_')) : s);
   return h('ul', { class: 'up-steps' }, ...parts.flatMap((p) => STEPS[p].map((s) => h('li', {}, fill(s)))));
 }
 
 /** "Open in MEGA" (or "Open 03 Edits"), view-only link to that ticket's own folder. */
 export function openLink(url: string | null | undefined, label = 'Open in MEGA'): HTMLElement | null {
-  return url ? h('a', { class: 'btn small primary', href: url, target: '_blank', rel: 'noopener noreferrer' }, label) : null;
+  return url ? h('a', { class: 'btn small', href: url, target: '_blank', rel: 'noopener noreferrer' }, label) : null;
 }
 
 /** Crew: Done uploading (undoable for 5 s). Shows "Uploaded <time>" once done. */

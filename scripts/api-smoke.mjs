@@ -28,7 +28,9 @@ const SCAN_DIRS = ['src', 'supabase/functions'];
 
 // Queries the scanner can't see (table or select built at runtime). Add them here by hand.
 // Shape: { table: 'people', select: 'id, name', where: 'why it is dynamic' }
-const EXTRA_SELECTS = [];
+const EXTRA_SELECTS = [
+  { table: 'crew_tasks', select: 'id, title, note, person_id, due, status, done_at, created_by, created_at, needs_folder, who:people!crew_tasks_person_id_fkey(name)', where: 'src/lib/tasks.ts COLS (0036)' },
+];
 
 // RPCs that are safe to call: stable, no side effects, and fine with no signed-in user.
 // Value = sample arguments, matching what the app passes.
@@ -58,6 +60,8 @@ const READ_ONLY_RPCS = {
   search_all: { q: 'test', lim: 8 },
   // 0035 MEGA folders: stable; nothing without a signed-in person
   shoot_folder: { shoot: '00000000-0000-0000-0000-000000000000' },
+  // 0036: stable; nothing without a signed-in person
+  task_folders: {},
   my_footage_folders: {},
   // 0029 Schedule lanes: owner/partner only; nothing without a signed-in person
   schedule_lanes: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },

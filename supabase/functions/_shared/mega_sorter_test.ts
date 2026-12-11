@@ -5,7 +5,7 @@
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
 import { deliveryPath, deliverySlot, folderPath, MARKETPLACE, monthOf, placeOf, RETAINERS, runMegaFolders, TOP, TREE } from './mega.ts';
 import { account, deps, type Fake, RET, todo, under } from './mega_fake.ts';
-import { deriveKind, isMarketplaceSource, kindUpdates, type LeadRow, matchLead, MARKETPLACE_SOURCES } from './client_kind.ts';
+import { dealKind, deriveKind, isMarketplaceSource, kindUpdates, type LeadRow, matchLead, MARKETPLACE_SOURCES } from './client_kind.ts';
 import { failedText, runWorker, type RunRow, type WorkerDeps } from './mega_worker.ts';
 import { dispatchRequest, projectRef } from './mega_dispatch.ts';
 
@@ -88,6 +88,22 @@ Deno.test('kind: from the matched lead\'s Source; private with no lead source is
   assertEquals(deriveKind(client('No Source', { private: true }), leads), { id: 'c-No Source', kind: 'marketplace', kind_source: 'notion', lead_id: 'L4', lead_match: 'private' });
   assertEquals(deriveKind(client('Someone New', { private: true }), leads)?.kind, 'marketplace');
   assertEquals(deriveKind(client('IANT'), leads), { id: 'c-IANT', kind: 'retainer', kind_source: 'notion', lead_id: null, lead_match: 'none' });
+});
+
+Deno.test('kind: Deal type comes first, then Source, then the private flag', () => {
+  const withDeal: LeadRow[] = [
+    { notion_id: 'D1', business: 'Jones Family', source: 'Thumbtack', deal_type: 'Retainer' },
+    { notion_id: 'D2', business: 'Masjid Al Noor', source: 'Referral', deal_type: 'One-off' },
+    { notion_id: 'D3', business: 'Bright Smiles Dental', source: 'Yelp', deal_type: null },
+    { notion_id: 'D4', business: 'Quiet Client', source: null, deal_type: null },
+  ];
+  assertEquals(deriveKind(client('Jones Family', { private: true }), withDeal)?.kind, 'retainer', 'Deal type beats a marketplace source and the private flag');
+  assertEquals(deriveKind(client('Masjid Al Noor'), withDeal)?.kind, 'marketplace', 'One-off beats a retainer source');
+  assertEquals(deriveKind(client('Bright Smiles Dental'), withDeal)?.kind, 'marketplace', 'no Deal type: Source');
+  assertEquals(deriveKind(client('Quiet Client', { private: true }), withDeal)?.kind, 'marketplace', 'neither: private flag');
+  assertEquals(deriveKind(client('Quiet Client'), withDeal)?.kind, 'retainer');
+  assertEquals(deriveKind(client('Jones Family', { kind: 'marketplace', kind_source: 'owner' }), withDeal), null, 'owner still wins');
+  assertEquals([dealKind('Retainer'), dealKind('One-off'), dealKind('one off'), dealKind(''), dealKind(null)], ['retainer', 'marketplace', 'marketplace', null, null]);
 });
 
 Deno.test('kind: best-effort match records how it matched; two candidates is no match', () => {

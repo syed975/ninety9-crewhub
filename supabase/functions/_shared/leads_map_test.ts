@@ -14,7 +14,7 @@ const page = {
   properties: {
     Business: { type: 'title', title: [{ plain_text: 'Fixture Dental (Plano)' }] },
     Stage: num(10), Status: sel('Proposal sent'), Warm: { type: 'checkbox', checkbox: true },
-    'Job value': num(900), Source: sel('Thumbtack'), 'Next follow-up': date('2026-12-12'),
+    'Job value': num(900), Source: sel('Thumbtack'), 'Deal type': sel('One-off'), 'Next follow-up': date('2026-12-12'),
     'Deal stage': sel('Deposit'), 'Owner chat': sel('Marketplace Closer'),
     'Deal date': date('2026-12-20T18:00:00.000-06:00'), Crew: text('Juvsionz'),
     'Next move': text('Send the \\$450 deposit link'), 'Move due': date('2026-12-11'),
@@ -29,7 +29,7 @@ Deno.test('leads: page → row, only the fields Command uses', () => {
   const r = leadRow(page);
   assertEquals(r, {
     notion_id: 'lead-1', business: 'Fixture Dental (Plano)', stage: 10, status: 'Proposal sent', warm: true,
-    job_value: 900, source: 'Thumbtack', next_follow_up: '2026-12-12', url: 'https://www.notion.so/lead1',
+    job_value: 900, source: 'Thumbtack', deal_type: 'One-off', next_follow_up: '2026-12-12', url: 'https://www.notion.so/lead1',
     deal_stage: 'Deposit', owner_chat: 'Marketplace Closer', deal_date: '2026-12-20', crew: 'Juvsionz',
     next_move: 'Send the $450 deposit link', move_due: '2026-12-11', pay_status: 'Deposit due', deposit: 450,
     pay_due: '2026-12-13', collected: null, paid_on: null, edited_at: '2026-12-10T00:00:00.000Z',

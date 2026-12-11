@@ -8,7 +8,7 @@ export async function clientKinds(): Promise<string> {
   const db = admin();
   const [{ data: clients, error: e1 }, { data: leads, error: e2 }] = await Promise.all([
     db.from('clients').select('id, name, private, kind, kind_source, lead_id, lead_match').or('kind_source.is.null,kind_source.neq.owner'),
-    db.from('leads_mirror').select('notion_id, business, source'),
+    db.from('leads_mirror').select('notion_id, business, source, deal_type'),
   ]);
   if (e1) throw e1;
   if (e2) throw e2;

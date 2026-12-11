@@ -10,9 +10,10 @@
 -- and the crew on the job get links. The app still shows public titles to other crew.
 --
 --   * clients.kind ('retainer' / 'marketplace') + kind_source ('notion' / 'owner'). The
---     5-minute sync works it out from the matching Notion lead's Source (_shared/client_kind.ts,
---     best-effort match on business name, kept in lead_id / lead_match). No lead source and
---     private = true → marketplace. Zuhayr's pick (set_client_kind) wins over the sync.
+--     5-minute sync works it out from the matching Notion lead (_shared/client_kind.ts,
+--     best-effort match on business name, kept in lead_id / lead_match): its Deal type first
+--     (Retainer / One-off), then its Source, then private = true → marketplace. Zuhayr's pick
+--     (set_client_kind) wins over the sync. leads_mirror gets deal_type for this.
 --   * A client's kind changing re-sorts its made folders (layout back to 1): the worker moves
 --     them by handle, so links keep working.
 --   * shoot_storage / job_storage: layout (1 = F17/F18 01-04 layout, 2 = this one), the Raw and
@@ -35,6 +36,9 @@
 -- first; supabase/tests/rls.sql must print RLS OK.
 
 -- ---------------------------------------------------------------- client kind
+
+-- The lead's Deal type (Notion select: One-off / Retainer), mirrored by the leads sync (0034).
+alter table public.leads_mirror add column if not exists deal_type text check (deal_type is null or length(deal_type) <= 40);
 
 alter table public.clients add column if not exists kind text;
 alter table public.clients add column if not exists kind_source text;

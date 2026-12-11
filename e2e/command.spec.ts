@@ -90,8 +90,9 @@ test('task tick with Undo changes nothing on the server', async ({ as }) => {
   const [{ id }] = await sql<{ id: string }>(`insert into public.office_todos (title) values (${lit(name)}) returning id`);
   try {
     const page = await ownerHome(as);
-    const box = page.locator('#cc-tasks').getByRole('checkbox', { name: `Done: ${name}` });
-    await box.check();
+    // click, not check(): the box's name flips to "Not done: …" once ticked.
+    await page.locator('#cc-tasks').getByRole('checkbox', { name: `Done: ${name}` }).click();
+    await expect(page.locator('#cc-tasks').getByRole('checkbox', { name: `Not done: ${name}` })).toBeChecked();
     await expect(toast(page)).toContainText(`Done: ${name}`);
     await undo(page).click();
     await expect(toast(page)).toContainText('Undone.');

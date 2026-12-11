@@ -364,6 +364,10 @@ async function main() {
   // Command (0034): made-up leads so Sales has something on staging. The file refuses to run
   // where leads_mirror holds real rows.
   await sql(await readFile(join(ROOT, 'supabase/fixtures/0034_command_center.sql'), 'utf8'));
+  // Staging has no Notion token, so the Leads sync never runs there: mark it synced so Command
+  // shows the fixture leads instead of "Leads not connected yet".
+  await sql(`insert into public.sync_state (source, last_synced) values ('notion_leads', now())
+             on conflict (source) do update set last_synced = now(), last_error = null`);
 
   // 5. Check the links took.
   const rows = await sql(`select email, auth_user_id is not null as linked from public.people where email in (${Object.values(E2E).map((a) => lit(a.email)).join(', ')}) order by email`);

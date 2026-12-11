@@ -4052,5 +4052,104 @@ begin
 end $$;
 reset role;
 
+-- ---------------------------------------------------------------- 0042 agents center
+-- 42. Agents center (0042). New kinds ops/build stay owner only like the rest of section 39:
+-- crew and the partner (partner_money off and on) can't read an ops/build agent or its commands,
+-- and can't call cc_agent_broadcast(); anon can't either. Owner: the seeded agents exist with
+-- their kinds, a build agent can be saved, and Tell everyone writes exactly one row per active
+-- agent (checked on our fixed rows, never by global counts).
+reset role;
+insert into public.sales_agents (id, name, kind, channel, owner_chat_match, sort) values
+  ('00000000-0000-0000-0000-0000000042a1', 'RLS Ops 42', 'ops', 'RLS', '{}', 998),
+  ('00000000-0000-0000-0000-0000000042a2', 'RLS Build 42', 'build', 'RLS', '{}', 999)
+on conflict (id) do nothing;
+insert into public.sales_agents (id, name, kind, owner_chat_match, active, sort) values
+  ('00000000-0000-0000-0000-0000000042a3', 'RLS Off 42', 'ops', '{}', false, 999)
+on conflict (id) do nothing;
+insert into public.agent_commands (id, agent_id, kind, body) values
+  ('00000000-0000-0000-0000-0000000042c1', '00000000-0000-0000-0000-0000000042a1', 'command', 'RLS ops command 42')
+on conflict (id) do nothing;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.sales_agents where id in ('00000000-0000-0000-0000-0000000042a1', '00000000-0000-0000-0000-0000000042a2')) then
+    raise exception 'FAIL: crew reads ops/build agents'; end if;
+  if exists (select 1 from public.agent_commands where id = '00000000-0000-0000-0000-0000000042c1') then raise exception 'FAIL: crew reads ops commands'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_broadcast('x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_agent_command('RLS Ops 42', 'command', 'x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'RLS Crew Ops', 'ops', null, '{}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$insert into public.sales_agents (name, kind) values ('RLS Crew Build', 'build')$q$, 'permission denied');
+end $$;
+reset role;
+do $$
+declare pm boolean;
+begin
+  foreach pm in array array[false, true] loop
+    update public.settings set partner_money = pm where id = 1;
+    set local role authenticated;
+    perform set_config('request.jwt.claims',
+      '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+    if exists (select 1 from public.sales_agents where kind in ('ops', 'build')) or exists (select 1 from public.agent_commands) then
+      raise exception 'FAIL: partner reads ops/build agents or commands (partner_money %)', pm; end if;
+    perform pg_temp.rls_expect($q$select public.cc_agent_broadcast('x', null, true)$q$, 'OWNER_ONLY');
+    perform pg_temp.rls_expect($q$select public.cc_sales_agent_save('00000000-0000-0000-0000-0000000042a2', 'RLS Build 42', 'build', null, '{}')$q$, 'OWNER_ONLY');
+    reset role;
+  end loop;
+  update public.settings set partner_money = false where id = 1;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  n int;
+  want int;
+  nm text;
+begin
+  j := public.sales_desk();
+  foreach nm in array array['Chief of Staff:ops', 'Systems Manager:ops', 'Contracts:ops', 'Slack Manager:ops', 'BRAIN 2:ops',
+                            'Inbound Builder:build', 'BRAIN 3:build', 'CrewHub App Builder:build', 'Network Miner:research'] loop
+    if not exists (select 1 from jsonb_array_elements(j -> 'agents') a where a ->> 'name' || ':' || (a ->> 'kind') = nm) then
+      raise exception 'FAIL: agent % not seeded', nm; end if;
+  end loop;
+  if not exists (select 1 from jsonb_array_elements(j -> 'commands') c where c ->> 'id' = '00000000-0000-0000-0000-0000000042c1') then
+    raise exception 'FAIL: sales_desk misses ops commands'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'RLS Bad 42', 'boss', null, '{}')$q$, 'BAD_KIND');
+  perform public.cc_sales_agent_save('00000000-0000-0000-0000-0000000042a2', 'RLS Build 42', 'build', 'RLS 2', '{}', true, 999);
+  if (select channel from public.sales_agents where id = '00000000-0000-0000-0000-0000000042a2') <> 'RLS 2' then raise exception 'FAIL: build agent save'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_agent_broadcast('   ')$q$, 'EMPTY');
+  perform pg_temp.rls_expect($q$select public.cc_agent_broadcast(repeat('x', 2001))$q$, 'TOO_LONG');
+  perform pg_temp.rls_expect($q$select public.cc_agent_broadcast('x', array['00000000-0000-0000-0000-0000000042a3']::uuid[])$q$, 'NO_AGENT'); -- off
+  -- Everyone: one row per active agent, none for the inactive one.
+  select count(*) into want from public.sales_agents where active;
+  n := public.cc_agent_broadcast('  RLS tell everyone 42  ');
+  if n <> want then raise exception 'FAIL: broadcast count % <> %', n, want; end if;
+  if (select count(*) from public.agent_commands where body = 'RLS tell everyone 42') <> want then raise exception 'FAIL: broadcast rows'; end if;
+  if (select count(*) from public.agent_commands where body = 'RLS tell everyone 42' and agent_id = '00000000-0000-0000-0000-0000000042a1') <> 1 then
+    raise exception 'FAIL: broadcast not exactly once to RLS Ops 42'; end if;
+  if exists (select 1 from public.agent_commands where body = 'RLS tell everyone 42' and agent_id = '00000000-0000-0000-0000-0000000042a3') then
+    raise exception 'FAIL: broadcast reached an inactive agent'; end if;
+  -- Picked list: only those, inactive ones skipped.
+  n := public.cc_agent_broadcast('RLS picked 42', array['00000000-0000-0000-0000-0000000042a1', '00000000-0000-0000-0000-0000000042a3']::uuid[], true);
+  if n <> 1 or (select count(*) from public.agent_commands where body = 'RLS picked 42' and urgent and kind = 'command') <> 1 then
+    raise exception 'FAIL: broadcast to a picked list'; end if;
+end $$;
+reset role;
+
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.cc_agent_broadcast('x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'X', 'ops', null, '{}')$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

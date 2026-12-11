@@ -22,6 +22,7 @@ import { crewHubScreen } from '../screens/crewhub';
 import { deliveriesScreen } from '../screens/deliveries';
 import { editsScreen } from '../screens/edits';
 import { gearScreen } from '../screens/gear';
+import { homeScreen } from '../screens/homepage';
 import { hoursScreen } from '../screens/hours';
 import { hubScreen } from '../screens/hub';
 import { inboxScreen } from '../screens/inbox';
@@ -43,14 +44,19 @@ const ALL: Role[] = ['owner', 'partner', 'crew'];
 const LEADS: Role[] = ['owner', 'partner'];
 
 export const MODULES: Record<string, ModuleDef> = {
-  dash:     { label: 'Command', roles: ['owner'], sort: 5, group: 'Admin', primary: { owner: 1 }, load: (c) => commandScreen(c) },
+  // Home (0030): everyone's own dashboard and the tab the app opens on. It updates itself
+  // (one call + Realtime), so the shell doesn't redraw it.
+  home:     { label: 'Home', roles: ALL, sort: 1, group: 'Work', primary: { owner: 1, partner: 2, crew: 1, editor: 1 }, noLiveRedraw: true, load: (c) => homeScreen(c) },
+  // Command: the owner's full page. Home shows its cards; this keeps the ticket form, folds and links.
+  dash:     { label: 'Command', roles: ['owner'], sort: 5, group: 'Admin', primary: {}, load: (c) => commandScreen(c) },
   creative: { label: 'Creative', roles: LEADS, sort: 6, group: 'Work', primary: { partner: 1 }, load: (c) => creativeScreen(c) },
   crewhub:  { label: 'Crew hub', roles: ['owner'], sort: 7, group: 'Team', primary: { owner: 2 }, noLiveRedraw: true, load: (c) => crewHubScreen(c) },
-  hub:      { label: 'Hub', roles: ALL, sort: 10, group: 'Work', primary: { partner: 2, crew: 1, editor: 2 }, load: (c) => hubScreen(c) },
+  // Hub (0030): owner and partner. Crew get its content on Home; old ?tab=hub links land there.
+  hub:      { label: 'Hub', roles: LEADS, sort: 10, group: 'Work', primary: {}, load: (c) => hubScreen(c) },
   shoots:   { label: 'Shoots', roles: ALL, sort: 20, group: 'Work', primary: { owner: 3, partner: 3, crew: 2 }, load: (c) => shootsScreen(c) },
   schedule: { label: 'Schedule', roles: ALL, sort: 25, group: 'Work', load: (c) => scheduleScreen(c) },
   avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Team', noLiveRedraw: true, load: (c) => availabilityScreen(c.me, c.refresh) },
-  edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Work', primary: { partner: 4, crew: 3, editor: 1 }, load: (c) => editsScreen(c) },
+  edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Work', primary: { partner: 4, crew: 3, editor: 2 }, load: (c) => editsScreen(c) },
   deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Work', primary: { editor: 3 }, load: (c) => deliveriesScreen(c.me, c.refresh) },
   hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Team', primary: { crew: 4, editor: 4 }, load: (c) => hoursScreen(c.me, c.refresh) },
   team:      { label: 'Team', roles: ALL, sort: 72, group: 'Team', load: (c) => teamScreen(c) },

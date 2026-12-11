@@ -9,7 +9,7 @@
 import { h } from '../lib/dom';
 import { icon } from '../lib/icons';
 import type { Person } from '../lib/auth';
-import { isOpenNow, listTickets, myProfile, onChanges, settings, setupDone, type Profile } from '../lib/data';
+import { myProfile, onChanges, settings, setupDone, type Profile } from '../lib/data';
 import { moduleRows, openNeedCount, syncStatus, type ModuleRow } from '../lib/hub';
 import { MODULES, navFor, tabsFor, type Ctx, type Nav, type NavRole, type Tab } from '../modules';
 import { personScreen } from './person';
@@ -17,9 +17,8 @@ import { setupScreen } from './setup';
 import { installGuideSeen, installScreen } from './install';
 import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../lib/offline';
 import { pendingClaimCount } from '../lib/claims';
-import { HOME, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
+import { homeTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
 import { markRead, unreadCount } from '../lib/notify';
-import { jobs } from './tickets';
 import { clearShootLink } from '../lib/shootlink';
 import { searchButton } from './search';
 
@@ -71,7 +70,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { clearShootLink(); viewing = null; current = has(key) ? key : has(HOME[navRole]) ? HOME[navRole] : tabs[0].key; saveTab(me.id, current); closeSheet(); void draw(undefined, section); },
+    go: (key, section) => { clearShootLink(); viewing = null; current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); saveTab(me.id, current); closeSheet(); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },
@@ -93,7 +92,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (!t.length) t = [{ key: 'me', label: 'Me', def: MODULES.me, group: 'You', primary: {} }]; // never leave someone with no tabs
     tabs = t;
     nav = navFor(t, navRole);
-    if (!tabs.some((x) => x.key === current)) current = tabs.some((x) => x.key === HOME[navRole]) ? HOME[navRole] : tabs[0].key;
+    if (!tabs.some((x) => x.key === current)) current = homeTab(navRole, tabs.map((x) => x.key));
   };
   const navSig = () => tabs.map((t) => t.key + t.label).join() + navRole;
 
@@ -170,17 +169,16 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       h('button', { type: 'button', class: 'btn mt10', onclick: closeSheet as EventListener }, 'Close')));
   }
 
-  // Owner: name claims + open requests on Crew hub. Crew: open jobs to grab on Hub.
+  // Owner: name claims + open requests on Crew hub.
   let counting: number | undefined;
   const countBadges = () => {
     clearTimeout(counting);
+    if (current === 'home' && !viewing) return; // Home sends its counts (crewhub:badges below): no extra requests
     counting = window.setTimeout(async () => {
       if (me.role === 'owner') {
         const [c, n] = await Promise.all([pendingClaimCount(), openNeedCount()]);
         badges.crewhub = c + n;
-      } else if (me.role === 'crew') {
-        badges.hub = jobs((await listTickets()).filter(isOpenNow)).length;
-      }
+      } // crew: no Hub tab since 0030 (its counts are on Home)
       badges.inbox = await unreadCount();
       if (!stale()) drawNav();
     }, 300);
@@ -303,6 +301,11 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (current !== was) void draw();
   });
 
+  // Home's payload already has the badge counts (inbox, crew hub, hub): use them.
+  window.removeEventListener('crewhub:badges', onHomeBadges);
+  onHomeBadges = (e: Event) => { if (stale()) return; Object.assign(badges, (e as CustomEvent<Record<string, number>>).detail); drawNav(); };
+  window.addEventListener('crewhub:badges', onHomeBadges);
+
   // Live badges: a claim, request or ticket change anywhere updates the counts.
   unsubscribeBadges = onChanges(['name_claims', 'needs', 'tickets', 'notifications'], countBadges);
   // Inbox open: redraw it when a notification comes in or is read elsewhere (0021).
@@ -323,6 +326,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     clearTimeout(t); t = window.setTimeout(() => { void draw(); }, 400);
   });
 }
+
+let onHomeBadges: (e: Event) => void = () => {};
 
 // Back online: redraw the open tab so the saved copy is replaced by fresh data.
 // One listener for the whole app; it calls whichever shell is current.

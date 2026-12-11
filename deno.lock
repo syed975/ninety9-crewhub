@@ -1,6 +1,27 @@
 {
   "version": "5",
   "specifiers": {
+    "npm:@fontsource/barlow@^5.3.1": "5.3.1",
+    "npm:@fontsource/bebas-neue@^5.3.1": "5.3.1",
+    "npm:@fontsource/big-shoulders-display@^5.3.1": "5.3.1",
+    "npm:@fontsource/chakra-petch@^5.3.1": "5.3.1",
+    "npm:@fontsource/cormorant@^5.3.1": "5.3.1",
+    "npm:@fontsource/courier-prime@^5.3.1": "5.3.1",
+    "npm:@fontsource/fraunces@^5.3.1": "5.3.1",
+    "npm:@fontsource/hanken-grotesk@^5.3.1": "5.3.1",
+    "npm:@fontsource/ibm-plex-mono@^5.3.2": "5.3.2",
+    "npm:@fontsource/ibm-plex-sans@^5.3.1": "5.3.1",
+    "npm:@fontsource/inter@^5.3.1": "5.3.1",
+    "npm:@fontsource/jetbrains-mono@^5.3.1": "5.3.1",
+    "npm:@fontsource/libre-franklin@^5.3.1": "5.3.1",
+    "npm:@fontsource/michroma@^5.3.1": "5.3.1",
+    "npm:@fontsource/nunito@^5.3.1": "5.3.1",
+    "npm:@fontsource/orbitron@^5.3.1": "5.3.1",
+    "npm:@fontsource/playfair-display@^5.3.1": "5.3.1",
+    "npm:@fontsource/rajdhani@^5.3.1": "5.3.1",
+    "npm:@fontsource/share-tech-mono@^5.3.1": "5.3.1",
+    "npm:@fontsource/vt323@^5.3.1": "5.3.1",
+    "npm:@fontsource/work-sans@^5.3.1": "5.3.1",
     "npm:@playwright/test@^1.47.0": "1.65.2",
     "npm:@resvg/resvg-js@^2.6.2": "2.6.2",
     "npm:@supabase/supabase-js@2": "2.120.0",
@@ -124,6 +145,69 @@
       "integrity": "sha512-tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw==",
       "os": ["win32"],
       "cpu": ["x64"]
+    },
+    "@fontsource/barlow@5.3.1": {
+      "integrity": "sha512-DCT5hgbBgsoRyDKOyUfEppybRNfS8VNpyUSt6VhHmkqR1ZcFu4Iq+XJmXY+tnBnnRSDuACs0makE/TT04WMoaA=="
+    },
+    "@fontsource/bebas-neue@5.3.1": {
+      "integrity": "sha512-HGNIidfZwrosUnhuajVMR76AsXsvCXqIAs4/dHcNri/kWXmKBKu08304SgqAIx3FVhLAimwpioSsBgNQGEFC8w=="
+    },
+    "@fontsource/big-shoulders-display@5.3.1": {
+      "integrity": "sha512-ZHUcNr1424r9Rmwm48gEBizQn9iP30ZpTUUYwg2QJ/mluEBDU66XcN93MQACR9ONCIORa2P+XzVJO8XAHPhcKw=="
+    },
+    "@fontsource/chakra-petch@5.3.1": {
+      "integrity": "sha512-iaiiswPq+z+jp4eNJBheTqhEnU3ykOHTqHBVYqk/g1qOJBfWAFdzTR7d1iFGmL38ZEFdNIPw7PbYkADYdwb7UA=="
+    },
+    "@fontsource/cormorant@5.3.1": {
+      "integrity": "sha512-/HMHhJ30aHzIKfpcvfQNDxc3GLaFvtmVHSCGYGy5ySEw0dfJ4WJWMZdZDyXZDhkm/JOPPv/gxsE7JHdIaf0oZw=="
+    },
+    "@fontsource/courier-prime@5.3.1": {
+      "integrity": "sha512-IsBDcWOzJV5BeOjIN/kv0/DMTLWgRNidVXoR6lceeKNnUzQxQQ3vPgituqXqCAjts3iicyE9KT/hWBV6+JwdAw=="
+    },
+    "@fontsource/fraunces@5.3.1": {
+      "integrity": "sha512-xQ5RjYmlAIBKInSZ2uRbpwxXOm6kXRSe9BsMqu7z5Tx8nIzJjPH7MmRsVUTuWODhGpDnTKjcI0TP1Y/hRCJkUg=="
+    },
+    "@fontsource/hanken-grotesk@5.3.1": {
+      "integrity": "sha512-y52alRCQgLPrl7ugQZd7COvLfp4oSzgKJtKE/7Gry3gGQa2dsK1yrsHPGQvI3n2aFS83AZSg/kLyhfg/TTZyhQ=="
+    },
+    "@fontsource/ibm-plex-mono@5.3.2": {
+      "integrity": "sha512-FTiS2Eikv25AeMo5qslJhEAV4VWzREQE37VzgXCd3ekccNCGaegEhJdj+rPTvAIxNbshImF1GzOcLFQR9d6T/w=="
+    },
+    "@fontsource/ibm-plex-sans@5.3.1": {
+      "integrity": "sha512-hoPG0UApEs3Ih291ylTaf0nRsX8XJOC6xixDJrjyycEUtsNaEG7u4d2YSljBtxfeMtyBJYITGZXq2ssa1J4nQA=="
+    },
+    "@fontsource/inter@5.3.1": {
+      "integrity": "sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw=="
+    },
+    "@fontsource/jetbrains-mono@5.3.1": {
+      "integrity": "sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ=="
+    },
+    "@fontsource/libre-franklin@5.3.1": {
+      "integrity": "sha512-xLKwMuE5vshuav1QVumzBAUIBkwozkZSVLk7H76y3fAre6xVlgQ4h2Ol8+8wI0MQ92IuOERCmmI8P8KLNM/5Tg=="
+    },
+    "@fontsource/michroma@5.3.1": {
+      "integrity": "sha512-02TsooD/EBlsHUoYR2XUrr3oyAivHKzzOtf9oF1p6qAtjY6PbwlMzNZ1FysB6GO8Ze7DKu7UK4zrm+DUuLt3KQ=="
+    },
+    "@fontsource/nunito@5.3.1": {
+      "integrity": "sha512-3/rJbalkzyF1Hj6lXnS15AJc+B8fLWLmSGtseDLYFKaNyamJXz6fMNUMbvpnkAQShRaLiS+su5t7oap4UpvlIA=="
+    },
+    "@fontsource/orbitron@5.3.1": {
+      "integrity": "sha512-0dsV3MHJq9rI6MECGxD1h8ls/3U9vVUTcl/u7EhbhGmSe3LxxM472Fpheau7WCrmSvtmKldUgZO7B1yDv5sSGQ=="
+    },
+    "@fontsource/playfair-display@5.3.1": {
+      "integrity": "sha512-PiMKXAJBm2zIICOFnOMVF/RR4i3ebwyrS/YSMq6w1qLEkQchKAJjHuDG73ikB0VPQ5yZk/h2K6tUxX+oFrubiQ=="
+    },
+    "@fontsource/rajdhani@5.3.1": {
+      "integrity": "sha512-2rE8x/2ITnmSPlzmSC050mY7E3D/JYxKtNwKHj1BsMemLa7XpNnJEZz0Bf/KxYIIU2NOfuimKArutW3NePeHyw=="
+    },
+    "@fontsource/share-tech-mono@5.3.1": {
+      "integrity": "sha512-QmsitwQJrPROoa7K+31Fik5fCMSI8guDcOQ10UBUIP/Eh9c7C4byol/182c9UvVCKDmIQ/uoTGHJE5TzHa82kQ=="
+    },
+    "@fontsource/vt323@5.3.1": {
+      "integrity": "sha512-UM/neITYKqD6cuuc12as+f0EMMWmBSGkMJJKkqvdknrV/GMccu7fgb/2oxKJbK5N/HV9Euln7FM1X65dPeAH0Q=="
+    },
+    "@fontsource/work-sans@5.3.1": {
+      "integrity": "sha512-2bYoPZx4c6sN6gX3BpvUB/Qf0RCiI0doaTAFgrrifIww1p+mt3rV6HcKG3YF9DN79+BmxDDZ3I9brPfsridelg=="
     },
     "@playwright/test@1.65.2": {
       "integrity": "sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==",
@@ -597,6 +681,27 @@
   "workspace": {
     "packageJson": {
       "dependencies": [
+        "npm:@fontsource/barlow@^5.3.1",
+        "npm:@fontsource/bebas-neue@^5.3.1",
+        "npm:@fontsource/big-shoulders-display@^5.3.1",
+        "npm:@fontsource/chakra-petch@^5.3.1",
+        "npm:@fontsource/cormorant@^5.3.1",
+        "npm:@fontsource/courier-prime@^5.3.1",
+        "npm:@fontsource/fraunces@^5.3.1",
+        "npm:@fontsource/hanken-grotesk@^5.3.1",
+        "npm:@fontsource/ibm-plex-mono@^5.3.2",
+        "npm:@fontsource/ibm-plex-sans@^5.3.1",
+        "npm:@fontsource/inter@^5.3.1",
+        "npm:@fontsource/jetbrains-mono@^5.3.1",
+        "npm:@fontsource/libre-franklin@^5.3.1",
+        "npm:@fontsource/michroma@^5.3.1",
+        "npm:@fontsource/nunito@^5.3.1",
+        "npm:@fontsource/orbitron@^5.3.1",
+        "npm:@fontsource/playfair-display@^5.3.1",
+        "npm:@fontsource/rajdhani@^5.3.1",
+        "npm:@fontsource/share-tech-mono@^5.3.1",
+        "npm:@fontsource/vt323@^5.3.1",
+        "npm:@fontsource/work-sans@^5.3.1",
         "npm:@playwright/test@^1.47.0",
         "npm:@resvg/resvg-js@^2.6.2",
         "npm:@supabase/supabase-js@^2.45.0",

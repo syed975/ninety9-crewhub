@@ -1,4 +1,5 @@
-// Where the app opens. Every open and every sign-in lands on the role's home tab
+// Where the app opens. Every open and every sign-in lands on Home (0030), everyone's own
+// dashboard (the partner: Creative). If Zuhayr switches Home off, the old home tabs are used instead
 // (owner: Command, partner: Creative, crew: Hub, editor-only crew: Edits). The open tab is
 // remembered only for this session (sessionStorage) and only while the app is in use:
 // after 30 minutes away it opens on home again. A link with ?tab= (push, Slack) wins.
@@ -7,7 +8,14 @@ import type { NavRole } from '../modules/types';
 const KEY = 'crewhub-tab';
 const AWAY = 30 * 60 * 1000;
 
-export const HOME: Record<NavRole, string> = { owner: 'dash', partner: 'creative', crew: 'hub', editor: 'edits' };
+// Partner keeps Creative as home (Home is in his bar too).
+export const HOME: Record<NavRole, string> = { owner: 'home', partner: 'creative', crew: 'home', editor: 'home' };
+const FALLBACK: Record<NavRole, string> = { owner: 'dash', partner: 'creative', crew: 'hub', editor: 'edits' };
+
+/** The tab to land on: Home, else the role's old home, else the first tab. */
+export function homeTab(role: NavRole, keys: string[]): string {
+  return [HOME[role], FALLBACK[role]].find((k) => keys.includes(k)) ?? keys[0];
+}
 
 interface Saved { p: string; tab: string; at: number }
 

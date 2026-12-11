@@ -2379,6 +2379,215 @@ begin
   end;
 end $$;
 
+-- 28. Edit board and gear checkout (0028). Test rows by fixed id.
+-- Crew A holds shoot 5a28 and its edit part (ed28a, private client). B has ed28b; Zuhayr has
+-- ed28o (In review). Gear: lens (g28a), mic (g28b).
+reset role;
+-- rls_expect(sql, code): the statement must fail with an error naming code.
+create or replace function pg_temp.rls_expect(q text, code text) returns void language plpgsql as $f$
+begin
+  begin
+    execute q;
+  exception when others then
+    if sqlerrm like '%' || code || '%' then return; end if;
+    raise exception 'FAIL: % gave "%" instead of %', q, sqlerrm, code;
+  end;
+  raise exception 'FAIL: % should fail with %', q, code;
+end $f$;
+grant execute on function pg_temp.rls_expect(text, text) to authenticated, anon, service_role;
+insert into public.shoots (id, client_id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-00000000c12e', 'Smith – headshots (Thumbtack)', 'Photo', public.central_today() + 1, 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, due, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f28a', '00000000-0000-0000-0000-00000000aa28', '00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Smith – headshots (Thumbtack)', 'Photo', public.central_today() + 1, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f28e', '00000000-0000-0000-0000-00000000aa28', '00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-00000000c12e', 'edit', 'Smith – headshots (Thumbtack) – edit', 'Photo editing', null, public.central_today() + 3, 'grabbed', '00000000-0000-0000-0000-0000000000c1');
+insert into public.edits (id, ticket_id, person_id, project, client_name, due, status) values
+  ('00000000-0000-0000-0000-0000000ed28a', '00000000-0000-0000-0000-00000000f28e', '00000000-0000-0000-0000-0000000000c1', 'Smith – headshots (Thumbtack) – edit', 'Private Person', public.central_today() + 3, 'Not started'),
+  ('00000000-0000-0000-0000-0000000ed28b', null, '00000000-0000-0000-0000-0000000000c2', 'RLS B board edit', 'RLS Test Client', public.central_today() - 1, 'In progress'),
+  ('00000000-0000-0000-0000-0000000ed28f', null, '00000000-0000-0000-0000-0000000000a1', 'RLS Zuhayr edit', 'RLS Test Client', null, 'In review');
+insert into public.edit_reviews (id, edit_id, by_id, decision, link) values
+  ('00000000-0000-0000-0000-0000000e1028', '00000000-0000-0000-0000-0000000ed28f', '00000000-0000-0000-0000-0000000000a1', 'sent', 'https://drive.google.com/file/d/x');
+insert into public.gear (id, name) values
+  ('00000000-0000-0000-0000-000000009a28', 'RLS lens'),
+  ('00000000-0000-0000-0000-000000009b28', 'RLS mic');
+
+-- 28a. Crew A: own edit only, public title, can't skip review, moves it forward with a good link.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare b record;
+begin
+  if exists (select 1 from public.edit_board(30) where id in ('00000000-0000-0000-0000-0000000ed28b', '00000000-0000-0000-0000-0000000ed28f')) then
+    raise exception 'FAIL: crew sees other people''s edits on the board'; end if;
+  select * into b from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28a';
+  if b.id is null then raise exception 'FAIL: crew misses their own edit on the board'; end if;
+  if b.title ~* 'smith|thumbtack' or b.client is not null then
+    raise exception 'FAIL: board shows crew a private client (title %, client %)', b.title, b.client; end if;
+  perform pg_temp.rls_expect($q$update public.edits set status = 'Delivered' where id = '00000000-0000-0000-0000-0000000ed28a'$q$, 'REVIEW_ONLY');
+  perform pg_temp.rls_expect($q$update public.edits set revisions = 5 where id = '00000000-0000-0000-0000-0000000ed28a'$q$, 'REVIEW_ONLY');
+  perform pg_temp.rls_expect($q$update public.edits set status = 'In review' where id = '00000000-0000-0000-0000-0000000ed28a'$q$, 'REVIEW_LINK');
+  perform pg_temp.rls_expect($q$insert into public.edits (person_id, project, status) values ('00000000-0000-0000-0000-0000000000c1', 'Sneaky', 'Delivered')$q$, 'REVIEW_ONLY');
+  perform pg_temp.rls_expect($q$select public.edit_start('00000000-0000-0000-0000-0000000ed28b')$q$, 'NOT_YOURS');
+  perform public.edit_start('00000000-0000-0000-0000-0000000ed28a');
+  if (select status from public.edits where id = '00000000-0000-0000-0000-0000000ed28a') <> 'In progress' then
+    raise exception 'FAIL: Start did not move the edit to In progress'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'http://app.frame.io/x')$q$, 'BAD_LINK');
+  perform pg_temp.rls_expect($q$select public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'https://evil.example/frame.io')$q$, 'BAD_LINK');
+  perform public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'https://app.frame.io/reviews/rls');
+  if (select status from public.edits where id = '00000000-0000-0000-0000-0000000ed28a') <> 'In review' then
+    raise exception 'FAIL: Send for review did not move the edit to In review'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'https://mega.nz/folder/x')$q$, 'NOT_LEAD');
+  if (select count(*) from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed28a') <> 1 then
+    raise exception 'FAIL: crew cannot read their own edit''s reviews'; end if;
+  if exists (select 1 from public.edit_reviews where edit_id <> '00000000-0000-0000-0000-0000000ed28a') then
+    raise exception 'FAIL: crew reads other edits'' reviews'; end if;
+  begin
+    insert into public.edit_reviews (edit_id, by_id, decision) values ('00000000-0000-0000-0000-0000000ed28a', '00000000-0000-0000-0000-0000000000c1', 'approved');
+    raise exception 'FAIL: crew wrote a review row';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 28b. Partner: reviews crew edits (not Zuhayr's), a note is needed to ask for changes.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28f') then
+    raise exception 'FAIL: partner sees Zuhayr''s edit on the board'; end if;
+  if not exists (select 1 from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28a' and title ~ 'Smith' and client = 'Private Person') then
+    raise exception 'FAIL: partner board misses the real title'; end if;
+  if exists (select 1 from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed28f') then
+    raise exception 'FAIL: partner reads reviews of Zuhayr''s edit'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28f', 'approved', null, 'https://mega.nz/folder/x')$q$, 'NOT_LEAD');
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'changes', '  ')$q$, 'NOTE_NEEDED');
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'changes', 'Trim the intro');
+  if not exists (select 1 from public.edits where id = '00000000-0000-0000-0000-0000000ed28a'
+                  and status = 'In progress' and revisions = 1 and changes_requested) then
+    raise exception 'FAIL: Request changes did not add a revision and send it back'; end if;
+end $$;
+
+-- 28c. Crew A is told, sends it again; Zuhayr approves with a delivery link, the ticket closes.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.notifications where kind = 'edit' and ref = 'edit:00000000-0000-0000-0000-0000000ed28a'
+                  and title like 'Changes requested%' and body like '%Trim the intro%') then
+    raise exception 'FAIL: the editor was not told about requested changes'; end if;
+  if (select last_note from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28a') is distinct from 'Trim the intro' then
+    raise exception 'FAIL: board misses the change note'; end if;
+  perform public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'https://drive.google.com/file/d/rls2');
+  if (select changes_requested from public.edits where id = '00000000-0000-0000-0000-0000000ed28a') then
+    raise exception 'FAIL: sending again did not clear Changes requested'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.notifications where kind = 'edit' and ref = 'review:00000000-0000-0000-0000-0000000ed28a') then
+    raise exception 'FAIL: Zuhayr was not told an edit is ready for review'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, null)$q$, 'BAD_LINK');
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'https://mega.nz/folder/rls');
+  if not exists (select 1 from public.edits where id = '00000000-0000-0000-0000-0000000ed28a' and status = 'Delivered' and mega_link = 'https://mega.nz/folder/rls') then
+    raise exception 'FAIL: Approve did not deliver the edit with its link'; end if;
+  if (select status from public.tickets where id = '00000000-0000-0000-0000-00000000f28e') <> 'done' then
+    raise exception 'FAIL: Approve did not close the edit ticket'; end if;
+  if (select count(*) from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed28a') <> 4 then
+    raise exception 'FAIL: review history should have 4 rows'; end if;
+end $$;
+
+-- 28d. Gear, crew A: checks out available gear only for a shoot they hold, for themselves.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.gear_shoots() where id = '00000000-0000-0000-0000-000000005a28' and title !~* 'smith') then
+    raise exception 'FAIL: gear_shoots misses my shoot (or shows the private title)'; end if;
+  if exists (select 1 from public.gear_shoots() where id = '00000000-0000-0000-0000-0000000005a1') then
+    raise exception 'FAIL: gear_shoots lists a shoot crew A does not hold'; end if;
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-0000000005a1')$q$, 'NOT_YOUR_SHOOT');
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, null)$q$, 'NOT_YOUR_SHOOT');
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-0000000000c2')$q$, 'NOT_YOURS');
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() - 1, '00000000-0000-0000-0000-000000005a28')$q$, 'BAD_DATE');
+  perform public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-000000005a28');
+  if (select holder_id from public.gear where id = '00000000-0000-0000-0000-000000009a28') is distinct from '00000000-0000-0000-0000-0000000000c1' then
+    raise exception 'FAIL: checkout did not set the holder'; end if;
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-000000005a28')$q$, 'GEAR_OUT');
+  if not exists (select 1 from public.gear_desk() where id = '00000000-0000-0000-0000-000000009a28' and holder = 'Test' and not overdue and shoot_title !~* 'smith') then
+    raise exception 'FAIL: gear_desk does not show who has the lens'; end if;
+  begin
+    insert into public.gear_checkouts (gear_id, person_id, due_back) values ('00000000-0000-0000-0000-000000009b28', '00000000-0000-0000-0000-0000000000c1', current_date);
+    raise exception 'FAIL: crew wrote a checkout row directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.gear (name) values ('crew gear 0028');
+    raise exception 'FAIL: crew added gear';
+  exception when insufficient_privilege then null;
+  end;
+  perform pg_temp.rls_expect($q$select public.gear_overdue_alerts()$q$, 'permission denied');
+end $$;
+
+-- 28e. Partner: adds gear, checks the mic out to B (no shoot needed), reads every checkout.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  insert into public.gear (name) values ('RLS partner light');
+  perform public.gear_check_out('00000000-0000-0000-0000-000000009b28', public.central_today(), null, '00000000-0000-0000-0000-0000000000c2');
+  if (select count(*) from public.gear_checkouts where gear_id in ('00000000-0000-0000-0000-000000009a28', '00000000-0000-0000-0000-000000009b28')) <> 2 then
+    raise exception 'FAIL: partner cannot read every checkout'; end if;
+end $$;
+reset role;
+update public.gear_checkouts set due_back = public.central_today() - 2 where gear_id = '00000000-0000-0000-0000-000000009b28';
+
+-- 28f. Crew A: not B's checkout, returns their own with a condition note.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare b uuid;
+begin
+  if exists (select 1 from public.gear_checkouts where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew reads other people''s checkouts'; end if;
+  if not exists (select 1 from public.gear_desk() where id = '00000000-0000-0000-0000-000000009b28' and overdue) then
+    raise exception 'FAIL: gear_desk does not flag overdue gear'; end if;
+  select checkout_id into b from public.gear_desk() where id = '00000000-0000-0000-0000-000000009b28';
+  perform pg_temp.rls_expect(format('select public.gear_check_in(%L)', b), 'NOT_YOURS');
+  select checkout_id into b from public.gear_desk() where id = '00000000-0000-0000-0000-000000009a28';
+  perform public.gear_check_in(b, 'Scratch on the hood');
+  if not exists (select 1 from public.gear_desk() where id = '00000000-0000-0000-0000-000000009a28'
+                  and checkout_id is null and holder_id is null and last_condition = 'Scratch on the hood') then
+    raise exception 'FAIL: check-in did not free the lens with its condition'; end if;
+  perform pg_temp.rls_expect(format('select public.gear_check_in(%L)', b), 'NOT_OUT');
+end $$;
+
+-- 28g. The sync tells Zuhayr once per item per day.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if public.gear_overdue_alerts() < 1 then raise exception 'FAIL: overdue gear not alerted'; end if;
+  perform public.gear_overdue_alerts();
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'gear'
+       and ref like 'gear:%' and title = 'Gear overdue: RLS mic') <> 1 then
+    raise exception 'FAIL: overdue gear should alert Zuhayr exactly once a day'; end if;
+  if exists (select 1 from public.notifications where person_id in ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2') and kind = 'gear') then
+    raise exception 'FAIL: overdue alert went to someone other than Zuhayr'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select * from public.gear_desk()', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.edit_board(30)', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.gear_checkouts', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.edit_reviews', 'permission denied');
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

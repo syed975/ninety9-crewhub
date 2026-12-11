@@ -21,6 +21,7 @@ import { creativeScreen } from '../screens/creative';
 import { crewHubScreen } from '../screens/crewhub';
 import { deliveriesScreen } from '../screens/deliveries';
 import { editsScreen } from '../screens/edits';
+import { gearScreen } from '../screens/gear';
 import { hoursScreen } from '../screens/hours';
 import { hubScreen } from '../screens/hub';
 import { inboxScreen } from '../screens/inbox';
@@ -49,7 +50,7 @@ export const MODULES: Record<string, ModuleDef> = {
   shoots:   { label: 'Shoots', roles: ALL, sort: 20, group: 'Work', primary: { owner: 3, partner: 3, crew: 2 }, load: (c) => shootsScreen(c) },
   schedule: { label: 'Schedule', roles: ALL, sort: 25, group: 'Work', load: (c) => scheduleScreen(c) },
   avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Team', noLiveRedraw: true, load: (c) => availabilityScreen(c.me, c.refresh) },
-  edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Work', primary: { partner: 4, crew: 3, editor: 1 }, load: (c) => editsScreen(c.me, c.refresh) },
+  edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Work', primary: { partner: 4, crew: 3, editor: 1 }, load: (c) => editsScreen(c) },
   deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Work', primary: { editor: 3 }, load: (c) => deliveriesScreen(c.me, c.refresh) },
   hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Team', primary: { crew: 4, editor: 4 }, load: (c) => hoursScreen(c.me, c.refresh) },
   team:      { label: 'Team', roles: ALL, sort: 72, group: 'Team', load: (c) => teamScreen(c) },
@@ -70,6 +71,7 @@ export const MODULES: Record<string, ModuleDef> = {
   quote:    { label: 'Quotes', roles: LEADS, sort: 210, group: 'Work', noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => quoteScreen(c) },
   booking:  { label: 'Booking intake', roles: LEADS, sort: 220, group: 'Work', load: (c) => bookingScreen(c) },
   office:   { label: 'Office', roles: ['owner'], sort: 8, group: 'Admin', noLiveRedraw: true, load: (c) => officeScreen(c) },
+  gear:     { label: 'Gear', roles: ALL, sort: 45, group: 'Work', load: (c) => gearScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

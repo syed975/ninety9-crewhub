@@ -105,11 +105,11 @@ export async function replyNeed(id: string, reply: string, close: boolean, perso
 
 // ---------------------------------------------------------------- edit queues
 
-export interface QueueEdit { id: string; person_id: string; project: string; client_name: string | null; due: string | null; status: string; priority: number; revisions: number; note: string | null; people?: { name: string } | null }
+export interface QueueEdit { id: string; person_id: string; project: string; client_name: string | null; due: string | null; status: string; priority: number; revisions: number; note: string | null; changes_requested?: boolean; review_link?: string | null; people?: { name: string } | null }
 
 export async function editQueue(): Promise<QueueEdit[]> {
   const { data } = await supabase.from('edits')
-    .select('id, person_id, project, client_name, due, status, priority, revisions, note, people!person_id(name)')
+    .select('id, person_id, project, client_name, due, status, priority, revisions, note, changes_requested, review_link, people!person_id(name)')
     .neq('status', 'Delivered').order('due', { ascending: true, nullsFirst: false });
   return (data as unknown as QueueEdit[]) ?? [];
 }

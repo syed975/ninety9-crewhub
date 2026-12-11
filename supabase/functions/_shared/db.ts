@@ -38,6 +38,21 @@ export async function logSync(source: string, ok: boolean, message: string, fini
   } catch (_) { /* logging must never break a sync */ }
 }
 
+/**
+ * A step that logs only failures worked: clear its last_error and set last_synced (F20).
+ * Updates an existing sync_state row only (no sync_log row, no new sources), so steps that
+ * never failed don't add rows that could later look "behind".
+ */
+export async function markOk(source: string): Promise<void> {
+  try {
+    const now = new Date().toISOString();
+    await admin().from('sync_state').update({ last_error: null, last_synced: now, updated_at: now }).eq('source', source);
+  } catch (_) { /* logging must never break a sync */ }
+}
+
+/** The StepLog for _shared/sync_step.ts. */
+export const syncLog = { fail: (s: string, m: string) => logSync(s, false, m), ok: markOk };
+
 export function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 }

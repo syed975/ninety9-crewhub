@@ -3794,5 +3794,34 @@ begin
 end $$;
 
 reset role;
+
+-- ---------------------------------------------------------------- 0038 sync updates tickets
+-- The Notion sync (service role) must be able to update tickets: put a Notion crew member on
+-- an open part, also on a Tentative shoot. Before 0038 the hold trigger called is_lead() as
+-- service_role and every ticket update failed (Ebrahim missing from Elevation shoots).
+-- Crew grabs on a Tentative shoot stay blocked (checked in 2e).
+insert into public.shoots (id, title, day, start_time, status) values
+  ('00000000-0000-0000-0000-00000020f0a0', 'RLS 38 two crew', current_date + 5, '7 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-00000020f0a1', 'RLS 38 quoted', current_date + 6, '7 PM', 'tentative');
+insert into public.tickets (id, group_id, shoot_id, part, title, status, person_id) values
+  ('00000000-0000-0000-0000-00000020f001', '00000000-0000-0000-0000-00000020f0b0', '00000000-0000-0000-0000-00000020f0a0', 'shoot', 'RLS 38 two crew', 'open', null),
+  ('00000000-0000-0000-0000-00000020f002', '00000000-0000-0000-0000-00000020f0b1', '00000000-0000-0000-0000-00000020f0a1', 'shoot', 'RLS 38 quoted', 'open', null);
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  update public.tickets set status = 'grabbed', person_id = '00000000-0000-0000-0000-0000000000c1', grabbed_at = now()
+   where id = '00000000-0000-0000-0000-00000020f001';
+  update public.tickets set person_id = '00000000-0000-0000-0000-0000000000c2'
+   where id = '00000000-0000-0000-0000-00000020f002';
+  update public.tickets set title = 'RLS 38 two crew (renamed)' where id = '00000000-0000-0000-0000-00000020f001';
+  if (select person_id from public.tickets where id = '00000000-0000-0000-0000-00000020f001') is distinct from '00000000-0000-0000-0000-0000000000c1'
+     or (select person_id from public.tickets where id = '00000000-0000-0000-0000-00000020f002') is distinct from '00000000-0000-0000-0000-0000000000c2' then
+    raise exception 'FAIL: service role could not assign crew on tickets'; end if;
+exception when insufficient_privilege then
+  raise exception 'FAIL: service role ticket update: %', sqlerrm;
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

@@ -6,7 +6,7 @@
 // pg_net with x-cron-secret, or by hand with Bearer <service role key>. Never from the browser.
 // Needs the Supabase secret GH_DISPATCH_TOKEN: a fine-grained GitHub token for
 // syed975/ninety9-crewhub with "Contents: read and write" (what repository_dispatch needs).
-import { isTrustedCaller, json, logSync } from '../_shared/db.ts';
+import { isTrustedCaller, json, logSync, markOk } from '../_shared/db.ts';
 import { dispatchRequest } from '../_shared/mega_dispatch.ts';
 
 Deno.serve(async (req) => {
@@ -23,5 +23,6 @@ Deno.serve(async (req) => {
     await logSync('mega', false, msg);
     return json({ ok: false, error: msg }, 502);
   }
+  await markOk('mega');
   return json({ ok: true, mega: 'sorter dispatched' });
 });

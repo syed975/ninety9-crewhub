@@ -25,12 +25,14 @@ import { inboxScreen } from '../screens/inbox';
 import { meScreen } from '../screens/me';
 import { payScreen } from '../screens/pay';
 import { payrollScreen } from '../screens/payroll';
+import { resourcesScreen } from '../screens/resources';
 import { peopleScreen } from '../screens/people';
 import { quoteScreen } from '../screens/quote';
 import { settingsScreen } from '../screens/settings';
 import { shootsScreen } from '../screens/shoots';
 import { scheduleScreen } from '../screens/schedule';
 import { stubScreen } from '../screens/stub';
+import { teamScreen } from '../screens/team';
 
 export type { Ctx, ModuleDef, NavRole } from './types';
 
@@ -48,6 +50,8 @@ export const MODULES: Record<string, ModuleDef> = {
   edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Work', primary: { partner: 4, crew: 3, editor: 1 }, load: (c) => editsScreen(c.me, c.refresh) },
   deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Work', primary: { editor: 3 }, load: (c) => deliveriesScreen(c.me, c.refresh) },
   hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Team', primary: { crew: 4, editor: 4 }, load: (c) => hoursScreen(c.me, c.refresh) },
+  team:      { label: 'Team', roles: ALL, sort: 72, group: 'Team', load: (c) => teamScreen(c) },
+  resources: { label: 'Resources', roles: ALL, sort: 74, group: 'Team', noLiveRedraw: true, load: (c) => resourcesScreen(c) },
   people:   { label: 'People', roles: ['owner'], sort: 70, group: 'Team', noLiveRedraw: true, load: (c) => peopleScreen(c.me, c.refresh, c.openPerson) },
   // Partner sees Pay (read only) only when Zuhayr turns partner_money on. RLS enforces it anyway.
   pay:      { label: 'Pay', roles: LEADS, sort: 80, group: 'Admin', primary: { owner: 4 }, noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payScreen(c.me, c.refresh) },

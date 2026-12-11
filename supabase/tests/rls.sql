@@ -1861,6 +1861,173 @@ begin
   end;
 end $$;
 
+-- 23. Onboarding, resources, team cards (0023). Test rows by fixed id.
+reset role;
+insert into public.resources (id, title, category, body) values
+  ('00000000-0000-0000-0000-00000000e501', 'RLS test resource', 'Gear', '**Bring** two batteries');
+insert into public.person_gear (id, person_id, item, note) values
+  ('00000000-0000-0000-0000-00000000e601', '00000000-0000-0000-0000-0000000000c2', 'RLS B camera', 'B note');
+insert into public.profiles (person_id, portfolio_url, instagram) values
+  ('00000000-0000-0000-0000-0000000000c1', 'https://example.test/a', 'rls_a')
+on conflict (person_id) do update set portfolio_url = excluded.portfolio_url, instagram = excluded.instagram;
+update public.profiles set portfolio_url = 'https://example.test/b', instagram = 'rls_b'
+ where person_id = '00000000-0000-0000-0000-0000000000c2';
+do $$
+begin
+  if exists (select 1 from public.hub_blocks where key = 'rules')
+     and not exists (select 1 from public.resources where hub_key = 'rules') then
+    raise exception 'FAIL: Ground rules not seeded into resources'; end if;
+  if exists (select 1 from public.hub_blocks where key = 'links')
+     and not exists (select 1 from public.resources where hub_key = 'links' and category = 'Links') then
+    raise exception 'FAIL: Links not seeded into the Links category'; end if;
+  -- The public card function must not return contact details or money.
+  if pg_get_function_result('public.team_cards(uuid)'::regprocedure) ~* '(email|phone|rate|pay|legal|ec_|slack)' then
+    raise exception 'FAIL: team_cards returns private fields'; end if;
+end $$;
+
+-- Owner ticks contract for A and B.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+insert into public.onboarding_steps (person_id, step, done_by) values
+  ('00000000-0000-0000-0000-0000000000c1', 'contract', '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000000000c2', 'w9',       '00000000-0000-0000-0000-0000000000a1');
+do $$
+begin
+  if (select count(*) from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c2' and step = 'w9' and done) <> 1 then
+    raise exception 'FAIL: owner cannot see crew onboarding'; end if;
+  if exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000a1') then
+    raise exception 'FAIL: owner has an onboarding checklist'; end if;
+end $$;
+
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c2'
+                  and kind = 'onboarding' and body like '%W-9%') then
+    raise exception 'FAIL: owner tick did not notify the person'; end if;
+end $$;
+set local role authenticated;
+
+-- Crew A: own checklist only, can tick only self-serve steps, reads resources and gear,
+-- can't write resources or anyone else's gear, card has no private fields.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c2') then
+    raise exception 'FAIL: crew reads another person''s onboarding'; end if;
+  if exists (select 1 from public.onboarding_progress() where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: onboarding_progress shows crew someone else'; end if;
+  if not exists (select 1 from public.onboarding_progress() where step = 'contract' and done) then
+    raise exception 'FAIL: crew cannot see their own contract tick'; end if;
+  perform public.tick_onboarding('rules_read');
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+              and kind = 'onboarding' and body like '%ground rules%') then
+    raise exception 'FAIL: crew got a notification for their own tick'; end if;
+  if not exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'rules_read') then
+    raise exception 'FAIL: crew cannot tick ground rules'; end if;
+  begin
+    perform public.tick_onboarding('w9');
+    raise exception 'FAIL: crew ticked their own W-9';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.onboarding_steps (person_id, step) values ('00000000-0000-0000-0000-0000000000c1', 'shadowed');
+    raise exception 'FAIL: crew inserted an onboarding step directly';
+  exception when insufficient_privilege then null;
+  end;
+  delete from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'contract';
+  if not exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'contract') then
+    raise exception 'FAIL: crew removed Zuhayr''s contract tick'; end if;
+
+  if not exists (select 1 from public.resources where id = '00000000-0000-0000-0000-00000000e501') then
+    raise exception 'FAIL: crew cannot read resources'; end if;
+  update public.resources set title = 'Hacked' where id = '00000000-0000-0000-0000-00000000e501';
+  if exists (select 1 from public.resources where title = 'Hacked') then raise exception 'FAIL: crew edited a resource'; end if;
+  begin
+    insert into public.resources (title, category) values ('Crew resource', 'Gear');
+    raise exception 'FAIL: crew added a resource';
+  exception when insufficient_privilege then null;
+  end;
+
+  if not exists (select 1 from public.person_gear where id = '00000000-0000-0000-0000-00000000e601') then
+    raise exception 'FAIL: crew cannot read team gear'; end if;
+  update public.person_gear set item = 'Hacked' where id = '00000000-0000-0000-0000-00000000e601';
+  delete from public.person_gear where id = '00000000-0000-0000-0000-00000000e601';
+  if not exists (select 1 from public.person_gear where id = '00000000-0000-0000-0000-00000000e601' and item = 'RLS B camera') then
+    raise exception 'FAIL: crew changed someone else''s gear'; end if;
+  begin
+    insert into public.person_gear (person_id, item) values ('00000000-0000-0000-0000-0000000000c2', 'Planted');
+    raise exception 'FAIL: crew added gear to someone else';
+  exception when insufficient_privilege then null;
+  end;
+  insert into public.person_gear (id, person_id, item) values
+    ('00000000-0000-0000-0000-00000000e602', '00000000-0000-0000-0000-0000000000c1', 'RLS A lav');
+
+  -- Teammate's public card: yes. Their profile row (phone, links): no.
+  if not exists (select 1 from public.team_cards('00000000-0000-0000-0000-0000000000c2')
+                  where portfolio_url = 'https://example.test/b' and 'RLS B camera' = any(gear)) then
+    raise exception 'FAIL: crew cannot open a teammate''s public card'; end if;
+  if exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c2') then
+    raise exception 'FAIL: crew reads a teammate''s profile row'; end if;
+  -- B's shoots: the confirmed private-client one shows as job type only, the quoted one not at all.
+  if exists (select 1 from public.team_person_shoots('00000000-0000-0000-0000-0000000000c2')
+              where shoot_id = '00000000-0000-0000-0000-0000000005a2'
+                 or title = 'Smith proposal' or place is not null and shoot_id = '00000000-0000-0000-0000-0000000005a3') then
+    raise exception 'FAIL: team_person_shoots leaks a quoted shoot or a private client'; end if;
+  if not exists (select 1 from public.team_person_shoots('00000000-0000-0000-0000-0000000000c2')
+                  where shoot_id = '00000000-0000-0000-0000-0000000005a3') then
+    raise exception 'FAIL: team_person_shoots misses a confirmed shoot'; end if;
+end $$;
+
+-- Partner: reads crew onboarding, can't tick Zuhayr's steps, writes resources.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c2' and step = 'w9') then
+    raise exception 'FAIL: partner cannot read crew onboarding'; end if;
+  begin
+    insert into public.onboarding_steps (person_id, step) values ('00000000-0000-0000-0000-0000000000c2', 'contract');
+    raise exception 'FAIL: partner ticked a contract';
+  exception when insufficient_privilege then null;
+  end;
+  update public.resources set body = 'Partner edit' where id = '00000000-0000-0000-0000-00000000e501';
+  if not exists (select 1 from public.resources where id = '00000000-0000-0000-0000-00000000e501' and body = 'Partner edit') then
+    raise exception 'FAIL: partner cannot edit resources'; end if;
+  update public.person_gear set item = 'Partner edit' where id = '00000000-0000-0000-0000-00000000e601';
+  if exists (select 1 from public.person_gear where id = '00000000-0000-0000-0000-00000000e601' and item = 'Partner edit') then
+    raise exception 'FAIL: partner changed crew gear'; end if;
+end $$;
+
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.resources limit 1;
+    raise exception 'FAIL: anon can query resources';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.person_gear limit 1;
+    raise exception 'FAIL: anon can query person_gear';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.onboarding_steps limit 1;
+    raise exception 'FAIL: anon can query onboarding_steps';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.team_cards();
+    raise exception 'FAIL: anon can call team_cards';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

@@ -1,16 +1,22 @@
-// Team page, read only: what one crew member sees on their own tabs (shoots, availability,
-// edits, hours, requests, info), opened by Zuhayr or Huzaifa from a roster ("view as").
+// Team page. Everyone signed in gets the public card (team_cards(), 0023): avatar, role note,
+// level, skills, gear they own, portfolio / Instagram and their confirmed shoots. Your own card
+// has the edit forms for your links and gear. Zuhayr and Huzaifa also get Text / Call and the
+// read-only "view as" page below it: what that crew member sees on their own tabs (shoots,
+// availability, edits, hours, requests, info).
 //
-// The database decides what loads (RLS, 0005/0009): the owner gets everything; the partner
+// The database decides what loads (RLS, 0005/0009/0023): the owner gets everything; the partner
 // gets crew pages but not Zuhayr's, and pay status only with settings.partner_money on;
-// crew get nothing for anyone but themselves. The checks below just explain empty pages.
+// crew get the public card for anyone else, never phone, email or pay.
 import { h } from '../lib/dom';
 import { listTickets, myAvailability, myEdits, myHours, myNeeds, myProfile, today } from '../lib/data';
 import { payLines, rateOn, rates, type PayLine } from '../lib/admin';
 import { personRow, rsvpsFor } from '../lib/hub';
+import { addGear, gearOf, personShoots, removeGear, saveCardLinks, teamCard, type Card } from '../lib/team';
 import type { Ctx } from '../modules/types';
 import { money, shortDate } from './fmt';
+import { avatar, roleName } from './team';
 import { when } from './tickets';
+import '../styles/team.css';
 
 const HOURS = Array.from({ length: 15 }, (_, i) => i + 8); // 8 AM..10 PM, same grid as Availability
 const label = (x: number) => (x % 12 || 12) + (x < 12 ? 'a' : 'p');
@@ -18,10 +24,13 @@ const label = (x: number) => (x % 12 || 12) + (x < 12 ? 'a' : 'p');
 export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElement> {
   const { me } = ctx;
   const back = h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.back()) as EventListener }, 'Back');
-  const p = await personRow(personId);
-  // Crew can only open their own page; partner never opens Zuhayr's.
-  if (!p || me.role === 'crew' || (me.role === 'partner' && p.role === 'owner')) {
-    return h('div', {}, back, h('p', { class: 'empty mt10' }, 'You can only open your own page.'));
+  const card = await teamCard(personId);
+  if (!card) return h('div', {}, back, h('p', { class: 'empty mt10' }, 'This person isn\'t on the team anymore.'));
+  // Full page: Zuhayr for anyone; Huzaifa for anyone but Zuhayr. Everyone else: the public card.
+  const full = me.role === 'owner' || (me.role === 'partner' && card.role !== 'owner');
+  const p = full ? await personRow(personId) : null;
+  if (!full || !p) {
+    return h('div', {}, h('div', { class: 'row-line' }, h('h2', {}, card.name), back), await cardView(ctx, card, null, true));
   }
   const money_ok = me.role === 'owner' || ctx.partnerMoney;
   const from = today().slice(0, 8) + '01';
@@ -52,7 +61,8 @@ export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElem
 
   return h('div', {},
     h('div', { class: 'row-line' }, h('h2', {}, p.name), back),
-    h('p', { class: 'muted' }, `Viewing ${p.name}'s page. Read only.`),
+    await cardView(ctx, card, profile?.phone ?? p.phone, false),
+    h('p', { class: 'muted' }, `Below: ${p.name}'s own tabs. Read only.`),
 
     h('div', { class: 'section' }, h('h3', {}, 'Info'),
       h('div', { class: 'list' },
@@ -87,4 +97,71 @@ export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElem
         h('span', { class: n.status === 'done' ? 'chip' : 'chip on' }, n.status === 'done' ? 'Done' : 'Open'))))
         : h('p', { class: 'empty' }, 'No requests.')),
   );
+}
+
+// The public card: what any teammate sees. phone is passed only for Zuhayr / Huzaifa, who also
+// get the RSVP shoot list on the full page, so withShoots is off for them.
+async function cardView(ctx: Ctx, c: Card, phone: string | null, withShoots: boolean): Promise<HTMLElement> {
+  const { me, refresh } = ctx;
+  const self = c.id === me.id;
+  const canEditGear = self || me.role === 'owner';
+  const [gear, shoots] = await Promise.all([canEditGear ? gearOf(c.id) : Promise.resolve([]), withShoots ? personShoots(c.id) : Promise.resolve([])]);
+  const tel = (phone ?? '').replace(/[^\d+]/g, '');
+  const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
+
+  const links = [
+    c.portfolio_url ? h('a', { class: 'btn small', href: c.portfolio_url, target: '_blank', rel: 'noopener noreferrer' }, 'Portfolio') : null,
+    c.instagram ? h('a', { class: 'btn small', href: 'https://instagram.com/' + encodeURIComponent(c.instagram), target: '_blank', rel: 'noopener noreferrer' }, '@' + c.instagram) : null,
+    tel ? h('a', { class: 'btn small', href: 'sms:' + tel }, 'Text') : null,
+    tel ? h('a', { class: 'btn small', href: 'tel:' + tel }, 'Call') : null,
+  ].filter(Boolean) as HTMLElement[];
+
+  // Gear: names for planning (no money). Your own list, and Zuhayr's view, can be edited.
+  const gearList = canEditGear
+    ? (gear.length ? h('div', { class: 'list' }, ...gear.map((g) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('b', {}, g.item), g.note ? h('div', { class: 'meta' }, g.note) : null),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Remove ' + g.item, onclick: (() => act(() => removeGear(g.id), 'Removed.')) as EventListener }, 'Remove'))))
+      : h('p', { class: 'empty' }, self ? 'Add the gear you own so Zuhayr can plan shoots.' : 'No gear listed.'))
+    : (c.gear.length ? h('div', { class: 'chips' }, ...c.gear.map((g) => h('span', { class: 'chip' }, g))) : h('p', { class: 'empty' }, 'No gear listed.'));
+  let gearForm: HTMLElement | null = null;
+  if (canEditGear) {
+    const item = h('input', { placeholder: 'Item, e.g. Sony A7 IV', 'aria-label': 'Gear item', maxlength: '80' }) as HTMLInputElement;
+    const note = h('input', { placeholder: 'Note (optional)', 'aria-label': 'Gear note', maxlength: '200' }) as HTMLInputElement;
+    gearForm = h('div', { class: 'stack mt8' }, item, note,
+      h('button', { type: 'button', class: 'btn small', onclick: (() => act(() => addGear(c.id, item.value, note.value), 'Gear added.')) as EventListener }, 'Add gear'));
+  }
+
+  // Your own links: photo, portfolio, Instagram.
+  let edit: HTMLElement | null = null;
+  if (self) {
+    const photo = h('input', { type: 'url', placeholder: 'https://...', 'aria-label': 'Photo link', value: c.photo_url ?? '' }) as HTMLInputElement;
+    const port = h('input', { type: 'url', placeholder: 'https://...', 'aria-label': 'Portfolio link', value: c.portfolio_url ?? '' }) as HTMLInputElement;
+    const ig = h('input', { placeholder: 'handle', 'aria-label': 'Instagram handle', value: c.instagram ?? '', autocapitalize: 'off', autocomplete: 'off' }) as HTMLInputElement;
+    const msg = h('p', { class: 'msg', role: 'status' });
+    edit = h('details', { class: 'fold mt8' }, h('summary', {}, 'Edit my card'),
+      h('div', { class: 'stack mt8' },
+        h('label', {}, 'Photo link'), photo,
+        h('label', {}, 'Portfolio link'), port,
+        h('label', {}, 'Instagram'), ig,
+        h('button', { type: 'button', class: 'btn primary', onclick: (async () => {
+          const err = await saveCardLinks(me.id, { photo_url: photo.value, portfolio_url: port.value, instagram: ig.value });
+          if (err) { msg.textContent = err; msg.classList.add('err'); } else refresh('Card saved.');
+        }) as EventListener }, 'Save'),
+        msg));
+  }
+
+  return h('div', { class: 'section pcard' },
+    h('div', { class: 'pcard-top' }, avatar(c, 'lg'),
+      h('div', { class: 'grow' },
+        h('div', { class: 'meta muted' }, [roleName(c.role), c.level].filter(Boolean).join(' · ')),
+        c.role_note ? h('p', { class: 'pcard-note' }, c.role_note) : null)),
+    c.skills.length ? h('div', { class: 'chips mt8' }, ...c.skills.map((s) => h('span', { class: 'chip on' }, s))) : null,
+    links.length ? h('div', { class: 'actions mt10' }, ...links) : null,
+    edit,
+    h('h3', {}, 'Gear'), gearList, gearForm,
+    withShoots ? h('h3', {}, 'Confirmed shoots, next 30 days') : null,
+    !withShoots ? null : shoots.length ? h('div', { class: 'list' }, ...shoots.map((s) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('b', {}, s.title),
+        h('div', { class: 'meta' }, [when({ day: s.day, due: null, start_time: s.start_time, end_time: s.end_time }), s.place, s.client].filter(Boolean).join(' · '))))))
+      : h('p', { class: 'empty' }, 'No confirmed shoots coming up.'));
 }

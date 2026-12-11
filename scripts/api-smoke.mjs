@@ -51,6 +51,9 @@ const READ_ONLY_RPCS = {
   my_week: { week_start: '2001-01-01' },
   my_pay_statements: {},
   payroll_ready_count: {},
+  team_cards: {},
+  team_person_shoots: { pid: '00000000-0000-0000-0000-000000000000', days: 30 },
+  onboarding_progress: {},
 };
 
 // ---------- scanner ----------

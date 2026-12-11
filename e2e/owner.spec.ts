@@ -7,7 +7,7 @@ const TARGETS: [RegExp, string, string | null][] = [
   [/crew requests? open/, 'Crew hub', 'requests'],
   [/hours entr(y|ies) to approve/, 'Pay', null],
   [/pay periods? ready to close/, 'Payroll', 'periods'],
-  [/shoots? in the next 3 days with no crew/, 'Shoots', null],
+  [/shoots? in the next 3 days with no crew/, 'Schedule', null], // ?tab=shoots is Schedule since 0032
   [/edits? past due/, 'Creative', 'queue'],
   [/past or undated jobs? still open/, 'Command', 'past'],
 ];

@@ -27,7 +27,7 @@ test('owner: Master and Lanes show real titles; Load has no money', async ({ as,
   expect(await pageText(page)).toContain(real);
 
   await view(page, 'Load');
-  const text = await pageText(page);
+  const text = (await page.locator('#main').innerText()).toLowerCase(); // the screen, not the sidebar (owner has a Pay tab)
   expect(text).toContain('crew load');
   expect(text.match(/\$|\brate\b|\bpay\b|price/i)?.[0], 'money on Load').toBeUndefined();
 });
@@ -48,4 +48,24 @@ test('crew: no access to schedule_lanes and no lead views', async ({ as, phone }
   });
   expect(res.rows).toBe(0);
   expect(await pageText(page)).not.toContain(real);
+});
+
+test('Back from a shoot page keeps the scroll position', async ({ as, phone }) => {
+  const page = await as('owner');
+  await expect(title(page)).toHaveText('Home');
+  await goTab(page, 'Schedule', phone);
+  await view(page, 'Agenda');
+  // The last shoot in the next 30 days, far enough down that the list has to scroll.
+  const last = page.locator('#main').getByRole('button', { name: / – / }).last();
+  await last.scrollIntoViewIfNeeded();
+  await page.mouse.wheel(0, 200);
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before, 'the agenda should be long enough to scroll').toBeGreaterThan(100);
+  await last.click();
+  await expect(page.getByRole('button', { name: 'Back' }).first()).toBeVisible();
+  await ready(page);
+  await page.getByRole('button', { name: 'Back' }).first().click();
+  await ready(page);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before - 60);
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThan(60);
 });

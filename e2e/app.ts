@@ -162,3 +162,13 @@ export async function eachTab(page: Page, phone: boolean, check: (label: string,
   }
   return labels;
 }
+
+/** The nearest element around `text` that also holds a button named `button` (a card or row). */
+export const rowWith = (scope: Page | Locator, text: string, button: string | RegExp) =>
+  scope.getByText(text).first().locator(
+    typeof button === 'string'
+      ? `xpath=ancestor::*[.//button[normalize-space()="${button}"]][1]`
+      : 'xpath=ancestor::*[.//button][1]');
+
+/** The Undo button on the toast after a reversible tap (src/lib/undo.ts). */
+export const undo = (page: Page) => page.locator('.toast').getByRole('button', { name: 'Undo' });

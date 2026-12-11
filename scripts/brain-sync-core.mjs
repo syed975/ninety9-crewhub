@@ -11,6 +11,8 @@
 //      office_task_done / office_answers and NOTHING is written to the brain.
 //      From prod it writes only:
 //        .tools/state/crewhub-task-done.json, .tools/state/crewhub-answers.json (when content changed)
+//        .tools/state/crewhub-paygot.json  ("Got it" taps on deals, 0034; Deal Desk marks them paid)
+//        .tools/state/crewhub-todos.json   (Zuhayr's personal to-dos from Command, 0034)
 //        Handoffs/<date> Zuhayr answered <...> via CrewHub.md (new files only, one per new/changed answer,
 //                                                             to Chief of Staff; never overwritten)
 //      It never edits or deletes any other brain file.
@@ -58,6 +60,9 @@ export async function syncOnce(o) {
   // ------------------------------------------------------------ 0. anything new?
   let ticks = [];
   let answers = [];
+  let paygot = [];
+  let todos = [];
+  let ccTables = false;
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
       (select coalesce(json_agg(json_build_object('task_key', task_key, 'title', title, 'done', done, 'done_at', ${iso('done_at')}) order by task_key), '[]')
@@ -66,8 +71,21 @@ export async function syncOnce(o) {
          from public.office_answers) as answers`);
     ticks = row?.ticks ?? [];
     answers = row?.answers ?? [];
+    // 0034 tables. A database that hasn't run 0034 yet has neither table: skip them.
+    const [has] = await query(writeBackFrom, `select to_regclass('public.deal_paid_marks') is not null and to_regclass('public.office_todos') is not null as ok`);
+    ccTables = Boolean(has?.ok);
+    if (ccTables) {
+      const [cc] = await query(writeBackFrom, `select
+        (select coalesce(json_agg(json_build_object('lead_id', lead_id, 'deal', deal, 'pay_status', pay_status, 'amount', amount, 'url', url, 'marked_at', ${iso('marked_at')}) order by lead_id), '[]')
+           from public.deal_paid_marks) as paygot,
+        (select coalesce(json_agg(json_build_object('key', 'todo:' || t.id, 'title', t.title, 'created_at', ${iso('t.created_at')},
+                                                    'done', coalesce(d.done, false)) order by t.created_at), '[]')
+           from public.office_todos t left join public.office_task_done d on d.task_key = 'todo:' || t.id) as todos`);
+      paygot = cc?.paygot ?? [];
+      todos = cc?.todos ?? [];
+    }
   }
-  const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers })).digest('hex');
+  const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -139,6 +157,19 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       if (p && p.answer === a.answer && p.answered_at === a.answered_at) { out.push(p); continue; }
       out.push({ key: a.decision_key, decision: a.decision, answer: a.answer, answered_at: a.answered_at, handoff: await writeHandoff(a) });
     }
+    if (ccTables) await writeIfChanged('.tools/state/crewhub-paygot.json', {
+      as_of: now.toISOString(),
+      source: 'CrewHub prod',
+      note: 'Written by CrewHub (scripts/brain-sync.mjs) from Command → Deals, live app only. Each row = Zuhayr tapped "Got it": the money for that Leads page landed. Deal Desk: mark it paid in Notion (Pay status, Collected, Paid on). The row goes away once Notion shows it paid.',
+      marks: paygot,
+    });
+    if (ccTables) await writeIfChanged('.tools/state/crewhub-todos.json', {
+      as_of: now.toISOString(),
+      source: 'CrewHub prod',
+      note: 'Written by CrewHub (scripts/brain-sync.mjs): Zuhayr\'s personal to-dos added in Command → You. done = ticked in the app.',
+      todos,
+    });
+
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),
       source: 'CrewHub prod',

@@ -12,9 +12,12 @@
 //   chats         Roles.md table + newest "## <Role>, <time>" section in Logs/YYYY-MM-DD.md + dash_inputs team
 //   needs         Systems/CrewHub App/Needs Zuhayr.md, lines "- [ ] ..."
 //   links         .tools/crewhub-links.json (counts and names only)
+//   cc            Command in Slate parts (0034): retainers, channels, savings, Claude's board,
+//                 weather, brain map. See scripts/brain-command.mjs.
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { commandParts, validateCommand } from './brain-command.mjs';
 
 export const TZ = 'America/Chicago';
 const ZUHAYR = /^(syed|zuhayr)$/i;
@@ -268,6 +271,7 @@ export async function buildSnapshot(brain, now = new Date()) {
       slack_linked: people.filter((p) => p.slack_linked).length,
       missing_from_crew_json: Array.isArray(links?.missing_from_crew_json) ? links.missing_from_crew_json.map((m) => String(m.name ?? '')).filter(Boolean) : [],
     },
+    cc: await commandParts(brain, inputs, now, today),
   };
 }
 
@@ -311,6 +315,7 @@ export function validateSnapshot(s) {
   const keys = Array.isArray(s.decisions) ? s.decisions.map((d) => d.key) : [];
   if (new Set(keys).size !== keys.length) bad.push('decision keys are not unique');
   if (!s.links || typeof s.links !== 'object') bad.push('links');
+  bad.push(...validateCommand(s.cc));
   if (JSON.stringify(s).length > 900_000) bad.push('snapshot is over 900 KB');
   return bad;
 }

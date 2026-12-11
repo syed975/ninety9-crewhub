@@ -1,6 +1,6 @@
 // Small Notion API client for CrewHub (API version 2025-09-03, data source endpoints).
 // Token: Supabase secret NOTION_TOKEN (internal connection "Ninety9 CrewHub", which can see
-// only Shoots, Booking Intake, Clients and CrewHub Inbox).
+// only Shoots, Booking Intake, Clients and CrewHub Inbox; Leads once Zuhayr shares it, 0034).
 //
 // If Notion ever rejects the data source endpoints, the fallback is the older
 // database endpoints (POST /v1/databases/{database_id}/query with Notion-Version 2022-06-28).
@@ -13,6 +13,7 @@ export const DS = {
   bookingIntake: '43288d8c-1cdf-81ab-80ba-000b31c7a2ad', // read-only; mirrored into booking_intake (0025)
   clients: 'ef4cb0bd-12a0-4c54-8eb1-35bac1dacce7', // NAMES ONLY
   inbox: '43288d8c-1cdf-81b8-bcd8-000b83fe6659',
+  leads: '22bd352b-a6fb-4bec-a15f-ec28bb700cf1', // read-only; mirrored into leads_mirror (0034), owner only
 } as const;
 
 export type NotionPage = {

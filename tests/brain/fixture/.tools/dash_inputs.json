@@ -1,3 +1,11 @@
 {"as_of":"2026-12-10T08:25:00-06:00","team":[{"chat":"Deal Desk","last_log":"2026-12-10T07:00:00-06:00","status":"OK"}],
  "decisions":[{"id":"package-300","rank":2,"decision":"$300 package?","dollars":300,"options":"Yes · No · Test on 3 leads (≈$170 profit)","owner":"Syed"},
-              {"rank":1,"decision":"Invoices sent?","dollars":0,"options":"Answer in chat","owner":"Syed"}]}
+              {"rank":1,"decision":"Invoices sent?","dollars":0,"options":"Answer in chat","owner":"Syed"}],
+ "retainers":[{"client":"Fixture Center","monthly_now":1000,"monthly_jan":1500,"status":"Active","since":"2026-09-01","note":""},
+              {"client":"Fixture Shop","monthly_now":0,"monthly_jan":600,"status":"Signed","since":"2026-12-20","note":"Starts Jan"}],
+ "channels":[{"date":"2026-12-09","channel":"Thumbtack","owner":"Marketplace Closer","leads":2,"quotes":2,"replies":4,"bookings":3,"quoted":950,"booked":1550,"spend":35},
+             {"date":"2026-12-10","channel":"Thumbtack","owner":"Marketplace Closer","leads":1,"quotes":1,"replies":2,"bookings":1,"quoted":300,"booked":300,"spend":10}],
+ "work_rates":{"daily_low":20,"daily_high":25,"build_low":50,"build_high":75},
+ "work":[{"date":"2026-12-09","work":"Cold emails written and sent","owner":"Email Manager","units":60,"unit":"emails","minutes_each":5},
+         {"date":"2026-12-10","work":"Leads researched","owner":"Researcher","units":12,"unit":"leads","minutes_each":5}],
+ "builds":[{"date":"2026-12-09","work":"Command Center dashboard","hours":2}]}

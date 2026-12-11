@@ -1,0 +1,56 @@
+// deno test: Notion Leads page → leads_mirror row (0034), and which leads the mirror keeps.
+import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
+import { keepLead, KEEP_FILTER, leadRow, LEAD_PROPS } from './leads_map.ts';
+import type { NotionPage } from './notion.ts';
+
+const text = (t: string) => ({ type: 'rich_text', rich_text: [{ plain_text: t }] });
+const sel = (name: string | null) => ({ type: 'select', select: name ? { name } : null });
+const num = (n: number | null) => ({ type: 'number', number: n });
+const date = (start: string | null) => ({ type: 'date', date: start ? { start } : null });
+
+// Fixture only: made-up business, no real lead data.
+const page = {
+  id: 'lead-1', url: 'https://www.notion.so/lead1', last_edited_time: '2026-12-10T00:00:00.000Z',
+  properties: {
+    Business: { type: 'title', title: [{ plain_text: 'Fixture Dental (Plano)' }] },
+    Stage: num(10), Status: sel('Proposal sent'), Warm: { type: 'checkbox', checkbox: true },
+    'Job value': num(900), Source: sel('Thumbtack'), 'Next follow-up': date('2026-12-12'),
+    'Deal stage': sel('Deposit'), 'Owner chat': sel('Marketplace Closer'),
+    'Deal date': date('2026-12-20T18:00:00.000-06:00'), Crew: text('Juvsionz'),
+    'Next move': text('Send the \\$450 deposit link'), 'Move due': date('2026-12-11'),
+    'Pay status': sel('Deposit due'), Deposit: num(450), 'Pay due': date('2026-12-13'),
+    Collected: num(null), 'Paid on': date(null),
+    // Never read: contact details.
+    Email: { type: 'email', email: 'fixture@example.test' }, Phone: { type: 'phone_number', phone_number: '555-0100' },
+  },
+} as unknown as NotionPage;
+
+Deno.test('leads: page → row, only the fields Command uses', () => {
+  const r = leadRow(page);
+  assertEquals(r, {
+    notion_id: 'lead-1', business: 'Fixture Dental (Plano)', stage: 10, status: 'Proposal sent', warm: true,
+    job_value: 900, source: 'Thumbtack', next_follow_up: '2026-12-12', url: 'https://www.notion.so/lead1',
+    deal_stage: 'Deposit', owner_chat: 'Marketplace Closer', deal_date: '2026-12-20', crew: 'Juvsionz',
+    next_move: 'Send the $450 deposit link', move_due: '2026-12-11', pay_status: 'Deposit due', deposit: 450,
+    pay_due: '2026-12-13', collected: null, paid_on: null, edited_at: '2026-12-10T00:00:00.000Z',
+  });
+  assert(!JSON.stringify(r).includes('example.test'), 'contact details never copied');
+  assert(!JSON.stringify(r).includes('555-0100'), 'phone never copied');
+});
+
+Deno.test('leads: empty page still maps', () => {
+  const r = leadRow({ id: 'x', last_edited_time: 't', properties: {} } as unknown as NotionPage);
+  assertEquals([r.business, r.stage, r.warm, r.deal_stage, r.url], ['Lead', null, false, null, 'https://www.notion.so/x']);
+});
+
+Deno.test('leads: which rows the mirror keeps', () => {
+  const base = leadRow({ id: 'x', last_edited_time: 't', properties: {} } as unknown as NotionPage);
+  assertEquals(keepLead({ ...base, stage: 2 }), false);                        // identified, not contacted
+  assertEquals(keepLead({ ...base, stage: 4 }), true);                         // contacted
+  assertEquals(keepLead({ ...base, stage: 5, status: 'Lost' }), false);
+  assertEquals(keepLead({ ...base, stage: 0, warm: true }), true);             // warm pipeline
+  assertEquals(keepLead({ ...base, stage: 1, deal_stage: 'Booked' }), true);   // live deal
+  // The Notion filter names the same properties.
+  const props = KEEP_FILTER.or.map((f) => f.property);
+  assertEquals(props, [LEAD_PROPS.dealStage, LEAD_PROPS.warm, LEAD_PROPS.stage]);
+});

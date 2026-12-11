@@ -1,6 +1,7 @@
 // The Notion ⇄ CrewHub sync, shared by notion-sync (every 5 min) and notion-webhook (instant).
 //
 //   Notion Shoots  → shoots + tickets (master booking rule; Notion wins for facts)
+//   Notion Leads   → leads_mirror (read-only, owner only; leads.ts, 0034)
 //   CrewHub Inbox  → tickets / requests, then the inbox row is marked Done or Rejected
 //   CrewHub        → Notion Shoots "CrewHub" text (who has what, status, hours; never dollars)
 //   CrewHub        → Slack (#tickets posts with Grab buttons, #shoots, #edits, DMs)
@@ -16,6 +17,7 @@ import { crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, se
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
 import { syncBookingIntake } from './booking.ts';
+import { syncLeads } from './leads.ts';
 import { notify, resetPrefs, sendNotifications, slackAllowed, type Kind } from './notify.ts';
 import { expireOffers } from './offers.ts';
 import { overdueGear } from './gear.ts';
@@ -440,6 +442,10 @@ export async function runSync(): Promise<Record<string, string>> {
   // Booking Intake mirror (0025): read-only, owner + partner list in the app.
   try { out.intake = await syncBookingIntake(); await logSync('booking_intake', true, out.intake, true); }
   catch (e) { out.intake = `error: ${(e as Error).message}`; await logSync('booking_intake', false, out.intake); }
+
+  // Leads mirror (0034): read-only, owner-only Command Sales cards.
+  try { out.leads = await syncLeads(); await logSync('notion_leads', true, out.leads, true); }
+  catch (e) { out.leads = `error: ${(e as Error).message}`; await logSync('notion_leads', false, out.leads); }
 
   try { out.inbox = `${await processInbox(people)} request(s)`; await logSync('inbox', true, out.inbox, true); }
   catch (e) { out.inbox = `error: ${(e as Error).message}`; await logSync('inbox', false, out.inbox); }

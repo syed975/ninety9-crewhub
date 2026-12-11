@@ -19,8 +19,16 @@ function fakeDb() {
     prod: { ticks: [{ task_key: 'needs:y', title: 'Real tick', done: true, done_at: '2026-12-10T21:00:00Z' }],
             answers: [{ decision_key: 'package-300', decision: '$300 package?', answer: 'Test on 3 leads', answered_at: '2026-12-10T21:05:00Z' }] },
   } as Record<string, { ticks: unknown[]; answers: unknown[] }>;
+  // Fixture rows only (made-up deal).
+  const cc = {
+    paygot: [{ lead_id: 'lead-1', deal: 'Fixture Dental', pay_status: 'Deposit due', amount: 450, url: 'https://www.notion.so/lead1', marked_at: '2026-12-10T21:10:00Z' }],
+    todos: [{ key: 'todo:1', title: 'Pick up the gimbal', created_at: '2026-12-10T21:00:00Z', done: false }],
+  };
   const query = (project: string, sql: string) => {
     calls.push({ project, sql });
+    // 0034: the Command tables exist on prod in this fake; staging is never asked.
+    if (sql.includes('to_regclass')) return Promise.resolve([{ ok: project === 'prod' }]);
+    if (sql.includes('deal_paid_marks')) return Promise.resolve([cc]);
     if (sql.includes('json_agg')) return Promise.resolve([rows[project]]);
     if (sql.startsWith('select input_hash')) return Promise.resolve([{ input_hash: hash[project] }]);
     if (sql.includes('insert into public.brain_snapshot')) hash[project] = /'([0-9a-f]{64})'/.exec(sql)![1];
@@ -71,9 +79,16 @@ Deno.test('prod: ticks and answers go back; an unchanged second run writes nothi
   const r = await syncOnce({ brain, sha: 'abc1234', target: 'prod', query: db.query, now, log: quiet });
   assertEquals(r.changed.sort(), [
     '.tools/state/crewhub-answers.json',
+    '.tools/state/crewhub-paygot.json',
     '.tools/state/crewhub-task-done.json',
+    '.tools/state/crewhub-todos.json',
     'Handoffs/2026-12-10 Zuhayr answered 300 package via CrewHub.md',
   ]);
+  const pay = JSON.parse(await readFile(join(brain, '.tools/state/crewhub-paygot.json'), 'utf8'));
+  assertEquals(pay.marks[0].lead_id, 'lead-1');
+  assert(pay.note.includes('Deal Desk'));
+  const todos = JSON.parse(await readFile(join(brain, '.tools/state/crewhub-todos.json'), 'utf8'));
+  assertEquals(todos.todos[0].title, 'Pick up the gimbal');
   const note = await readFile(join(brain, 'Handoffs/2026-12-10 Zuhayr answered 300 package via CrewHub.md'), 'utf8');
   assert(note.includes('to: Chief of Staff') && note.includes('Test on 3 leads'));
   const again = await syncOnce({ brain, sha: 'abc1234', target: 'prod', query: db.query, now, log: quiet });

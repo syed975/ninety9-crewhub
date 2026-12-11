@@ -3127,6 +3127,190 @@ begin
   end;
 end $$;
 
+-- 34. Command in Slate (0034). command_center() is Zuhayr's only: crew, partner (with
+-- partner_money on too), service_role get null, anon can't call it. leads_mirror,
+-- deal_paid_marks and office_todos are owner only; the four writes refuse everyone else.
+-- No crew payload (home_dashboard, home_frame, hub_counts) carries a lead or a deal.
+-- Own rows by fixed id; the snapshot gets extra test items (rolled back).
+reset role;
+update public.settings set partner_money = false where id = 1;
+insert into public.leads_mirror (notion_id, business, stage, status, warm, job_value, source, next_follow_up, url,
+                                 deal_stage, owner_chat, deal_date, pay_status, deposit, pay_due) values
+  ('rls-lead-1', 'RLS Lead Co', 10, 'Proposal sent', true, 900, 'Thumbtack', public.central_today() - 1, 'https://www.notion.so/rlslead1',
+   'Deposit', 'Marketplace Closer', public.central_today() + 9, 'Deposit due', 450, public.central_today() + 2),
+  ('rls-lead-2', 'RLS Booked Co', 12, 'Won', false, 1200, 'Referral', null, 'https://www.notion.so/rlslead2',
+   'Booked', 'Zuhayr', public.central_today() + 3, null, null, null)
+on conflict (notion_id) do nothing;
+insert into public.office_todos (id, title) values ('00000000-0000-0000-0000-0000000034d1', 'RLS personal to-do')
+on conflict (id) do nothing;
+insert into public.brain_snapshot (id, data, brain_sha) values (1, '{}', 'rls-test') on conflict (id) do nothing;
+update public.brain_snapshot set data = data
+  || jsonb_build_object(
+       'decisions', public.cc_list(data -> 'decisions')
+         || '[{"key":"rls-cc-dec","rank":1,"text":"RLS cc decision","dollars":300,"options":[{"label":"Yes","hint":null},{"label":"No","hint":null}],"answer_in_chat":false}]'::jsonb,
+       'tasks', jsonb_build_object(
+         'zuhayr', public.cc_list(data -> 'tasks' -> 'zuhayr') || '[{"key":"rls-cc-task","title":"RLS cc task","source":"Tasks","due":null,"detail":null,"pri":1,"owner":"Zuhayr","link":null}]'::jsonb,
+         'claude', public.cc_list(data -> 'tasks' -> 'claude')),
+       'cc', jsonb_build_object(
+         'retainers', '[{"client":"RLS Retainer","monthly_now":100,"monthly_jan":200,"status":"Active","since":"2026-12-20","note":null}]'::jsonb,
+         'channels', '{"day":"2026-12-10","rows":[{"channel":"RLS","owner":null,"leads":1,"quotes":0,"replies":0,"bookings":1,"quoted":0,"booked":50,"spend":0}]}'::jsonb,
+         'savings', '{"day":"2026-12-10","day_hours":1,"day_low":20,"day_high":25,"month_hours":1,"month_low":20,"month_high":25,"build_hours":0,"build_low":0,"build_high":0,"work":[]}'::jsonb,
+         'board', '[]'::jsonb,
+         'weather', jsonb_build_array(jsonb_build_object('date', public.central_today()::text, 'high', 60, 'low', 40, 'rain', 0, 'cond', 'clear')),
+         'brainmap', '{"built":null,"notes":0,"links":0,"stuck":0,"open":0,"groups":{},"nodes":[],"edges":[],"github":"","vault":""}'::jsonb))
+ where id = 1;
+delete from public.office_answers where decision_key = 'rls-cc-dec';
+
+-- Crew A and the partner (money off, then on): nothing.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j text;
+begin
+  if public.command_center() is not null then raise exception 'FAIL: crew gets command_center()'; end if;
+  if exists (select 1 from public.leads_mirror) then raise exception 'FAIL: crew reads leads_mirror'; end if;
+  if exists (select 1 from public.deal_paid_marks) then raise exception 'FAIL: crew reads deal_paid_marks'; end if;
+  if exists (select 1 from public.office_todos) then raise exception 'FAIL: crew reads office_todos'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_task_done('rls-cc-task', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_personal_todo('x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tidy_paid_marks()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.deal_paid_marks (lead_id) values ('rls-x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.leads_mirror (notion_id, business) values ('rls-x', 'x')$q$, 'permission denied');
+  -- No crew payload gains a lead or deal field.
+  j := coalesce(public.home_dashboard()::text, '') || coalesce(public.home_frame()::text, '') || coalesce(public.hub_counts()::text, '');
+  if j ~ 'RLS Lead Co|RLS Booked Co|"(deals|dealmoney|leads|ldphase|hot|pipeline)"' then
+    raise exception 'FAIL: a crew payload carries a lead or deal field'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare j text;
+begin
+  if public.command_center() is not null then raise exception 'FAIL: partner gets command_center()'; end if;
+  if exists (select 1 from public.leads_mirror) or exists (select 1 from public.deal_paid_marks) or exists (select 1 from public.office_todos) then
+    raise exception 'FAIL: partner reads a Command table'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-1')$q$, 'OWNER_ONLY');
+  j := coalesce(public.home_dashboard()::text, '') || coalesce(public.home_frame()::text, '') || coalesce(public.hub_counts()::text, '');
+  if j ~ 'RLS Lead Co|RLS Booked Co|"(deals|dealmoney|leads|ldphase)"' then raise exception 'FAIL: a partner payload carries a lead or deal'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.command_center() is not null then raise exception 'FAIL: partner with partner_money gets command_center()'; end if;
+  if exists (select 1 from public.leads_mirror) or exists (select 1 from public.deal_paid_marks) then
+    raise exception 'FAIL: partner with partner_money reads leads_mirror or deal_paid_marks'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_task_done('rls-cc-task', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_personal_todo('x')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+
+-- Anon: can't call anything or read the tables. service_role: command_center() is null.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select public.command_center()', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.leads_mirror', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.deal_paid_marks', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.office_todos', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_task_done('rls-cc-task', true)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-1')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_personal_todo('x')$q$, 'permission denied');
+end $$;
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if public.command_center() is not null then raise exception 'FAIL: service_role gets command_center()'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+
+-- Owner: every key; the test lead, deal and decision show; the four writes work.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  c jsonb := public.command_center();
+  k text;
+  key text;
+begin
+  if c is null then raise exception 'FAIL: owner gets no command_center()'; end if;
+  foreach k in array array['alerts', 'gauges', 'decisions', 'decided', 'tasks', 'cal', 'week', 'ahead', 'load', 'crew', 'deals',
+                           'dealmoney', 'leads', 'ldphase', 'heat', 'sources', 'hot', 'mix', 'channels', 'saved', 'team',
+                           'handoffs', 'brainmap', 'you', 'at'] loop
+    if not (c ? k) then raise exception 'FAIL: command_center() has no "%"', k; end if;
+  end loop;
+  if (select count(*) from jsonb_object_keys(c)) <> 25 then raise exception 'FAIL: command_center() has extra keys (%)', (select string_agg(x, ',') from jsonb_object_keys(c) x); end if;
+  if jsonb_array_length(c -> 'alerts') <> 5 then raise exception 'FAIL: command_center() alerts are not the five'; end if;
+  if jsonb_array_length(c -> 'ahead') <> 8 or jsonb_array_length(c -> 'ldphase') <> 4 or jsonb_array_length(c -> 'heat') <> 6 then
+    raise exception 'FAIL: command_center() ahead/ldphase/heat lengths'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'deals') d where d ->> 'id' = 'rls-lead-1' and (d ->> 'owed')::numeric = 450
+                   and d ->> 'group' = 'Closing' and d -> 'got_it' = 'null'::jsonb) then raise exception 'FAIL: owner deal row (rls-lead-1)'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'leads') l where l ->> 'id' = 'rls-lead-1' and l ->> 'phase' = 'Hot' and (l ->> 'overdue')::boolean) then
+    raise exception 'FAIL: owner lead row (rls-lead-1)'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'hot') h where h ->> 'id' = 'rls-lead-1') then raise exception 'FAIL: hot list misses the open quote'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'decisions') d where d ->> 'key' = 'rls-cc-dec') then raise exception 'FAIL: owner decisions miss the waiting one'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'tasks' -> 'mine') t where t ->> 'key' = 'todo:00000000-0000-0000-0000-0000000034d1') then
+    raise exception 'FAIL: personal to-do missing from tasks.mine'; end if;
+  if (c -> 'mix' ->> 'now')::numeric < 100 or c -> 'you' -> 'weather' ->> 'cond' <> 'clear' or c -> 'you' -> 'lift' ->> 'today' is null then
+    raise exception 'FAIL: owner mix / you from the snapshot'; end if;
+
+  perform public.cc_decide('rls-cc-dec', 'Other', 'RLS own answer');
+  if (select answer from public.office_answers where decision_key = 'rls-cc-dec') <> 'RLS own answer' then raise exception 'FAIL: cc_decide Other'; end if;
+  perform public.cc_decide('rls-cc-dec', 'Yes', 'today');
+  if (select answer || '|' || decision from public.office_answers where decision_key = 'rls-cc-dec') <> 'Yes — today|RLS cc decision' then
+    raise exception 'FAIL: cc_decide option + note'; end if;
+  c := public.command_center();
+  if exists (select 1 from jsonb_array_elements(c -> 'decisions') d where d ->> 'key' = 'rls-cc-dec') then raise exception 'FAIL: answered decision still waiting'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'decided') d where d ->> 'key' = 'rls-cc-dec' and not (d ->> 'acted')::boolean) then
+    raise exception 'FAIL: answered decision not in decided'; end if;
+  perform public.cc_decide('rls-cc-dec', null, null);
+  if exists (select 1 from public.office_answers where decision_key = 'rls-cc-dec') then raise exception 'FAIL: cc_decide null did not reopen'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Other', '  ')$q$, 'EMPTY_ANSWER');
+
+  perform public.cc_task_done('rls-cc-task', true);
+  if not (select done from public.office_task_done where task_key = 'rls-cc-task') then raise exception 'FAIL: cc_task_done'; end if;
+  key := public.cc_personal_todo('  RLS new to-do  ');
+  if key not like 'todo:%' or not exists (select 1 from public.office_todos where 'todo:' || id = key and title = 'RLS new to-do') then
+    raise exception 'FAIL: cc_personal_todo'; end if;
+  perform public.cc_task_done(key, true);
+  perform pg_temp.rls_expect($q$select public.cc_task_done('todo:00000000-0000-0000-0000-000000000000', true)$q$, 'NOT_FOUND');
+
+  perform public.cc_deal_paid('rls-lead-1');
+  if (select amount from public.deal_paid_marks where lead_id = 'rls-lead-1') <> 450 then raise exception 'FAIL: cc_deal_paid amount'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-2')$q$, 'NOTHING_OWED');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-nope')$q$, 'NOT_FOUND');
+  c := public.command_center();
+  if not exists (select 1 from jsonb_array_elements(c -> 'deals') d where d ->> 'id' = 'rls-lead-1' and d ->> 'got_it' is not null) then
+    raise exception 'FAIL: Got it not shown on the deal'; end if;
+end $$;
+reset role;
+
+-- Deal Desk marks it paid in Notion → the next sync clears the mark (service role only).
+update public.leads_mirror set pay_status = 'Deposit paid', collected = 450 where notion_id = 'rls-lead-1';
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  perform public.tidy_paid_marks();
+  if exists (select 1 from public.deal_paid_marks where lead_id = 'rls-lead-1') then raise exception 'FAIL: tidy_paid_marks kept a paid mark'; end if;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

@@ -17,6 +17,8 @@ import {
   type ShootExtras,
 } from '../lib/shoots';
 import { closeShoot } from '../lib/shootlink';
+import { shootFolder, type ShootFolder } from '../lib/mega';
+import { folderSection } from './shootfolder';
 import type { Ctx } from '../modules/types';
 import '../styles/shoots.css';
 import '../styles/field.css';
@@ -38,12 +40,13 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
       h('p', { class: 'empty' }, "This shoot can't be opened. It may be over, cancelled, or someone else has it."));
   }
   const canTick = p.on_shoot || p.lead;
-  const [items, checks, team, free, x] = await Promise.all([
+  const [items, checks, team, free, x, folder] = await Promise.all([
     canTick ? shotList([id]) : Promise.resolve([] as ShotItem[]),
     canTick ? shotChecks([id]) : Promise.resolve([]),
     p.lead ? teamList() : Promise.resolve([]),
     p.lead && p.day ? whoIsFree(p.day) : Promise.resolve([]),
     shootExtras(id),
+    canTick ? shootFolder(id) : Promise.resolve(null as ShootFolder | null),
   ]);
   const act = async (fn: () => Promise<string | null>, ok: string) => { const err = await fn(); ctx.refresh(err ?? ok); };
   // Field taps that may be queued offline.
@@ -103,6 +106,10 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
       : queued ? h('div', {}, h('p', { class: 'checked' }, 'Checked in at ' + time(queued.at)), queuedNote())
         : h('button', { type: 'button', class: 'btn primary big', onclick: (() => field(() => checkIn(me.id, id), 'Checked in.')) as EventListener }, "I'm here")));
   }
+
+  // ---- MEGA footage folder (0035)
+  const fsec = canTick ? folderSection(folder, id, p.status, ctx) : null;
+  if (fsec) root.append(fsec);
 
   // ---- crew on it
   root.append(h('section', { class: 'section', id: 'sec-crew' }, h('h3', {}, 'Crew'),

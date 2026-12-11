@@ -1,0 +1,13 @@
+/* MEGA footage folder on the shoot page (0035). Slate tokens only. */
+.mega .mega-open { width: 100%; justify-content: center; min-height: var(--touch-min); }
+.mega .mega-hint { margin-top: 8px; }
+.mega .mega-final { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px;
+  border: var(--border-w) solid var(--border); border-radius: var(--r-control); }
+.mega .mega-final .grow { flex: 1; min-width: 0; }
+.mega .mega-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.mega .mega-name { flex-basis: 100%; font-family: var(--font-mono); font-size: var(--text-footnote); overflow-wrap: anywhere; }
+.mega .mega-err { margin-top: 8px; color: var(--danger); font-size: var(--text-footnote); overflow-wrap: anywhere; }
+.eb .eb-usefolder { align-self: flex-start; }
+.mega .mega-name { word-break: normal; }
+.mega .mega-share { min-height: var(--touch-min); }
+.mega .mega-share input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin: 0; }

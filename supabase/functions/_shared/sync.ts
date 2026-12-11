@@ -8,6 +8,7 @@
 //   Name claims    → Zuhayr (Slack DM + push), approvals → the claimant (push); claim_alerts.ts
 //   Shoot offers   → expired offers marked (offers.ts); the offer itself is a notify() row (0020)
 //   Gear           → overdue gear alerts to Zuhayr, once per item per day (gear.ts, 0028)
+//   MEGA           → starts mega-folders when a booked shoot needs its folders (mega_step.ts, 0035)
 //   Field          → "Still clocked in?" to crew, 8 PM not-confirmed call times to Zuhayr (field.ts, 0031)
 //
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
@@ -22,6 +23,7 @@ import { notify, resetPrefs, sendNotifications, slackAllowed, type Kind } from '
 import { expireOffers } from './offers.ts';
 import { overdueGear } from './gear.ts';
 import { fieldNudges } from './field.ts';
+import { megaFolders } from './mega_step.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -469,6 +471,10 @@ export async function runSync(): Promise<Record<string, string>> {
   // Field nudges (0031): "Still clocked in?" and the 8 PM not-confirmed alert. Before notify too.
   try { out.field = await fieldNudges(); }
   catch (e) { out.field = `error: ${(e as Error).message}`; await logSync('field', false, out.field); }
+
+  // MEGA footage folders (0035): starts mega-folders through pg_net when there is work.
+  try { out.mega = await megaFolders(); }
+  catch (e) { out.mega = `error: ${(e as Error).message}`; await logSync('mega', false, out.mega); }
 
   // Backup for the instant notify-send call (0021): anything not sent yet goes now.
   try { out.notify = await sendNotifications(); }

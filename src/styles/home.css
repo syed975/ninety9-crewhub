@@ -194,3 +194,26 @@ body:has(.smart) .toast { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom
 /* On Home the glance has the avatar, so the top bar's is hidden (phones). */
 @media (max-width: 899px) { body:has(.frame) .topbar .avatar { display: none; } }
 .hnext .title-btn, .hrow .hrow-t { min-height: var(--touch-min); display: inline-flex; align-items: center; }
+
+/* Zuhayr's Home carries Command (src/screens/command): on laptops the page goes wide, the frame
+   stays on top, and Command's sections sit under it (two columns from 1100px, command.css). */
+@media (min-width: 900px) {
+  .main > :not(.topbar):has(.cc-home), .main > .home.cc-home { max-width: 1180px; }
+  .home.cc-home { grid-template-columns: minmax(0, 1fr); }
+  .home.cc-home .home-head { position: static; }
+  .home.cc-home .home-cards { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1100px) {
+  /* Frame in two columns: hero + shortcuts + smart button left, Needs you + this week right. */
+  .home.cc-home .frame { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; align-items: start;
+    grid-template-areas: "gl gl" "hero needs" "short needs" "smart ctx" ". ctx"; }
+  .home.cc-home .frame > .glance { grid-area: gl; }
+  .home.cc-home .frame > .hero { grid-area: hero; }
+  .home.cc-home .frame > .shortcuts { grid-area: short; }
+  .home.cc-home .frame > .nblock { grid-area: needs; }
+  .home.cc-home .frame > .ctx { grid-area: ctx; }
+  .home.cc-home .frame > .smart { grid-area: smart; }
+}
+/* Space for Command before its code arrives, so nothing jumps. */
+.home.cc-home .command-cc:empty { min-height: 60vh; }
+.home-more { margin: 8px 0 0; font: 700 12px/1.3 var(--font-body); letter-spacing: .14em; text-transform: uppercase; color: var(--text2); }

@@ -84,6 +84,7 @@ jobs:
         if: failure()
         run: |
           for f in $(ls test-results/*/error-context.md 2>/dev/null | head -8); do echo "=== $f"; head -c 6000 "$f"; echo; done
+          node scripts/trace-summary.mjs test-results || true
 
       # 5xx API requests and unexpected Postgres errors on staging during this run (paths only).
       - name: Server errors (staging logs)

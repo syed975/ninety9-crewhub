@@ -24,18 +24,18 @@ async function logs(sql) {
 const at = (t) => new Date(typeof t === 'number' ? t / 1000 : t).toISOString().slice(11, 23);
 
 console.log(`Staging server errors ${since.toISOString()} → ${until.toISOString()}`);
+// The logs endpoint's sandbox allows plain selects only, so filter here.
+const pathOf = (u) => { try { return new URL(u).pathname; } catch { return String(u).split('?')[0]; } };
 try {
-  const rows = await logs(`select timestamp, request.method, request.path, response.status_code
-    from edge_logs cross join unnest(metadata) as m cross join unnest(m.request) as request
-    cross join unnest(m.response) as response
-    where response.status_code >= 500 order by timestamp limit 100`);
-  console.log(rows.length ? rows.map((r) => `  ${at(r.timestamp)} ${r.status_code} ${r.method} ${r.path}`).join('\n') : '  API: no 5xx');
+  const rows = await logs(`select timestamp, event_message from edge_logs order by timestamp limit 5000`);
+  const bad = rows.map((r) => ({ t: r.timestamp, m: String(r.event_message).split(' | ') }))
+    .filter((r) => /^5\d\d$/.test(r.m[1] ?? ''));
+  console.log(bad.length ? bad.slice(0, 100).map((r) => `  ${at(r.t)} ${r.m[1]} ${r.m[0]} ${pathOf(r.m[r.m.length - 1])}`).join('\n') : `  API: no 5xx in ${rows.length} requests`);
 } catch (e) { console.log(`  API logs unavailable: ${e.message}`); }
 try {
-  const rows = await logs(`select timestamp, parsed.error_severity, parsed.sql_state_code, event_message
-    from postgres_logs cross join unnest(metadata) as m cross join unnest(m.parsed) as parsed
-    where parsed.error_severity in ('ERROR', 'FATAL', 'PANIC')
-      and parsed.sql_state_code not in ('P0001', '42501')
-    order by timestamp limit 60`);
-  console.log(rows.length ? rows.map((r) => `  ${at(r.timestamp)} ${r.error_severity} ${r.sql_state_code} ${String(r.event_message).slice(0, 240)}`).join('\n') : '  Postgres: no errors');
+  const rows = await logs(`select timestamp, event_message from postgres_logs order by timestamp limit 5000`);
+  // Leave out the app's own refusals (raise 'SOME_CODE') and permission errors the tests cause.
+  const bad = rows.filter((r) => /^(ERROR|FATAL|PANIC):/.test(r.event_message)
+    && !/^ERROR:\s+[A-Z_]{4,}$|permission denied|violates row-level security/.test(r.event_message));
+  console.log(bad.length ? bad.slice(0, 60).map((r) => `  ${at(r.timestamp)} ${String(r.event_message).slice(0, 240)}`).join('\n') : `  Postgres: no errors in ${rows.length} lines`);
 } catch (e) { console.log(`  Postgres logs unavailable: ${e.message}`); }

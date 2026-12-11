@@ -19,21 +19,22 @@ import { h } from '../lib/dom';
 import { icon } from '../lib/icons';
 import { onChanges, grabTicket, listTickets } from '../lib/data';
 import { fetchHome, homeBadges, homeIsFresh, layoutFor, savedHome, saveLayout, type HomeData, type Layout } from '../lib/home';
-import { checkIn, longDay, partName, respondOffer } from '../lib/shoots';
+import { checkIn, longDay, partName } from '../lib/shoots';
 import { clockIn } from '../lib/pay';
-import { ask } from '../lib/ask';
 import { QUEUED } from '../lib/outbox';
 import { boardGotIt, parseLink, markRead } from '../lib/notify';
 import { saveAnswer } from '../lib/office';
 import { openShoot } from '../lib/shootlink';
 import { STEP_LABEL } from '../lib/team';
-import { centralAt, countdown } from '../lib/when';
+import { ago, centralAt, clock, countdown } from '../lib/when';
 import { onboardingCard as onboardingChecklist } from './onboarding';
 import { openTicketsView } from './tickets';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { needsYou, plural } from './needs';
-import { folded, frame, frameSkeleton, type Act } from './homeframe';
+import { acceptOffer, declineOffer, folded, frame, frameSkeleton, type Act } from './homeframe';
+import { undoable, whenSettled } from '../lib/undo';
+import { requestStatus } from '../lib/status';
 
 // ---------------------------------------------------------------- cards
 
@@ -115,7 +116,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   let offline = false;
 
   const draw = () => {
-    if (!data) { head.replaceChildren(frameSkeleton(null, ctx)); cards.replaceChildren(...skeletons(DEFAULTS[me.role].slice(0, 2))); return; }
+    if (!data) { head.replaceChildren(frameSkeleton(null, ctx)); cards.replaceChildren(); return; }
     // The "Now, Next, Needs you" frame on top (homeframe.ts), every other card under it.
     head.replaceChildren(frame(data, ctx, act, offline), asOf(data.at, offline));
     myColor(data.color);
@@ -158,7 +159,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     'time_clock', 'deliverables', 'booking_intake', 'name_claims'], () => {
     if (!root.isConnected) { unsubscribe?.(); unsubscribe = null; return; }
     if (editing) return;
-    clearTimeout(t); t = window.setTimeout(() => { void reload(); }, 600);
+    clearTimeout(t); t = window.setTimeout(() => whenSettled(() => { void reload(); }), 600);
   });
   return root;
 }
@@ -173,14 +174,10 @@ function myColor(c: string | null | undefined): void {
 
 // How fresh the data is, one quiet line under the frame ("Offline · saved 7:02 AM" offline).
 function asOf(at: string | null, offline: boolean): HTMLElement {
-  const time = at ? new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null;
+  const time = at ? clock(at) : null;
   return h('p', { class: 'home-asof' + (offline ? ' warn' : '') }, !time ? 'Loading' : offline ? `Offline · saved ${time}` : `Updated ${time}`);
 }
 
-function skeletons(keys: string[]): HTMLElement[] {
-  return keys.slice(0, 5).map((k) => h('div', { class: `hcard sz-${CARDS[k]?.size ?? 'm'} hskel`, 'aria-busy': 'true', 'aria-label': 'Loading' },
-    h('div', { class: 'skel-row' }), h('div', { class: 'skel-row short' })));
-}
 
 // One card. A card that throws shows a note; the others still draw.
 function card(key: string, d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
@@ -251,7 +248,7 @@ function lazyFold(label: string, load: () => Promise<HTMLElement | null>): HTMLE
   el.addEventListener('toggle', () => {
     if (!el.open || done) return;
     done = true;
-    body.replaceChildren(h('p', { class: 'meta muted' }, 'Loading'));
+    body.replaceChildren(h('div', { class: 'skel', 'aria-busy': 'true', 'aria-label': 'Loading' }, h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' })));
     void load().then((x) => body.replaceChildren(x ?? empty('Nothing here.')), () => { done = false; body.replaceChildren(empty('Didn\'t load. Close and open to try again.')); });
   });
   return el;
@@ -271,8 +268,8 @@ function nextCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
   const onDay: HTMLElement[] = [];
   if (n.is_today) {
     onDay.push(n.checked_in_at
-      ? h('span', { class: 'chip on' }, 'Checked in ' + new Date(n.checked_in_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))
-      : btn('I\'m here', () => void act(async () => { const r = await checkIn(ctx.me.id, n.shoot_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Checked in.'), 'btn primary'));
+      ? h('span', { class: 'chip on' }, 'Checked in ' + clock(n.checked_in_at))
+      : btn('I\'m here', () => void act(async () => { const r = await checkIn(ctx.me.id, n.shoot_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Checked in.'), 'btn'));
     onDay.push(d.clock
       ? h('span', { class: 'chip on' }, 'Clocked in')
       : btn('Clock in', () => void act(async () => { const r = await clockIn(ctx.me.id, n.ticket_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Clocked in.'), 'btn'));
@@ -296,8 +293,8 @@ function offersCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
       h('div', { class: 'meta' }, [partName(o.part, o.kind), o.day ? dayShort(o.day, d.today) : null, o.start_time, o.place].filter(Boolean).join(' · ')),
       h('div', { class: 'meta' }, `From ${o.offered_by ?? 'Zuhayr'}`)),
     h('div', { class: 'actions' },
-      btn('Accept', () => void act(async () => { const [e, r] = await respondOffer(o.offer_id, true); return e ?? (r === 'accepted' ? null : 'This offer has run out.'); }, `It's yours: ${o.title}`), 'btn small primary'),
-      btn('Decline', async () => { if (await ask('Decline this shoot?', 'Decline', 'It goes back to Zuhayr to offer to someone else.')) void act(async () => (await respondOffer(o.offer_id, false))[0], 'Declined.'); })))));
+      btn('Accept', (e) => acceptOffer(ctx, e.currentTarget as HTMLElement, '.hrow', o)),
+      h('button', { type: 'button', class: 'btn small', onclick: (() => void declineOffer(act, o)) as EventListener }, 'Decline')))));
 }
 
 function dayCard(d: HomeData, ctx: Ctx): HTMLElement | null {
@@ -327,7 +324,7 @@ function jobsCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
         t.clash ? h('div', { class: 'meta warn' }, `Clashes with ${t.clash}`) : null),
       t.clash
         ? h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': `Grab ${t.title}: clashes with ${t.clash}` }, 'Grab')
-        : btn('Grab', () => void act(() => grabTicket(t.ticket_id, false), `It's yours: ${t.title}`), 'btn small primary')))),
+        : btn('Grab', () => void act(() => grabTicket(t.ticket_id, false), `It's yours: ${t.title}`))))),
     all);
 }
 
@@ -365,7 +362,7 @@ function requestsCard(d: HomeData): HTMLElement | null {
   return list(...r.list.map((n) => h('div', { class: 'hrow' },
     h('div', { class: 'grow' }, h('b', {}, n.kind), h('div', { class: 'meta' }, n.body),
       n.reply ? h('div', { class: 'hreply' }, 'Reply: ' + n.reply) : null),
-    h('span', { class: n.status === 'open' ? 'chip st-open' : 'chip' }, n.status === 'open' ? 'Open' : 'Done'))));
+    h('span', { class: n.status === 'open' ? 'chip st-open' : 'chip' }, requestStatus(n.status)))));
 }
 
 function onboardingCard(d: HomeData, ctx: Ctx): HTMLElement | null {
@@ -380,14 +377,25 @@ function onboardingCard(d: HomeData, ctx: Ctx): HTMLElement | null {
     done ? null : lazyFold('Show the steps', () => onboardingChecklist(ctx)));
 }
 
-function postsCard(d: HomeData, _ctx: Ctx, act: Act): HTMLElement | null {
+function postsCard(d: HomeData, ctx: Ctx): HTMLElement | null {
   const p = d.posts;
   if (!p?.list.length) return null;
   return list(...p.list.map((x) => h('div', { class: 'hrow' + (!x.seen && !x.mine ? ' new' : '') },
     h('div', { class: 'grow' }, x.pinned ? h('span', { class: 'pin' }, 'Pinned ') : null, h('span', { class: 'hpost' }, x.body),
       h('div', { class: 'meta' }, `${x.by} · ${shortDate(x.at)}`)),
     x.mine ? null : x.got_it ? h('span', { class: 'chip on' }, 'Got it')
-      : btn('Got it', () => void act(() => boardGotIt(x.id), 'Got it.')))));
+      : btn('Got it', (e) => gotIt(ctx, e.currentTarget as HTMLElement, x.id)))));
+}
+
+// Got it on a post: the button becomes the "Got it" chip at once, with Undo (src/lib/undo.ts).
+function gotIt(ctx: Ctx, b: HTMLElement, post: string): void {
+  const chip = h('span', { class: 'chip on' }, 'Got it');
+  undoable('Got it.', {
+    apply: () => b.replaceWith(chip),
+    revert: () => { chip.replaceWith(b); (b as HTMLButtonElement).disabled = false; },
+    commit: () => boardGotIt(post),
+    after: (err) => { if (!err) void fetchHome(ctx.me.id); },
+  });
 }
 
 function inboxCard(d: HomeData, ctx: Ctx): HTMLElement | null {
@@ -516,7 +524,7 @@ function decisionsCard(d: HomeData, _ctx: Ctx, act: Act): HTMLElement | null {
 
 function crewNowCard(d: HomeData): HTMLElement | null {
   const c = d.crewnow!;
-  const t = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const t = (iso: string) => clock(iso);
   if (!c.checked_in.length && !c.clocked_in.length) return c.on_today ? empty(`${c.on_today} on shoots today, nobody checked in yet.`) : null;
   return list(
     ...c.clocked_in.map((x) => h('div', { class: 'hrow' }, h('span', { class: 'hx-dot', 'aria-hidden': 'true' }), h('span', { class: 'grow' }, h('b', {}, x.name), ' clocked in'), h('span', { class: 'meta' }, 'since ' + t(x.since)))),
@@ -528,6 +536,6 @@ function syncCard(d: HomeData): HTMLElement | null {
   const old = (iso: string | null) => !iso || Date.now() - new Date(iso).getTime() > 24 * 3600e3;
   if (!s.state.length) return null;
   return h('div', { class: 'hsync' }, ...s.state.map((x) => h('span', { class: x.error ? 'chip late' : old(x.last) ? 'chip st-open' : 'chip on', title: x.error ?? undefined },
-    `${x.source} · ${x.error ? 'error' : x.last ? shortDate(x.last) + ' ' + new Date(x.last).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : 'never'}`)),
+    `${x.source} · ${x.error ? 'error' : x.last ? ago(x.last) : 'never'}`)),
   s.errors_24h ? h('p', { class: 'meta warn' }, `${s.errors_24h} ${plural(s.errors_24h, 'error')} in 24h`) : null);
 }

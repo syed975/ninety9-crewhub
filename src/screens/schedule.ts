@@ -17,6 +17,8 @@ import { shootPageScreen } from './shoot';
 import type { Ctx } from '../modules/types';
 import { leadView, type LeadView } from './schedule-lead';
 import '../styles/shoots.css';
+import { monthYear } from '../lib/when';
+import { emptyState, segScroller } from './ui';
 
 type View = 'list' | 'agenda' | 'week' | 'month' | LeadView;
 const VIEW_KEY = 'crewhub-schedule-view';
@@ -72,7 +74,7 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
   } else {
     const first = monthStart(anchor);
     from = monday(first); to = addDays(from, 41);
-    heading = new Date(first + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    heading = monthYear(first);
   }
 
   const [rows, free] = await Promise.all([
@@ -112,7 +114,8 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
     root.append(byDay.size
       ? h('div', { class: 'agenda' }, ...[...byDay].map(([day, list]) => h('section', { class: 'agenda-day' },
         h('h3', {}, day === today ? 'Today · ' + longDay(day) : longDay(day)), h('div', { class: 'list' }, ...list.map((r) => shootItem(r, lead, open))))))
-      : h('p', { class: 'empty' }, lead ? 'No shoots in the next 30 days.' : 'No open shoots in the next 30 days.'));
+      : lead ? emptyState('No shoots in the next 30 days.', ['Booking intake', () => ctx.go('booking')])
+        : emptyState('No open shoots in the next 30 days.', ['See open jobs', () => ctx.go('jobs')]));
     return root;
   }
 
@@ -136,7 +139,7 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
 
   const dayList = byDay.get(picked) ?? [];
   root.append(h('section', { class: 'section mt10', id: 'sec-day' }, h('h3', {}, longDay(picked)),
-    dayList.length ? h('div', { class: 'list' }, ...dayList.map((r) => shootItem(r, lead, open))) : h('p', { class: 'empty' }, 'No shoots this day.')));
+    dayList.length ? h('div', { class: 'list' }, ...dayList.map((r) => shootItem(r, lead, open))) : h('p', { class: 'empty' }, 'No shoots this day. Tap another day.')));
 
   if (lead) {
     root.append(h('section', { class: 'section', id: 'sec-free' }, h('h3', {}, "Who's free · " + longDay(picked)),
@@ -162,9 +165,8 @@ function viewTabs(views: [View, string][], view: View, lead: boolean, redraw: ()
     h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === view), onclick: (() => {
       setView(k, lead); redraw();
     }) as EventListener }, label)));
-  // Six tabs don't fit a phone: keep the open one in view.
-  requestAnimationFrame(() => tabs.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
-  return tabs;
+  // Seven tabs don't fit a phone: fade edge + the open one kept in view (ui.ts).
+  return segScroller(tabs);
 }
 
 // One shoot line: time, title, place, crew dots (owner/partner) or "Yours" / "Open" (crew).

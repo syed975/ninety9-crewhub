@@ -11,6 +11,7 @@ import { quote, commas, parseText, TYPES, type PriceBook, type QuoteOption, type
 import { addBooking, decideBooking, pendingBookings, priceBook, recentQuotes, saveQuote, type Booking, type BookRow, type SavedQuote } from '../lib/quotes';
 import type { Ctx } from '../modules/types';
 import { dateTime, shortDate } from './fmt';
+import { todayCentral } from '../lib/when';
 
 const TYPE_LABEL: Record<(typeof TYPES)[number], string> = {
   event: 'Event', wedding: 'Wedding', edit: 'Edit only', real_estate: 'Real estate',
@@ -28,7 +29,7 @@ export function prefillQuote(p: { lead: string; text: string; f: Record<string, 
 }
 
 /** Today in Central (the engine uses it to pick the year for dates like 4/17). */
-const centralToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+const centralToday = () => todayCentral();
 const usd = (n: number | null) => (n == null ? '' : '$' + commas(Number(n)));
 
 export async function quoteScreen(ctx: Ctx): Promise<HTMLElement> {

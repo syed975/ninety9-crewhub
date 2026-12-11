@@ -6,6 +6,7 @@
 //   onboardingSection(ctx): everyone's progress (% per person). Zuhayr ticks steps here.
 // No documents are stored: these are ticks only.
 import { dot, h } from '../lib/dom';
+import { undoable } from '../lib/undo';
 import { moduleRows } from '../lib/hub';
 import { installed } from '../lib/push';
 import { AUTO_STEPS, OWNER_STEPS, STEP_LABEL, onboarding, setStep, tickMine, type StepRow } from '../lib/team';
@@ -50,7 +51,7 @@ export async function onboardingCard(ctx: Ctx): Promise<HTMLElement | null> {
       case 'profile': return btn('Finish', ctx.editSetup);
       case 'rules_read': return hasResources
         ? btn('Read', () => { openResourceByHubKey('rules'); ctx.go('resources'); })
-        : btn('I read them', async () => ctx.refresh((await tickMine('rules_read')) ?? 'Ticked.'));
+        : btn('I read them', () => tickLater(ctx, 'rules_read'));
       default: return h('span', { class: 'meta muted' }, 'Zuhayr ticks this');
     }
   };
@@ -59,10 +60,21 @@ export async function onboardingCard(ctx: Ctx): Promise<HTMLElement | null> {
   return h('div', { class: 'section ob', id: 'sec-onboarding' },
     h('h2', {}, 'Getting started'),
     meter(n, 'Getting started progress'),
-    h('div', { class: 'list mt8' }, ...mine.map((r) => h('div', { class: 'row ob-step' + (r.done ? ' done' : '') },
+    h('div', { class: 'list mt8' }, ...mine.map((r) => h('div', { class: 'row ob-step' + (r.done ? ' done' : ''), 'data-step': r.step },
       h('span', { class: 'ob-box' + (r.done ? ' on' : ''), 'aria-hidden': 'true' }),
       h('div', { class: 'grow' }, h('span', { class: 'sr' }, r.done ? 'Done: ' : 'Not done: '), STEP_LABEL[r.step]),
       action(r)))));
+}
+
+/** Tick one of my own steps, with Undo: the row shows done at once (undo.ts). */
+function tickLater(ctx: Ctx, step: 'rules_read'): void {
+  const row = document.querySelector<HTMLElement>(`#sec-onboarding [data-step="${step}"]`);
+  undoable('Ticked.', {
+    apply: () => row?.classList.add('done'),
+    revert: () => row?.classList.remove('done'),
+    commit: () => tickMine(step),
+    after: (err) => { if (!err) ctx.refresh(); },
+  });
 }
 
 /** Everyone's progress. Owner can tick steps; partner reads. */
@@ -83,9 +95,16 @@ export async function onboardingSection(ctx: Ctx): Promise<HTMLElement> {
     const auto = AUTO_STEPS.includes(r.step);
     const tick = owner && !auto
       ? h('input', { type: 'checkbox', checked: r.done, 'aria-label': `${STEP_LABEL[r.step]} for ${r.name}`,
-        onchange: (async (e: Event) => {
-          const on = (e.target as HTMLInputElement).checked;
-          refresh((await setStep(r.person_id, r.step, on, me.id)) ?? (on ? 'Ticked.' : 'Unticked.'));
+        // Ticked at once, with Undo; saved when the Undo window closes (undo.ts).
+        onchange: ((e: Event) => {
+          const box = e.target as HTMLInputElement;
+          const on = box.checked;
+          undoable(on ? 'Ticked.' : 'Unticked.', {
+            apply: () => {},
+            revert: () => { box.checked = !on; },
+            commit: () => setStep(r.person_id, r.step, on, me.id),
+            after: (err) => { if (!err) refresh(); },
+          });
         }) as EventListener })
       : h('span', { class: 'ob-box' + (r.done ? ' on' : ''), 'aria-hidden': 'true' });
     const note = auto ? 'Automatic' : OWNER_STEPS.includes(r.step) ? 'Zuhayr ticks' : 'They tick';

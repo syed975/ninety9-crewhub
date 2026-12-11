@@ -129,7 +129,7 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
       board.length ? h('div', { class: 'list' }, ...board.map((p) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, p.body, h('div', { class: 'meta' }, shortDate(p.created_at))),
         h('button', { type: 'button', class: 'btn small', onclick: (() => act(() => pinPost(p.id, !p.pinned), p.pinned ? 'Unpinned.' : 'Pinned.')) as EventListener }, p.pinned ? 'Unpin' : 'Pin'))))
-        : h('p', { class: 'empty' }, 'Nothing posted. Post from the Hub tab.')),
+        : h('p', { class: 'empty' }, 'Nothing posted. Post from Posts on the Team tab.')),
 
     await gearSection(me, refresh),
   );

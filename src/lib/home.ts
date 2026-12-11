@@ -84,6 +84,8 @@ export async function savedHome(personId: string): Promise<HomeData | null> {
 
 /** True when the copy in memory is under `ms` old (skip the fetch). */
 export const homeIsFresh = (personId: string, ms = 5000) => !!mem && mem.pid === personId && Date.now() - mem.got < ms;
+/** Pull to refresh: the next Home draw asks the server even if the copy is a second old. */
+export function expireHome(): void { if (mem) mem.got = 0; }
 
 /** Ask the server (two calls side by side: the cards and the frame). Returns null when offline
  *  or the cards failed; the saved copy stays. A failed frame call only leaves d.frame null. */

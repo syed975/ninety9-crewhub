@@ -10,6 +10,7 @@
 // Each send for review is a version (v1, v2, ...), worked out from the review history
 // (lib/versions.ts); the approved one is marked. Approve and Request changes ask once.
 import '../styles/edits.css';
+import { emptyState } from './ui';
 import { h } from '../lib/dom';
 import { ask } from '../lib/ask';
 import { versionsOf, type Versions } from '../lib/versions';
@@ -171,7 +172,7 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     const open = rows.filter((e) => e.status !== 'Delivered').sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'));
     const done = byStep('Delivered');
     return h('div', {},
-      open.length ? h('div', { class: 'list' }, ...open.map((e) => card(e, true))) : h('p', { class: 'empty' }, lead ? 'No edits in progress.' : 'No edits. Grab one from Hub.'),
+      open.length ? h('div', { class: 'list' }, ...open.map((e) => card(e, true))) : (lead ? h('p', { class: 'empty' }, 'No edits in progress.') : emptyState('No edits on you.', ['Find an edit to grab', () => ctx.go('jobs')])),
       done.length ? h('details', { class: 'fold mt10' }, h('summary', {}, `Delivered, last 30 days (${done.length})`),
         h('div', { class: 'list mt8' }, ...done.map((e) => card(e, true)))) : null);
   };
@@ -189,5 +190,5 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
       { n: late.length, text: `${plural(late.length, 'edit')} past due`, go: () => { view = 'list'; ctx.refresh(); } },
     ]) : null,
     h('div', { class: 'row-line eb-head' }, h('h2', {}, lead ? 'Edit board' : 'Your edits'), toggle),
-    rows.length || lead ? (view === 'board' ? board() : list()) : h('p', { class: 'empty' }, 'No edits. Grab one from Hub.'));
+    rows.length || lead ? (view === 'board' ? board() : list()) : emptyState('No edits on you.', ['Find an edit to grab', () => ctx.go('jobs')]));
 }

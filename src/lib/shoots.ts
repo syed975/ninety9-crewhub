@@ -4,6 +4,7 @@
 import { supabase } from './supabase';
 import { remember } from './offline';
 import { runOrQueue } from './outbox';
+import { dayLong, todayCentral } from './when';
 
 export interface CrewOn {
   person_id: string; name: string; color: string | null; parts: string[]; kinds: string[]; status: string;
@@ -142,11 +143,11 @@ export async function deleteComment(id: string): Promise<string | null> {
 // ---------------------------------------------------------------- formatting
 
 /** "Sat, Dec 12" */
-export const longDay = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+export const longDay = (d: string) => dayLong(d);
 export const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export function addDays(d: string, n: number): string { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return isoDay(x); }
 /** Today in Central time (the team's clock), YYYY-MM-DD. */
-export const centralToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+export const centralToday = () => todayCentral();
 
 /** Hours 8..22 → "9a–1p, 3p–5p" (runs of consecutive hours). */
 export function hourRuns(hours: number[]): string {

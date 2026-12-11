@@ -3,12 +3,14 @@
 // Every pay number here is your own: my_week(), my_pay_summary() and my_pay_statements()
 // only ever return the caller's rows (0005, 0022).
 import { h } from '../lib/dom';
+import { field } from './ui';
 import type { Person } from '../lib/auth';
 import { deleteHours, listTickets, logHours, myPay } from '../lib/data';
 import { addDays, centralToday, mondayOf, myClock, myStatements, myWeek, range, type HourStatus, type Statement, type WeekRow } from '../lib/pay';
 import { clockCard } from './clock';
 import { money, shortDate } from './fmt';
 import '../styles/pay.css';
+import { weekday } from '../lib/when';
 
 const STATUS: Record<HourStatus, string> = { pending: 'Pending', approved: 'Approved', paid: 'Paid', footage: 'Needs footage' };
 const hrs = (n: number) => `${Math.round(n * 100) / 100}h`;
@@ -58,7 +60,7 @@ function timesheet(start: string, rows: WeekRow[] | null, t0: string, go: (w: st
     const list = rows.filter((r) => r.date === d);
     const total = list.reduce((s, r) => s + r.hours, 0);
     days.append(h('div', { class: 'sheet-day' + (d === t0 ? ' today' : '') + (list.length ? '' : ' none') },
-      h('div', { class: 'sheet-date' }, h('span', {}, new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })),
+      h('div', { class: 'sheet-date' }, h('span', {}, weekday(d)),
         h('span', { class: 'meta muted' }, shortDate(d))),
       h('div', { class: 'grow' }, ...(list.length ? list.map((r) => h('div', { class: 'sheet-entry' },
         h('div', { class: 'sheet-top' }, h('b', {}, hrs(r.hours)), h('span', { class: 'chip st-' + r.status }, STATUS[r.status]),
@@ -79,21 +81,23 @@ function timesheet(start: string, rows: WeekRow[] | null, t0: string, go: (w: st
 
 // Manual entry (unchanged from before, now dated in Central time).
 function logForm(me: Person, mine: { id: string; title: string }[], t0: string, refresh: (msg?: string) => void): HTMLElement {
-  const date = h('input', { type: 'date', value: t0, max: t0, 'aria-label': 'Date' }) as HTMLInputElement;
-  const n = h('input', { type: 'number', min: '0.25', max: '24', step: '0.25', placeholder: 'Hours', 'aria-label': 'Hours' }) as HTMLInputElement;
-  const job = h('select', { 'aria-label': 'Job' }, h('option', { value: '' }, 'No ticket'),
-    ...mine.map((t) => h('option', { value: t.id }, t.title))) as HTMLSelectElement;
-  const note = h('input', { type: 'text', maxlength: '200', placeholder: 'What you did', 'aria-label': 'Note' }) as HTMLInputElement;
-  const msg = h('p', { class: 'msg' });
+  // Labels above, error under the hours field (F14).
+  const date = field('Date', h('input', { type: 'date', value: t0, max: t0 }) as HTMLInputElement);
+  const n = field('Hours', h('input', { type: 'number', min: '0.25', max: '24', step: '0.25' }) as HTMLInputElement, 'In quarter hours, e.g. 2.5');
+  const job = field('Job', h('select', {}, h('option', { value: '' }, 'No ticket'),
+    ...mine.map((t) => h('option', { value: t.id }, t.title))) as HTMLSelectElement);
+  const note = field('What you did', h('input', { type: 'text', maxlength: '200', autocapitalize: 'sentences' }) as HTMLInputElement);
   const add = h('button', { type: 'button', class: 'btn', onclick: (async () => {
-    const v = Number(n.value);
-    if (!v || v <= 0 || v > 24) { msg.className = 'msg err'; msg.textContent = 'Enter hours between 0.25 and 24.'; return; }
-    const err = await logHours(me.id, date.value, v, note.value.trim(), job.value || null);
-    if (!err) week = mondayOf(date.value); // show the week the entry went into
-    refresh(err ?? `Logged ${v}h.`);
+    const v = Number(n.input.value);
+    if (!v || v <= 0 || v > 24) { n.error('Enter hours between 0.25 and 24.'); return; }
+    n.error(null);
+    const err = await logHours(me.id, date.input.value, v, note.input.value.trim(), job.input.value || null);
+    if (err) { n.error(err); return; }
+    week = mondayOf(date.input.value); // show the week the entry went into
+    refresh(`Logged ${v}h.`);
   }) as EventListener }, 'Log hours');
   return h('details', { class: 'fold section', id: 'sec-log' }, h('summary', {}, 'Log hours by hand'),
-    h('div', { class: 'stack mt8' }, h('div', { class: 'grid2' }, date, n), job, note, add, msg));
+    h('div', { class: 'form mt8' }, h('div', { class: 'grid2' }, date.el, n.el), job.el, note.el, h('div', {}, add)));
 }
 
 function statementsView(list: Statement[] | null): HTMLElement {

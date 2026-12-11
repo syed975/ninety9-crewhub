@@ -5,11 +5,13 @@
 //   - The crew list; tap a name for their team page
 //   - Money (Zuhayr only): pay, payroll, quotes with their counts
 // Counts are one call (hub_counts()). A page shows only when this person has that tab.
-import { dot, h } from '../lib/dom';
+import { h } from '../lib/dom';
 import { hubCounts, countFor } from '../lib/hubs';
 import { teamList } from '../lib/hub';
 import type { Ctx } from '../modules/types';
 import { pageRow } from './everything';
+import { avatar } from './team';
+import { emptyState } from './ui';
 
 export async function teamHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const role = ctx.me.role;
@@ -40,13 +42,15 @@ export async function teamHubScreen(ctx: Ctx): Promise<HTMLElement> {
       counts === null ? h('p', { class: 'empty' }, "Didn't load. Pull down to try again.")
         : on.length ? h('div', { class: 'list' }, ...on.map((p) => h('button', { type: 'button', class: 'row tap', onclick: (() => ctx.openPerson(p.id)) as EventListener },
           h('span', { class: 'grow' }, h('b', {}, p.name)), h('span', { class: 'chip on' }, p.what))))
-        : h('p', { class: 'empty' }, 'Nobody clocked in or checked in right now.')),
+        : h('p', { class: 'empty' }, 'Nobody is clocked in or checked in right now.')),
     h('section', { class: 'section', id: 'sec-pages' }, h('div', { class: 'list' }, ...pages)),
     h('section', { class: 'section', id: 'sec-crew' }, h('h3', {}, `Crew (${crew.length})`),
       crew.length ? h('div', { class: 'list' }, ...crew.map((p) => h('button', { type: 'button', class: 'row tap', onclick: (() => ctx.openPerson(p.id)) as EventListener },
-        h('span', { class: 'grow' }, h('b', {}, dot(p.color), ' ', p.name), h('span', { class: 'meta block' }, p.skills.join(', ') || p.role)),
+        // Each person's own color (people.color), as their initial; no color set = neutral.
+        avatar({ name: p.name, color: p.color, photo_url: null }),
+        h('span', { class: 'grow' }, h('b', {}, p.name), h('span', { class: 'meta block' }, p.skills.join(', ') || p.role)),
         on.some((x) => x.id === p.id) ? h('span', { class: 'chip on' }, 'On now') : null)))
-        : h('p', { class: 'empty' }, 'No crew yet. Add people in People.')),
+        : emptyState('No crew yet.', ['Add people', () => ctx.go('people')])),
     // Money hub: Zuhayr only (the partner reaches Pay/Payroll/Quotes from Me when money is on).
     role === 'owner' && money ? h('section', { class: 'section', id: 'sec-money' }, h('h3', {}, 'Money'),
       h('div', { class: 'list' }, row('pay'), row('payroll'), row('quote'))) : null);

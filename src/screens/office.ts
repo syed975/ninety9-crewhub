@@ -10,6 +10,7 @@ import { h } from '../lib/dom';
 import { answers, saveAnswer, setTick, snapshot, ticks, TEST_APP, type Answer, type OChat, type ODecision, type OHandoff, type OTask, type SnapRow } from '../lib/office';
 import type { Ctx } from '../modules/types';
 import { dateTime, shortDate } from './fmt';
+import { todayCentral } from '../lib/when';
 
 // Filter and open "Change" boxes survive redraws for this session only.
 let roleFilter = '';
@@ -97,7 +98,7 @@ function taskMeta(t: OTask): HTMLElement {
     t.link ? h('a', { href: t.link, target: '_blank', rel: 'noopener' }, 'Open') : null);
 }
 
-const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+const today = () => todayCentral();
 function dueChip(due: string): HTMLElement {
   const t = today();
   const cls = due < t ? 'chip late' : due === t ? 'chip soon' : 'chip';

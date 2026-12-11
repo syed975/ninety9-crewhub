@@ -3,6 +3,7 @@
 // traps focus and Escape cancels. Resolves true only when the main button is tapped.
 import { h } from './dom';
 import '../styles/field.css';
+import { clock } from './when';
 
 export function ask(question: string, yes: string, detail?: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -26,4 +27,4 @@ export function ask(question: string, yes: string, detail?: string): Promise<boo
 }
 
 /** "5:42 PM" now, for "Clock out at 5:42 PM?". */
-export const nowTime = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+export const nowTime = () => clock(Date.now());

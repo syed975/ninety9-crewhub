@@ -18,6 +18,7 @@ import { avatar, roleName } from './team';
 import { when } from './tickets';
 import '../styles/team.css';
 import { editStatus } from '../lib/status';
+import { dayLong } from '../lib/when';
 
 const HOURS = Array.from({ length: 15 }, (_, i) => i + 8); // 8 AM..10 PM, same grid as Availability
 const label = (x: number) => (x % 12 || 12) + (x < 12 ? 'a' : 'p');
@@ -49,7 +50,7 @@ export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElem
   const grid = h('table', {},
     h('tr', {}, h('th', {}), ...HOURS.map((x) => h('th', {}, label(x)))),
     ...days.map((d) => h('tr', {},
-      h('th', { class: 'tl' }, new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' })),
+      h('th', { class: 'tl' }, dayLong(d)),
       ...HOURS.map((x) => h('td', {}, h('span', { class: 'slot ' + (avail[d]?.[String(x)] ?? '') }))))));
 
   // Hours this month; pay status and dollars only when money is allowed for the viewer.

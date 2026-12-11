@@ -21,8 +21,9 @@ import type { Ctx } from '../modules/types';
 import '../styles/shoots.css';
 import '../styles/field.css';
 import { shootStatus } from '../lib/status';
+import { ago, clock } from '../lib/when';
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const time = (iso: string) => clock(iso);
 const RSVP: Record<string, string> = { yes: 'Yes', no: 'No', maybe: 'Maybe', here: "I'm here", wrapped: 'Wrapped' };
 
 // New comments and offers redraw the page while it's open (the shell only watches the older tables).
@@ -278,7 +279,7 @@ function thread(p: ShootPage, ctx: Ctx): HTMLElement {
   return h('section', { class: 'section', id: 'sec-thread' }, h('h3', {}, 'Thread'),
     p.comments.length ? h('div', { class: 'thread' }, ...p.comments.map((c) => h('div', { class: 'comment' },
       h('div', { class: 'row-line' }, h('b', {}, dot(c.color), ' ', c.person_id === p.me ? 'You' : c.name),
-        h('span', { class: 'meta muted' }, new Date(c.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))),
+        h('span', { class: 'meta muted' }, ago(c.at))),
       h('p', {}, c.body),
       c.person_id === p.me || ctx.me.role === 'owner' ? h('button', { type: 'button', class: 'linkbtn', onclick: (async () => {
         if (await ask('Delete this message?', 'Delete')) ctx.refresh((await deleteComment(c.id)) ?? 'Deleted.');

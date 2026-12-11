@@ -36,7 +36,8 @@ export const roleName = (r: string) => (r === 'owner' ? 'Owner' : r === 'partner
 export async function teamScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me } = ctx;
   const cards = await teamCards();
-  const root = h('div', {}, h('h2', {}, 'Team'));
+  // "Crew list" for Zuhayr and Huzaifa (their bar has the Team / Crew hub), "Team" for crew.
+  const root = h('div', {}, h('h2', {}, me.role === 'crew' ? 'Team' : 'Crew list'));
   if (cards === null) return (root.append(h('p', { class: 'empty' }, 'The team didn\'t load. Pull down to try again.')), root);
   if (!cards.length) return (root.append(h('p', { class: 'empty' }, 'No one on the team yet.')), root);
 

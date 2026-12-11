@@ -12,6 +12,7 @@ import { openShoot } from '../lib/shootlink';
 import type { Ctx } from '../modules/types';
 import '../styles/lanes.css';
 import { shootStatus } from '../lib/status';
+import { monthYear, weekday } from '../lib/when';
 
 const INQUIRY = shootStatus('tentative'); // Notion Tentative (quoted), same word everywhere
 
@@ -104,7 +105,7 @@ async function master(ctx: Ctx, root: HTMLElement, today: string, open: (id: str
   const first = iso(m);
   const from = iso(monday(first)), to = addDays(from, 41);
   if (!masterPick || masterPick.slice(0, 7) !== first.slice(0, 7)) masterPick = monthOffset ? first : today;
-  const heading = m.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const heading = monthYear(first);
 
   root.append(h('div', { class: 'sched-nav lane-nav' },
     ...[[0, 'This month'], [1, 'Next month']].map(([n, label]) => h('button', { type: 'button', class: 'btn small',
@@ -185,7 +186,7 @@ function lanes(root: HTMLElement, today: string, rows: LaneRow[], people: Worklo
   const grid = h('div', { class: 'lanes', role: 'table', 'aria-label': 'Crew calendars, next 14 days' },
     h('div', { class: 'ln-head', role: 'columnheader' }, ''),
     ...days.map((d, i) => h('div', { class: 'lh' + (i === 0 ? ' t' : '') + (weekend(d) ? ' we' : ''), role: 'columnheader' },
-      i === 0 ? 'Today' : new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }))));
+      i === 0 ? 'Today' : `${weekday(d)} ${Number(d.slice(8, 10))}`)));
   for (const l of list) {
     const mine = rows.filter((r) => key(r) === l.id);
     grid.append(h('button', { type: 'button', class: 'ln', 'data-p': l.id, role: 'rowheader',
@@ -228,7 +229,7 @@ function load(root: HTMLElement, today: string, rows: LaneRow[], people: Workloa
         svgEl('rect', { x: 0, y: 0, width: Math.round(100 * list.length / most), height: 4, class: 'wk-fill' }));
       const dt = new Date(d + 'T12:00:00');
       return h('div', { class: 'wk-day' + (i === 0 ? ' today' : '') },
-        h('h4', {}, h('span', {}, i === 0 ? 'TODAY' : dt.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase()), h('span', {}, String(dt.getDate()))),
+        h('h4', {}, h('span', {}, i === 0 ? 'TODAY' : weekday(d).toUpperCase()), h('span', {}, String(dt.getDate()))),
         ...list.map((s) => h('button', { type: 'button', class: 'wk-sh' + (quoted(s) ? ' q' : ' c') + (s.anyClash ? ' x' : ''),
           title: [s.title, s.start_time, quoted(s) ? INQUIRY : 'Confirmed', s.anyClash ? 'Clash' : null].filter(Boolean).join(' · '),
           onclick: (() => open(s.shoot_id)) as EventListener }, (s.anyClash ? '! ' : '') + (shortTime(s.start_time) ? shortTime(s.start_time) + ' ' : '') + s.title)),

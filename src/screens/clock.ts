@@ -9,10 +9,11 @@ import { QUEUED } from '../lib/outbox';
 import type { Ticket } from '../lib/data';
 import { clockCancel, clockIn, clockOut, roundedHours, type Clock, type ClockResult } from '../lib/pay';
 import '../styles/pay.css';
+import { clock } from '../lib/when';
 
 type Refresh = (msg?: string) => void;
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const time = (iso: string) => clock(iso);
 
 // "1:02:33", updated every second until the element leaves the page.
 function timer(startedAt: string): HTMLElement {

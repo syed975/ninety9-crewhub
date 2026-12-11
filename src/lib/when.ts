@@ -49,3 +49,84 @@ export function countdown(target: number | null, now: number): string {
   if (m < 48 * 60) return `in ${Math.floor(m / 60)}h`;
   return `in ${Math.floor(m / 1440)}d`;
 }
+
+// ---------------------------------------------------------------- one formatter for every screen (F14)
+// Every date and time the app shows goes through these, always in Central time:
+//   at(iso)          "Fri, Dec 11 · 1:30 PM"     an instant (created_at, checked_in_at ...)
+//   clock(iso)       "1:30 PM"
+//   day(ymd)         "Today", "Tomorrow", "Yesterday", else "Fri, Dec 11"   a calendar day
+//   dayShort(ymd)    "Dec 11"
+//   ago(iso)         "Just now", "5m ago", "3h ago", "Yesterday", else "Fri, Dec 11"
+//   countdown(ms)    "in 18h" (above)
+// Days (YYYY-MM-DD) are calendar dates already in Central time, so they are read as UTC noon
+// and printed in UTC: the same date on any phone, whatever its own time zone.
+
+const fmt = (ms: number, o: Intl.DateTimeFormatOptions, tz = TZ) => new Intl.DateTimeFormat('en-US', { timeZone: tz, ...o }).format(new Date(ms));
+const toMs = (v: string | number | Date) => (typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : v.getTime());
+const noon = (ymd: string) => Date.parse(ymd.slice(0, 10) + 'T12:00:00Z');
+
+/** Today's date in Central time, YYYY-MM-DD. */
+export function todayCentral(now = Date.now()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
+}
+
+/** YYYY-MM-DD plus n days. */
+export function plusDays(ymd: string, n: number): string {
+  return new Date(noon(ymd) + n * 86400e3).toISOString().slice(0, 10);
+}
+
+/** "1:30 PM" in Central time. */
+export function clock(v: string | number | Date): string {
+  return fmt(toMs(v), { hour: 'numeric', minute: '2-digit' });
+}
+
+/** "Fri, Dec 11" for a YYYY-MM-DD day. */
+export function dayLong(ymd: string): string {
+  return fmt(noon(ymd), { weekday: 'short', month: 'short', day: 'numeric' }, 'UTC');
+}
+
+/** "Dec 11" for a YYYY-MM-DD day, or for an instant (its Central date). */
+export function dayShort(v: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? fmt(noon(v), { month: 'short', day: 'numeric' }, 'UTC') : fmt(toMs(v), { month: 'short', day: 'numeric' });
+}
+
+/** "Fri" for a YYYY-MM-DD day. */
+export function weekday(ymd: string): string {
+  return fmt(noon(ymd), { weekday: 'short' }, 'UTC');
+}
+
+/** "Today", "Tomorrow", "Yesterday", else "Fri, Dec 11". */
+export function day(ymd: string, today = todayCentral()): string {
+  if (ymd === today) return 'Today';
+  if (ymd === plusDays(today, 1)) return 'Tomorrow';
+  if (ymd === plusDays(today, -1)) return 'Yesterday';
+  return dayLong(ymd);
+}
+
+/** "Fri, Dec 11 · 1:30 PM" for an instant; "Today · 1:30 PM" when relative = true. */
+export function at(v: string | number | Date, relative = false, now = Date.now()): string {
+  const ms = toMs(v);
+  const ymd = todayCentral(ms);
+  return `${relative ? day(ymd, todayCentral(now)) : dayLong(ymd)} · ${clock(ms)}`;
+}
+
+/** "Just now", "5m ago", "3h ago" (same day), "Yesterday", else "Fri, Dec 11". */
+export function ago(v: string | number | Date, now = Date.now()): string {
+  const ms = toMs(v);
+  const m = Math.floor((now - ms) / 60000);
+  const ymd = todayCentral(ms);
+  if (m < 1) return 'Just now';
+  if (m < 60) return `${m}m ago`;
+  if (ymd === todayCentral(now)) return `${Math.floor(m / 60)}h ago`;
+  return ymd === plusDays(todayCentral(now), -1) ? 'Yesterday' : dayLong(ymd);
+}
+
+/** "December 2026" for a YYYY-MM-DD day. */
+export function monthYear(ymd: string): string {
+  return fmt(noon(ymd), { month: 'long', year: 'numeric' }, 'UTC');
+}
+
+/** The hour (0-23) in Central time now, for "Morning" / "Afternoon" / "Evening". */
+export function centralHour(now = Date.now()): number {
+  return Number(fmt(now, { hour: 'numeric', hourCycle: 'h23' }));
+}

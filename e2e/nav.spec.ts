@@ -58,8 +58,8 @@ test('a crew grab that clashes is refused with "Clashes with"', async ({ as, pho
   try {
     const page = await as('crew1');
     await expect(title(page)).toHaveText('Home');
-    await goTab(page, 'Jobs', phone);
-    const card = page.locator('#sec-open').locator('div', { hasText: job }).filter({ has: page.getByRole('button', { name: /^Grab/ }) }).last();
+    await goTab(page, 'Jobs', phone); // opens on To shoot (0036): my shoots, then open to grab
+    const card = page.locator('#sec-shoot').locator('div', { hasText: job }).filter({ has: page.getByRole('button', { name: /^Grab/ }) }).last();
     await expectConsole(page, /status of 400/, async () => {
       await card.getByRole('button', { name: /^Grab/ }).first().click();
       await expect(card).toContainText(`Clashes with ${shoot.title}`);

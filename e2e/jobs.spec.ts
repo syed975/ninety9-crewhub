@@ -92,10 +92,10 @@ test('Done uploading: the chip changes and Home moves on to Log hours', async ({
     await expect(card).toContainText('Upload all camera files to 01 Raw.');
     await card.getByRole('button', { name: 'Done uploading' }).click();
     await expect(toast(crew)).toContainText('Upload marked done. Zuhayr is told.');
-    await expect(card.getByText('Uploaded', { exact: true })).toBeVisible(); // at once
+    await expect(card.locator('.up-row').getByText('Uploaded', { exact: true })).toBeVisible(); // at once
     await expect.poll(async () => (await sql<{ up: boolean }>(`select uploaded_at is not null as up from public.tickets where id = ${lit(ticket)}`))[0].up,
       { timeout: 20_000 }).toBe(true);
-    await expect(crew.locator(`#job-${ticket}`).locator('.chip.ok')).toHaveText(/^Uploaded .+/); // with the time, from the server
+    await expect(crew.locator(`#job-${ticket} .up-row .chip.ok`)).toHaveText(/^Uploaded .+/); // with the time, after the redraw
     await expect(crew.locator(`#job-${ticket}`).getByRole('button', { name: 'Done uploading' })).toHaveCount(0);
 
     await goTab(crew, 'Home', phone);

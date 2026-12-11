@@ -2632,7 +2632,9 @@ begin
   if j is null or j->>'role' <> 'crew' then raise exception 'FAIL: crew Home is empty'; end if;
   if j ?| array['needs', 'nums', 'decisions', 'intake', 'sync', 'crewnow', 'creative', 'load', 'sched', 'days'] then
     raise exception 'FAIL: crew Home has owner/partner cards (needs, numbers, decisions, intake, sync ...)'; end if;
-  if j::text ~* '(zedprivate|private person|secret st|1 home st|smith proposal|rls intake client|rls search decision|rls quote lead|rls search note b|b edit|995|777|\$500)' then
+  -- 995 (quote price) and 777 (decision dollars) as whole numbers only: random uuids and
+  -- microsecond timestamps in the payload can contain those digits (flaky before).
+  if j::text ~* '(zedprivate|private person|secret st|1 home st|smith proposal|rls intake client|rls search decision|rls quote lead|rls search note b|b edit|\m995\M|\m777\M|\$500)' then
     raise exception 'FAIL: crew Home leaks a private client, someone else''s row, a price or decision dollars'; end if;
   if (j->'week'->>'est_pay')::numeric is distinct from
      (select round(coalesce(sum(est_pay), 0), 2) from public.my_week((j->'week'->>'start')::date)) then
@@ -2675,7 +2677,7 @@ begin
   if not (j ?& array['creative', 'load', 'sched', 'intake', 'week']) then raise exception 'FAIL: partner Home misses its cards'; end if;
   if j ?| array['needs', 'nums', 'decisions', 'sync', 'crewnow'] then raise exception 'FAIL: partner Home has owner-only cards'; end if;
   if (j->>'pay')::boolean or j->'week'->>'est_pay' is not null then raise exception 'FAIL: partner without partner_money gets $ on Home'; end if;
-  if j::text ~* '(\$500|rls-intake@|995|777)' then raise exception 'FAIL: partner Home has a budget, contact, price or decision dollars'; end if;
+  if j::text ~* '(\$500|rls-intake@|\m995\M|\m777\M)' then raise exception 'FAIL: partner Home has a budget, contact, price or decision dollars'; end if;
   if not exists (select 1 from jsonb_array_elements(j->'intake'->'list') x where x->>'id' = 'rls-test-intake') then
     raise exception 'FAIL: partner Home misses booking intake'; end if;
   update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c1';

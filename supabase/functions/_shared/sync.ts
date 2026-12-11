@@ -127,7 +127,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     }
   }
   for (const pid of plan.assignedPeople) {
-    await tell(pid, "You're on", facts, `You're on: ${facts}. It's on your CrewHub page`);
+    await tell(pid, "You're on", facts, `You're on: ${facts}. It's on your Slate page`);
   }
 
   // "Booked" line in #shoots once a confirmed shoot has crew (no prices). Tentative stays quiet.
@@ -169,13 +169,13 @@ export async function processInbox(people: Person[]): Promise<number> {
           if (error) throw error;
           note = `Open ${part} ticket posted`;
         } else {
-          status = 'Rejected'; note = 'Add the Shoot link so CrewHub knows which job to change';
+          status = 'Rejected'; note = 'Add the Shoot link so Slate knows which job to change';
         }
       } else if (type === 'Cancel ticket') {
         if (!shootId) { status = 'Rejected'; note = 'Add the Shoot link to cancel its tickets'; }
         else {
           const { data: s } = await db.from('shoots').select('id').eq('notion_id', shootId.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')).maybeSingle();
-          if (!s) { status = 'Rejected'; note = 'No CrewHub tickets for that shoot'; }
+          if (!s) { status = 'Rejected'; note = 'No Slate tickets for that shoot'; }
           else {
             const { data: ts } = await db.from('tickets').update({ status: 'cancelled' }).eq('shoot_id', s.id).not('status', 'in', '(done,cancelled)').select('person_id, title');
             for (const t of ts ?? []) if (t.person_id) await shootNews(people, t.person_id, 'Cancelled', t.title, `Cancelled: ${t.title}. Nothing to do on this one`, 'shoot:' + s.id);
@@ -282,7 +282,7 @@ export async function slackSweep(people: Person[]): Promise<string> {
     const who = people.find((p) => p.id === t.person_id);
     if (who) {
       // The in-app "It's yours" comes from the tickets trigger (0021); Slack only if allowed.
-      await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your CrewHub page`, 'grab');
+      await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your Slate page`, 'grab');
       if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${publicTitle(t.title, false)}`);
     }
     await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('id', t.id);
@@ -487,7 +487,7 @@ export async function opsHealthPost(checks: Record<string, string>): Promise<voi
   const problems = Object.entries(checks).filter(([, v]) => v !== 'ok' && v !== 'set').map(([k, v]) => `${k}: ${v}`);
   const syncLines = (state ?? []).map((s) => `${s.source}: ${s.last_synced ? new Date(s.last_synced).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never'}${s.last_error ? ` (error: ${s.last_error.slice(0, 120)})` : ''}`);
   const text = [
-    `CrewHub daily check: ${problems.length ? 'needs a look' : 'all good'}`,
+    `Slate daily check: ${problems.length ? 'needs a look' : 'all good'}`,
     ...problems,
     `Open tickets: ${open ?? 0}`,
     `Approved, unpaid: $${owedTotal.toFixed(2)}`,

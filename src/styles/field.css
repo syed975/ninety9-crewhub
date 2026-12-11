@@ -4,27 +4,27 @@
 
 /* Ask once: a bottom sheet like More (dialog.sheet), with a question and two buttons. */
 .ask .sheet-body { padding: 6px 16px calc(18px + env(safe-area-inset-bottom)); }
-.ask-q { margin: 14px 0 4px; color: var(--tx); font: 700 20px/1.25 var(--f-head); }
+.ask-q { margin: 14px 0 4px; color: var(--text); font: 700 20px/1.25 var(--font-display); }
 .ask .btn { width: 100%; }
 @media (min-width: 900px) {
-  .ask { max-width: 440px; margin: auto; border: 1px solid var(--g3); border-radius: var(--hx-rad); }
+  .ask { max-width: 440px; margin: auto; border: 1px solid var(--control-border); border-radius: var(--r-card); }
 }
 
 /* Saved on this phone, waiting for signal. */
-.queued { color: var(--mu); }
-.queued::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border: 1px solid var(--g); border-radius: 50%; vertical-align: middle; }
+.queued { color: var(--text2); }
+.queued::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border: 1px solid var(--accent); border-radius: 50%; vertical-align: middle; }
 
 /* Call time: Got it, and "Confirmed: A · Not yet: B" for Zuhayr and Huzaifa. */
 #sec-call .btn.big { width: 100%; }
-.call-changed { color: var(--err, var(--g)); }
-.confirm-line { margin: 10px 0 0; font-family: var(--f-ui); }
-.confirm-line .ok { color: var(--tx); }
-.confirm-line .not { color: var(--g); }
+.call-changed { color: var(--danger)); }
+.confirm-line { margin: 10px 0 0; font-family: var(--font-body); }
+.confirm-line .ok { color: var(--text); }
+.confirm-line .not { color: var(--accent-text); }
 
 /* Edit versions: "v2", "v2 approved"; the approved row in History. */
-.eb-ver { font-family: var(--f-mono); }
-.eb-v { font-family: var(--f-mono); color: var(--g); font-weight: 400; }
-.eb-hist li.approved { color: var(--tx); }
+.eb-ver { font-family: var(--font-mono); }
+.eb-v { font-family: var(--font-mono); color: var(--accent-text); font-weight: 400; }
+.eb-hist li.approved { color: var(--text); }
 
 /* Tap targets: every button and link on the bottom bar, shoot page, edit board, Gear and
    Hours is at least 44px tall on a phone. Only heights and padding change. */

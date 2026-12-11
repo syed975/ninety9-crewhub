@@ -69,6 +69,6 @@ Deno.test('linkPrompt: one-tap button to /link-slack with the code, code shown a
 
 Deno.test('claimAlertText names the person, the email and where to approve', () => {
   assertEquals(claimAlertText('Afan', 'afan@example.com'),
-    'Afan wants to sign in to CrewHub (afan@example.com). Approve in Crew hub → Approvals: https://crewhub.ninety9studios.com');
+    'Afan wants to sign in to Slate (afan@example.com). Approve in Crew hub → Approvals: https://crewhub.ninety9studios.com');
   assert(claimAlertText('Isa', null).includes('(no email)'));
 });

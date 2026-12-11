@@ -1,3 +1,0 @@
-/* Big Shoulders Display: latin, woff2 only (from @fontsource/big-shoulders-display). */
-@font-face { font-family: 'Big Shoulders Display'; font-style: normal; font-weight: 700; font-display: swap; src: url('@fontsource/big-shoulders-display/files/big-shoulders-display-latin-700-normal.woff2') format('woff2'); }
-@font-face { font-family: 'Big Shoulders Display'; font-style: normal; font-weight: 800; font-display: swap; src: url('@fontsource/big-shoulders-display/files/big-shoulders-display-latin-800-normal.woff2') format('woff2'); }

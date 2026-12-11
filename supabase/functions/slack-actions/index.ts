@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
   const person = await personFor(payload.user.id);
   if (!person) {
     const { data: code, error } = await admin().rpc('new_slack_link_code', { slack_user: payload.user.id });
-    if (error || !code) await ephemeral(payload.response_url, "Your Slack isn't linked to CrewHub yet. Ask Zuhayr.");
+    if (error || !code) await ephemeral(payload.response_url, "Your Slack isn't linked to Slate yet. Ask Zuhayr.");
     else { const msg = linkPrompt(code as string); await ephemeral(payload.response_url, msg.text, msg.blocks); }
     return new Response('', { status: 200 });
   }
@@ -79,7 +79,7 @@ Deno.serve(async (req) => {
   await slack('chat.update', { channel: payload.channel?.id ?? payload.container?.channel_id, ts: payload.message?.ts ?? payload.container?.message_ts, text: `Grabbed by ${first(person.name)}`, blocks: msg.blocks });
   // The in-app "It's yours" comes from the tickets trigger (0021). The DM only if they kept Slack on for grabs.
   if (await slackAllowed(person.id, 'grab')) {
-    await slack('chat.postMessage', { channel: payload.user.id, text: `It's yours: ${t!.title}${withEdit ? ' (shoot + edit)' : ''}. Details are on your CrewHub page` });
+    await slack('chat.postMessage', { channel: payload.user.id, text: `It's yours: ${t!.title}${withEdit ? ' (shoot + edit)' : ''}. Details are on your Slate page` });
   }
 
   // The sweep shouldn't announce this grab a second time.

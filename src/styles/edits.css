@@ -19,11 +19,11 @@
 }
 
 .eb-card { display: grid; gap: 6px; }
-.eb-card.late { border-color: var(--err); }
+.eb-card.late { border-color: var(--danger); }
 .eb-title { overflow-wrap: anywhere; }
 .eb-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-span.chip.eb-flag { color: var(--warn); border-color: var(--warn); }
-.eb-note { margin: 0; padding: 8px 10px; border-left: 2px solid var(--warn); color: var(--tx); font-size: 14px; }
+span.chip.eb-flag { color: var(--warning); border-color: var(--warning); }
+.eb-note { margin: 0; padding: 8px 10px; border-left: 2px solid var(--warning); color: var(--text); font-size: 14px; }
 .eb-card .actions .btn { flex: 0 1 auto; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 
 /* Send / Approve / Request changes: a button that opens its small form. */
@@ -31,7 +31,7 @@ span.chip.eb-flag { color: var(--warn); border-color: var(--warn); }
 .eb-review .eb-act { flex: 1 1 100%; }
 .eb-act > summary { display: inline-flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; min-height: 44px; }
 .eb-act > summary::-webkit-details-marker { display: none; }
-.eb-act[open] > summary { border-color: var(--g); }
+.eb-act[open] > summary { border-color: var(--accent); }
 .eb-act textarea, .eb-act input { width: 100%; }
 .eb-act .btn { width: 100%; }
 

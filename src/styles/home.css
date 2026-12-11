@@ -1,33 +1,27 @@
-/* Home (homepage.ts). Cards are theme panels (.hx-p: corner brackets, // headers from h2).
-   Every card and its skeleton share a minimum height by size (sz-s/m/l), so the page
-   doesn't jump when data arrives. One column on phones, two or three on laptops. */
+/* Home (homepage.ts + homeframe.ts). On top: the "Now, Next, Needs you" frame. Under it the
+   rest of Home's cards (Slate surfaces). Cards and their skeletons share a minimum height by
+   size (sz-s/m/l), so the page doesn't jump when data arrives. Tokens only (themes.css). */
 .home { display: grid; gap: 14px; }
-.home-head { min-height: 52px; }
-.home-hi { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.home-name { margin: 0; font: 700 20px/1.2 var(--f-head); letter-spacing: .06em; color: var(--tx); }
-.home-date { color: var(--mu); font-weight: 500; font-size: 15px; }
+.home-head { min-height: 52px; min-width: 0; }
 /* The person's own color (--me, set by homepage.ts): the greeting name and the avatar ring only. */
-.home-first { color: var(--me, var(--tx)); }
-html .topbar .avatar::before { border-color: var(--me, var(--g3)); box-shadow: 0 0 8px var(--me, transparent); }
-.home-asof { margin: 0; font: 400 11px var(--f-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mu); }
-.home-asof.warn { color: var(--warn); }
+.home-first { color: var(--me, var(--text)); }
+html .topbar .avatar::before, .gl-av { box-shadow: inset 0 0 0 2px var(--me, transparent); }
+.home-asof { margin: 8px 0 0; font-size: 12px; color: var(--text3); }
+.home-asof.warn { color: var(--warning); }
 
 .home-cards { display: grid; gap: 14px; align-items: start; }
-@media (min-width: 900px) { .home-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (min-width: 1400px) { .home-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 .hcard { display: grid; align-content: start; gap: 10px; min-width: 0; }
 .hcard.sz-s { min-height: 110px; }
 .hcard.sz-m { min-height: 190px; }
 .hcard.sz-l { min-height: 250px; }
 .hcard-head { display: flex; align-items: center; gap: 8px; }
-.hcard-head h2 { flex: 1; margin: 0; font-size: 15px; letter-spacing: .16em; }
 .hcard-open {
   display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 4px 0 10px; border: 0; background: none;
-  color: var(--mu); font: 400 11px var(--f-mono); letter-spacing: .14em; text-transform: uppercase; cursor: pointer;
+  color: var(--accent-text); font: 600 13px var(--font-body); cursor: pointer;
 }
-.hcard-open:hover { color: var(--g); }
-.hcard-open .chev { width: 14px; height: 14px; stroke: var(--g); fill: none; stroke-width: 2; }
+.hcard-open:hover { color: var(--text); }
+.hcard-open .chev { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
 .hcard .needs { margin: 0; }
 .hcard .empty { margin: 0; }
 .hskel { gap: 12px; }
@@ -38,27 +32,27 @@ html .topbar .avatar::before { border-color: var(--me, var(--g3)); box-shadow: 0
 .hlist { display: grid; gap: 8px; }
 .hrow {
   display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 12px; width: 100%; text-align: left;
-  border: 1px solid var(--ln); border-radius: var(--hx-rad2); background: rgb(var(--rgb) / .025); color: var(--tx); font: inherit;
+  border: 1px solid var(--border); border-radius: var(--r-control); background: color-mix(in srgb, var(--accent) 2%, transparent); color: var(--text); font: inherit;
 }
 .hrow.tap { cursor: pointer; }
-.hrow.tap:hover { border-color: var(--g3); background: rgb(var(--rgb) / .06); }
-.hrow.new { border-left: 3px solid var(--g); }
+.hrow.tap:hover { border-color: var(--control-border); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.hrow.new { border-left: 3px solid var(--accent); }
 .hrow .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .hrow .actions { flex: none; display: flex; gap: 6px; }
 .hrow .meta, .hline .meta { font-size: 13px; }
 .hrow .when { flex: none; min-width: 56px; }
-.hrow-t { padding: 0; border: 0; background: none; text-align: left; font: 700 15px/1.3 var(--f-ui); color: var(--tx); cursor: pointer; text-decoration: underline; text-decoration-color: var(--g3); text-underline-offset: 3px; }
+.hrow-t { padding: 0; border: 0; background: none; text-align: left; font: 700 15px/1.3 var(--font-body); color: var(--text); cursor: pointer; text-decoration: underline; text-decoration-color: var(--control-border); text-underline-offset: 3px; }
 .block { display: block; }
-.hreply { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--g3); font-size: 13px; color: var(--tx); }
+.hreply { margin-top: 4px; padding-left: 8px; border-left: 2px solid var(--control-border); font-size: 13px; color: var(--text); }
 .hpost { white-space: pre-line; }
 .mb8 { margin-bottom: 8px; }
 
 .hline {
   display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 44px;
-  padding: 8px 2px; border: 0; border-bottom: 1px solid var(--ln); background: none; color: var(--tx); text-align: left; font: inherit; cursor: pointer;
+  padding: 8px 2px; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer;
 }
-.hline:hover { background: rgb(var(--rgb) / .05); }
-.hline .when { font: 400 13px/1.3 var(--f-mono); color: var(--g); }
+.hline:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.hline .when { font: 400 13px/1.3 var(--font-mono); color: var(--accent-text); }
 .hline .what { overflow: hidden; text-overflow: ellipsis; }
 .hline .chip { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -66,7 +60,7 @@ html .topbar .avatar::before { border-color: var(--me, var(--g3)); box-shadow: 0
 .hnext { display: grid; gap: 6px; }
 .hnext-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .hcount { font-size: clamp(26px, 7vw, 34px); line-height: 1.1; }
-.hnext .title-btn { padding: 0; border: 0; background: none; text-align: left; font: 700 18px/1.3 var(--f-head); letter-spacing: .04em; color: var(--tx); cursor: pointer; }
+.hnext .title-btn { padding: 0; border: 0; background: none; text-align: left; font: 700 18px/1.3 var(--font-display); letter-spacing: .04em; color: var(--text); cursor: pointer; }
 .hplace { margin: 2px 0 0; font-weight: 600; }
 .hnext .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .hnext .actions .btn { flex: 1 1 140px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
@@ -85,9 +79,9 @@ html .topbar .avatar::before { border-color: var(--me, var(--g3)); box-shadow: 0
 .hload { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 32px; }
 .hload-n { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hload meter { width: 100%; height: 8px; }
-.hload meter::-webkit-meter-bar { background: var(--gd); border-radius: 0; }
-.hload meter::-webkit-meter-optimum-value, .hload meter::-webkit-meter-suboptimum-value { background: var(--g); border-radius: 0; }
-.hload meter::-moz-meter-bar { background: var(--g); }
+.hload meter::-webkit-meter-bar { background: var(--surface2); border-radius: 0; }
+.hload meter::-webkit-meter-optimum-value, .hload meter::-webkit-meter-suboptimum-value { background: var(--accent); border-radius: 0; }
+.hload meter::-moz-meter-bar { background: var(--accent); }
 
 .hsync { display: flex; flex-wrap: wrap; gap: 6px; }
 .hcard .odec { padding: 12px; }
@@ -101,9 +95,102 @@ html .topbar .avatar::before { border-color: var(--me, var(--g3)); box-shadow: 0
 /* Edit home */
 .hedit { grid-column: 1 / -1; }
 .hedit-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.hedit-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--ln); border-radius: var(--hx-rad2); background: rgb(var(--rgb) / .03); }
+.hedit-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-control); background: color-mix(in srgb, var(--accent) 3%, transparent); }
 .hedit-row.off { opacity: .55; }
 .hedit-name { flex: 1; min-width: 0; font-weight: 700; }
 .hedit-btns { display: flex; gap: 6px; }
 .hedit-btns .btn { min-width: 56px; min-height: 44px; }
 .hedit .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------------------------------------------------------------- the frame */
+.home { padding-bottom: 8px; }
+.frame { display: grid; gap: 12px; }
+.hcard { background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-card); padding: 16px; }
+.hcard-head h2 { font: 700 12px/1.3 var(--font-body); letter-spacing: .14em; text-transform: uppercase; color: var(--text2); }
+.home-cards::before { content: ''; } /* keeps the grid's first row aligned under the frame */
+
+/* 1. Glance: date · sync · role, greeting, avatar. Read-only, so it sits up top. */
+.glance { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.gl-text { flex: 1; min-width: 0; }
+.gl-meta { margin: 0; font-size: 13px; color: var(--text2); }
+.gl-sync.ok { color: var(--success); }
+.gl-sync.warn { color: var(--warning); }
+.gl-sync::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.gl-hi { margin: 2px 0 0; font-size: 26px; line-height: 1.15; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-av { flex: none; display: grid; place-items: center; width: var(--touch-min); height: var(--touch-min); border-radius: 50%; border: 0; background: var(--surface2); color: var(--text); font: 700 14px var(--font-body); cursor: pointer; }
+/* The topbar already shows the screen title and avatar; on Home the glance replaces both on phones. */
+
+/* 2. Hero: one thing only. */
+.hero { display: grid; gap: 2px; padding: 16px 18px 18px; }
+.hero-top { display: flex; align-items: center; gap: 10px; }
+.hero-top .chip { flex: none; white-space: nowrap; }
+.hero-lbl { flex: 1; margin: 0; }
+.hero-title { justify-self: start; margin-top: 8px; padding: 0; border: 0; background: none; color: var(--text); font-size: 19px; line-height: 1.25; text-align: left; cursor: pointer; min-height: var(--touch-min); }
+.hero-big { margin: 0; font-size: var(--text-display); line-height: 1.05; color: var(--text); }
+.hero-sub { margin: 4px 0 0; font-size: 14px; color: var(--text); }
+.hero-maps { margin: 4px 0 0; font-size: 14px; }
+.hero-maps a { display: inline-flex; align-items: center; min-height: var(--touch-min); }
+.hero-next { justify-self: start; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; color: var(--text2); min-height: var(--touch-min); }
+.hero-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 10px; }
+.hero-stat b { display: block; font-size: 40px; line-height: 1; color: var(--text); }
+.hero-stat span { display: block; margin-top: 4px; font-size: 12px; color: var(--text2); }
+
+/* 3. Shortcuts: three outline buttons. */
+.shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shortcuts .btn { width: 100%; padding: 8px 6px; display: inline-flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+
+/* 4. Needs you: max 3 rows, chip (word) · title + detail · one action. */
+.nhead { display: flex; align-items: center; gap: 8px; min-height: var(--touch-min); }
+.nhead .klbl { margin: 0; }
+.nhead .sp { flex: 1; }
+.nhead .faint { font-size: 13px; }
+.nhead .nmore { min-height: var(--touch-min); padding: 0 4px; display: inline-flex; align-items: center; }
+.nlist { display: grid; }
+.nrow { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.nrow-chip { justify-self: start; max-width: 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.nrow-t { display: grid; min-width: 0; }
+.nrow-t b { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.nrow-t .faint { font-size: 12px; margin-top: 2px; }
+.nrow-a { display: flex; gap: 6px; }
+.ncaught { margin: 0; padding: 12px 0; border-top: 1px solid var(--border); }
+
+/* 5. Context: week strip or edit queue. */
+.wstrip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.wk-day { display: grid; justify-items: center; gap: 4px; min-height: 64px; padding: 2px 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.wk-d { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--text3); }
+.wk-n { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--border); font-size: 14px; font-weight: 700; }
+.wk-n.on { background: var(--surface2); border-color: var(--surface2); }
+.wk-n.today { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.wk-c { min-height: 12px; font-size: 11px; color: var(--text3); }
+.qgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.qcell { display: grid; justify-items: center; gap: 2px; min-height: 64px; padding: 10px 4px; border: var(--border-w) solid var(--border); border-radius: var(--r-control); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; }
+.qcell b { font-size: 22px; line-height: 1.1; }
+.qcell span { font-size: 11px; color: var(--text2); }
+
+/* 6. Smart button: full width, pinned above the tab bar on phones (thumb zone). */
+.smart { position: sticky; bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 10px); z-index: 15; }
+.smart-btn { width: 100%; min-height: 54px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; box-shadow: var(--lift); }
+.smart-btn .ico { width: 18px; height: 18px; stroke-width: 2.2; }
+html[data-style="callsheet"] .smart-btn { min-height: 58px; }
+
+/* Loading: the frame's blocks as stripe-shimmer skeletons. */
+.skel-block { min-height: 44px; }
+.sk-hero { min-height: 190px; border-radius: var(--r-card); }
+.sk-short { min-height: 44px; }
+.sk-row { min-height: 56px; }
+
+/* Under the frame: the rest of the cards. Laptop: the frame left, the cards right. */
+@media (min-width: 900px) {
+  .home { grid-template-columns: minmax(340px, 460px) minmax(0, 1fr); align-items: start; column-gap: 28px; }
+  .home-head { position: sticky; top: 76px; }
+  .home-cards { grid-template-columns: minmax(0, 1fr); }
+  .smart { position: static; }
+}
+@media (min-width: 1400px) { .home-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* The toast clears the pinned smart button on Home. */
+body:has(.smart) .toast { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom) + 76px); }
+@media (min-width: 900px) { body:has(.smart) .toast { bottom: 24px; } }
+.hero-lbl { margin: 0; }
+/* On Home the glance has the avatar, so the top bar's is hidden (phones). */
+@media (max-width: 899px) { body:has(.frame) .topbar .avatar { display: none; } }
+.hnext .title-btn, .hrow .hrow-t { min-height: var(--touch-min); display: inline-flex; align-items: center; }

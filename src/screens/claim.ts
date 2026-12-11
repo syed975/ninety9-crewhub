@@ -1,7 +1,7 @@
 // Signed in, but not linked to anyone on the crew list yet (0012).
 // "Who are you?" → tap your name → "Waiting for Zuhayr to approve" → (approved) setup.
 // The list comes from unclaimed_names(): names only, nothing else about anyone.
-import { h } from '../lib/dom';
+import { h, brandMark } from '../lib/dom';
 import { signOut } from '../lib/auth';
 import { cancelClaim, claimName, myClaim, onMyClaim, unclaimedNames } from '../lib/claims';
 import { notInvitedScreen } from './home';
@@ -18,7 +18,7 @@ export async function claimScreen(who: string | undefined, again: () => void): P
 
   const msg = h('p', { class: 'msg err', role: 'alert' });
   const signOutBtn = h('button', { type: 'button', class: 'btn', onclick: (() => { void signOut(); }) as EventListener }, 'Sign out');
-  const head = h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, 'Ninety9 Studios'));
+  const head = h('div', { class: 'brand' }, brandMark(), h('span', {}, 'Slate · Ninety9 Studios'));
   const signedIn = h('p', { class: 'foot' }, `Signed in as ${who ?? 'this account'}`);
   const retry = h('button', { type: 'button', class: 'btn primary', onclick: (() => again()) as EventListener }, 'Try again');
 
@@ -26,7 +26,7 @@ export async function claimScreen(who: string | undefined, again: () => void): P
   if (!state || state.status === 'linked' || state.status === 'approved') {
     return h('section', { class: 'card login' }, head,
       h('h1', {}, state ? 'You\'re approved' : 'Couldn\'t load'),
-      h('p', { class: 'muted' }, state ? 'Tap below to open CrewHub.' : 'Check your signal and try again.'),
+      h('p', { class: 'muted' }, state ? 'Tap below to open Slate.' : 'Check your signal and try again.'),
       h('div', { class: 'stack' }, retry, signOutBtn), signedIn);
   }
 

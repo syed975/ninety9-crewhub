@@ -6,16 +6,16 @@
 .quote .qchecks .cbx { min-height: 44px; }
 .quote .qopt {
   display: grid; gap: 6px; width: 100%; text-align: left; padding: 14px; min-height: 44px;
-  border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text);
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text);
   font: inherit; cursor: pointer;
 }
 .quote .qopt.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
-.quote .qopt .meta { font-size: 13px; color: var(--muted); }
-.quote .qprice { font: 700 18px 'Inter Tight', Inter, sans-serif; white-space: nowrap; }
+.quote .qopt .meta { font-size: 13px; color: var(--text2); }
+.quote .qprice { font: 700 18px var(--font-display); white-space: nowrap; }
 .quote .qchips { display: flex; flex-wrap: wrap; gap: 6px; }
-.quote .chip.warn { border-color: var(--warn); color: var(--warn); }
-.quote .qwarn { padding: 8px 12px; border: 1px solid var(--warn); border-radius: 10px; color: var(--text); font-size: 14px; }
-.quote .qtext { white-space: pre-wrap; font: 13px/1.5 Inter, sans-serif; margin: 8px 0 0; color: var(--text); }
+.quote .chip.warn { border-color: var(--warning); color: var(--warning); }
+.quote .qwarn { padding: 8px 12px; border: 1px solid var(--warning); border-radius: 10px; color: var(--text); font-size: 14px; }
+.quote .qtext { white-space: pre-wrap; font: 13px/1.5 var(--font-body); margin: 8px 0 0; color: var(--text); }
 .quote .qsaved { align-items: flex-start; }
 @media (min-width: 900px) {
   .quote .qgrid { grid-template-columns: repeat(4, 1fr); }

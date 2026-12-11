@@ -6,7 +6,7 @@
 // this phone already has (saved module list, last snapshot of the screen), then fresh data
 // replaces it. Redraws the open tab live when tickets, edits, hours or the board change
 // (Supabase Realtime). Owner/partner can open anyone's team page; it replaces the tab until "Back".
-import { h } from '../lib/dom';
+import { h, brandMark } from '../lib/dom';
 import { icon } from '../lib/icons';
 import type { Person } from '../lib/auth';
 import { myProfile, onChanges, settings, setupDone, type Profile } from '../lib/data';
@@ -118,9 +118,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     bell.replaceChildren(icon('bell'), ...(n ? [badge(n)!] : []));
   };
   const syncText = h('span', { class: 'sync-t', 'aria-hidden': 'true' });
-  // Brand line over the screen title, like the Command Center's "NINETY9 // COMMAND".
   const top = h('header', { class: 'topbar' },
-    h('div', { class: 'tb-l' }, h('p', { class: 'tb-brand', 'aria-hidden': 'true' }, 'NINETY9', h('span', {}, ' // CREWHUB')), title),
+    h('div', { class: 'tb-l' }, title),
     h('div', { class: 'top-right' },
       syncText,
       me.role === 'owner' ? h('button', { type: 'button', class: 'sync-btn', 'aria-label': 'Sync status', onclick: (() => ctx.go('dash', 'sync')) as EventListener }, syncDot) : syncDot,
@@ -161,7 +160,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 
     const group = (name: string, list: Tab[]) => h('div', { class: 'nav-group' }, h('h2', {}, name), ...list.map(item));
     side.replaceChildren(
-      h('div', { class: 'brand hx-brand' }, 'NINETY9', h('span', {}, ' // CREWHUB')),
+      h('div', { class: 'brand side-brand' }, brandMark(), h('span', {}, 'Slate')),
       h('div', { class: 'nav-group' }, ...nav.bar.map(item)),
       ...nav.more.map((g) => group(g.group, g.tabs)));
     sheet.replaceChildren(h('div', { class: 'sheet-body' },
@@ -187,16 +186,16 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 
   // Sync dot: green = up to date, amber = saved data or a sync is behind, red = offline or a sync error.
   let syncChecked = 0;
-  let syncState: [string, string] = ['ok', 'Up to date'];
+  let syncState: [string, string] = ['ok', 'Synced'];
   async function drawSync(): Promise<void> {
     if (me.role === 'owner' && navigator.onLine && Date.now() - syncChecked > 60_000) {
       syncChecked = Date.now();
       const { state } = await syncStatus();
       const err = state.find((x) => x.last_error);
       const old = state.find((x) => !x.last_synced || Date.now() - new Date(x.last_synced).getTime() > 24 * 3600e3);
-      syncState = err ? ['bad', `${err.source} sync error`] : old ? ['warn', `${old.source} sync is behind`] : ['ok', 'Sync up to date'];
+      syncState = err ? ['bad', `${err.source} sync error`] : old ? ['warn', `${old.source} sync is behind`] : ['ok', 'Synced'];
     }
-    const [cls, text] = !navigator.onLine ? ['bad', 'Offline'] : showingSavedSince !== null ? ['warn', 'Showing saved data'] : syncState;
+    const [cls, text] = !navigator.onLine ? ['bad', 'Offline · saved'] : showingSavedSince !== null ? ['warn', 'Offline · saved'] : syncState;
     syncDot.setAttribute('class', 'sync ' + cls);
     syncDot.setAttribute('aria-label', text);
     syncDot.setAttribute('title', text);
@@ -223,7 +222,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     const tab = tabs.find((t) => t.key === current)!;
     const key = viewing ? 'person:' + viewing : current;
     title.textContent = viewing ? 'Team page' : tab.label;
-    document.title = `${title.textContent} · CrewHub`;
+    document.title = `${title.textContent} · Slate`;
     drawNav();
     countBadges();
     if (msg) toast(msg);
@@ -251,8 +250,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     // No signal: the screen is showing the last saved copy. Say so, with the time.
     offline.hidden = showingSavedSince === null;
     if (showingSavedSince !== null) {
-      offline.textContent = 'Offline. Showing what was saved at ' +
-        new Date(showingSavedSince).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.';
+      offline.textContent = 'Offline · saved ' +
+        new Date(showingSavedSince).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     }
     void drawSync();
     if (section) reveal(section);

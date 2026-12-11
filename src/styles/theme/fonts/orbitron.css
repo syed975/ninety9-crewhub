@@ -1,3 +1,0 @@
-/* Orbitron: latin, woff2 only (from @fontsource/orbitron). */
-@font-face { font-family: 'Orbitron'; font-style: normal; font-weight: 400; font-display: swap; src: url('@fontsource/orbitron/files/orbitron-latin-400-normal.woff2') format('woff2'); }
-@font-face { font-family: 'Orbitron'; font-style: normal; font-weight: 700; font-display: swap; src: url('@fontsource/orbitron/files/orbitron-latin-700-normal.woff2') format('woff2'); }

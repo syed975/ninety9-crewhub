@@ -1,38 +1,38 @@
 /* Office (src/screens/office.ts) and Booking intake (src/screens/booking.ts). Phone first. */
-.office, .booking { --soon: #f5b14c; }
+.office, .booking { --soon: var(--warning); }
 .office-top { display: grid; gap: 10px; margin-bottom: 14px; }
 .office-jump { display: flex; flex-wrap: wrap; gap: 6px; }
 .office-jump .chip { min-height: 44px; padding: 8px 14px; font-size: 14px; color: var(--text); }
-.office-jump .n { color: var(--accent); font-weight: 600; }
-.office h3, .booking h3 { font: 600 16px 'Inter Tight', Inter, sans-serif; margin: 0 0 10px; }
-.chip.late { border-color: var(--accent); color: var(--accent); }
+.office-jump .n { color: var(--accent-text); font-weight: 600; }
+.office h3, .booking h3 { font: 600 16px var(--font-display); margin: 0 0 10px; }
+.chip.late { border-color: var(--accent); color: var(--accent-text); }
 .chip.soon { border-color: var(--soon); color: var(--soon); }
 .chip.warn { border-color: var(--soon); color: var(--soon); }
 
-.otask { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font-size: 15px; cursor: pointer; }
+.otask { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; min-height: 44px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 15px; cursor: pointer; }
 .otask input { width: 22px; height: 22px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
 .otask .grow { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-.otask.done b { color: var(--muted); text-decoration: line-through; font-weight: 500; }
+.otask.done b { color: var(--text2); text-decoration: line-through; font-weight: 500; }
 .ometa { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: 13px; }
-.ometa .meta { color: var(--muted); }
+.ometa .meta { color: var(--text2); }
 .ometa a { color: var(--text); }
 
-.odec { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-.odec.answered { border-color: var(--line); }
+.odec { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.odec.answered { border-color: var(--border); }
 .odec-head { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; overflow-wrap: anywhere; }
 .odec-head .chip { flex: none; }
-.odec .meta { color: var(--muted); font-size: 13px; }
+.odec .meta { color: var(--text2); font-size: 13px; }
 .oopts { display: grid; gap: 8px; }
 .oopts .btn { min-height: 44px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .oopts .hint { font-size: 12px; font-weight: 400; opacity: 0.75; }
 .odec .btn.small { justify-self: start; }
 
 .ohand .chip, .ochat .when { flex: none; white-space: nowrap; }
-.ochat .meta { color: var(--muted); font-size: 13px; }
+.ochat .meta { color: var(--text2); font-size: 13px; }
 
-.bintake { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.bintake { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .bintake-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; overflow-wrap: anywhere; }
-.bintake .meta { color: var(--muted); font-size: 13px; }
+.bintake .meta { color: var(--text2); font-size: 13px; }
 .bintake .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .bintake .actions .btn { flex: 1 1 auto; width: auto; min-height: 44px; }
 .chip.new { border-color: var(--accent); color: var(--text); }

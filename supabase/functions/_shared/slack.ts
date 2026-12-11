@@ -118,13 +118,13 @@ export function takenBlocks(parts: (TicketLite & { status: string; person: strin
  */
 export function linkPrompt(code: string): { text: string; blocks: unknown[] } {
   const url = `${APP_URL}/link-slack?code=${encodeURIComponent(code)}`;
-  const text = `Your Slack isn't linked to CrewHub yet. Tap Link my Slack, then tap Grab again. Or enter code ${code} on CrewHub → Me. It works for 30 minutes.`;
+  const text = `Your Slack isn't linked to Slate yet. Tap Link my Slack, then tap Grab again. Or enter code ${code} on Slate → Me. It works for 30 minutes.`;
   return {
     text,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: "Your Slack isn't linked to CrewHub yet. Tap the button, sign in, then come back and tap Grab again." } },
+      { type: 'section', text: { type: 'mrkdwn', text: "Your Slack isn't linked to Slate yet. Tap the button, sign in, then come back and tap Grab again." } },
       { type: 'actions', elements: [{ type: 'button', style: 'primary', action_id: 'link_slack', url, text: { type: 'plain_text', text: 'Link my Slack' } }] },
-      { type: 'context', elements: [{ type: 'mrkdwn', text: `Or enter code *${code}* on CrewHub → Me → Link Slack. Works for 30 minutes.` }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `Or enter code *${code}* on Slate → Me → Link Slack. Works for 30 minutes.` }] },
     ],
   };
 }
@@ -133,5 +133,5 @@ export function linkPrompt(code: string): { text: string; blocks: unknown[] } {
 
 /** DM to Zuhayr when someone claims a name on "Who are you?". */
 export function claimAlertText(name: string, email: string | null): string {
-  return `${name} wants to sign in to CrewHub (${email || 'no email'}). Approve in Crew hub → Approvals: ${APP_URL}`;
+  return `${name} wants to sign in to Slate (${email || 'no email'}). Approve in Crew hub → Approvals: ${APP_URL}`;
 }

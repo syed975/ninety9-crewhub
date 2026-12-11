@@ -2,7 +2,7 @@
 // Huzaifa (partner): contact info → Slack (2 steps). Zuhayr (owner) skips setup.
 // The Slack step only shows when Zuhayr has set the Slack invite link in Settings (0013).
 // Answers go to `profiles` (only you and the leads can read them).
-import { h } from '../lib/dom';
+import { h, brandMark } from '../lib/dom';
 import type { Person } from '../lib/auth';
 import { finishSetup, myProfile, saveProfile, type Profile } from '../lib/data';
 import { slackInviteLink } from '../lib/claims';
@@ -71,7 +71,7 @@ export async function setupScreen(me: Person, done: () => void): Promise<HTMLEle
       const joined = h('input', { type: 'checkbox' }) as HTMLInputElement;
       const handle = h('input', { type: 'text', placeholder: '@yourname (optional)', value: p.slack_handle ?? '', 'aria-label': 'Slack display name' }) as HTMLInputElement;
       body.append(h('h2', {}, 'Join Slack'),
-        h('p', { class: 'muted' }, 'New shoots, open tickets and reminders get posted in Slack. Use the same email as CrewHub and it links on its own. Otherwise tap Grab on a post in #tickets, then Link my Slack.'),
+        h('p', { class: 'muted' }, 'New shoots, open tickets and reminders get posted in Slack. Use the same email as Slate and it links on its own. Otherwise tap Grab on a post in #tickets, then Link my Slack.'),
         h('a', { class: 'btn', href: invite!, target: '_blank', rel: 'noopener' }, 'Join our Slack'),
         h('label', { class: 'cbx' }, joined, 'I joined the Ninety9 Slack'), handle);
       collect = () => {
@@ -101,7 +101,7 @@ export async function setupScreen(me: Person, done: () => void): Promise<HTMLEle
     const back = i > 0 ? h('button', { type: 'button', class: 'btn', onclick: (() => { i--; render(); }) as EventListener }, 'Back') : null;
 
     card.replaceChildren(
-      h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, `Setup · step ${i + 1} of ${steps.length}`)),
+      h('div', { class: 'brand' }, brandMark(), h('span', {}, `Setup · step ${i + 1} of ${steps.length}`)),
       h('div', { class: 'bar' }, ...steps.map((_, j) => h('i', { class: j <= i ? 'on' : '' }))),
       body, err, h('div', { class: 'actions' }, back, next));
   };

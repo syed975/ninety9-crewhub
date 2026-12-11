@@ -111,6 +111,11 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   const head = h('div', { class: 'home-head' });
   const cards = h('div', { class: 'home-cards' });
   root.append(head, cards);
+  // Zuhayr: the Command sections sit right under the frame (src/screens/command, loaded after
+  // the first paint so Home stays fast). Crew and partner never load that code.
+  const owner = me.role === 'owner';
+  const cmd = owner ? h('div', { class: 'command-cc' }) : null;
+  if (owner) root.classList.add('cc-home'); // wider page on laptops (command.css)
 
   let data = await savedHome(me.id);
   let offline = false;
@@ -123,10 +128,11 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     if (editing) { cards.replaceChildren(editor(data, ctx, () => { editing = false; draw(); })); return; }
     const { order, hidden } = arrange(data, layoutFor(me.id, data.layout));
     const skip = folded(data);
-    const shown = order.filter((k) => !hidden.has(k) && !skip.includes(k));
+    // Command has Decisions with tap-to-decide, so the owner's small Decisions card steps aside.
+    const shown = order.filter((k) => !hidden.has(k) && !skip.includes(k) && !(cmd && k === 'decisions'));
     const els = shown.map((k) => card(k, data!, ctx, act));
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
-    cards.replaceChildren(...els.filter((x): x is HTMLElement => !!x),
+    cards.replaceChildren(...(cmd ? [cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
         quiet.length ? h('p', { class: 'meta muted' }, `Nothing right now in ${quiet.join(', ')}.`) : null,
         h('div', { class: 'row-line' },
@@ -151,6 +157,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
 
   draw();
   if (!homeIsFresh(me.id)) void reload();
+  if (cmd) requestAnimationFrame(() => window.setTimeout(() => { void import('./command/index').then((m) => m.mountCommand(ctx, cmd)); }, 0));
 
   // Live: changes on what Home shows ask for it again (RLS decides which events arrive).
   unsubscribe?.();

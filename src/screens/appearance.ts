@@ -3,6 +3,7 @@
 // team default for people who haven't picked one. Changes apply at once.
 // Swatches are SVG fill attributes, not style attributes (the site's CSP blocks inline styles).
 import { h } from '../lib/dom';
+import { ccLayout, setCcLayout, type CcLayout } from '../lib/look-layout';
 import { PALETTES, STYLE_NAMES, savedChoice, saveMyTheme, saveTeamTheme, teamTheme, type Choice, type StyleId } from '../lib/theme';
 
 function swatch(colors: string[]): SVGSVGElement {
@@ -43,14 +44,29 @@ function picker(start: Choice, onPick: (c: Choice) => void): HTMLElement {
   return wrap;
 }
 
+/** Command layout on Home (owner only), kept on this phone. Moved here from the old Command
+ *  Center's style menu. Focus hides Sales, Money & team and Brain map. */
+function layoutPicker(): HTMLElement {
+  const opts: [CcLayout, string][] = [['standard', 'Standard'], ['compact', 'Compact'], ['focus', 'Focus']];
+  const wrap = h('div', { class: 'looks' });
+  const draw = () => wrap.replaceChildren(h('div', { class: 'look' }, h('h3', {}, 'Home layout'),
+    h('div', { class: 'opts' }, ...opts.map(([v, label]) => h('button', {
+      type: 'button', 'aria-pressed': String(ccLayout() === v), onclick: (() => { setCcLayout(v); draw(); }) as EventListener,
+    }, label))),
+    h('p', { class: 'muted' }, 'Compact packs Home tighter. Focus hides Sales, Money & team and Brain map. Kept on this phone.')));
+  draw();
+  return wrap;
+}
+
 /** Me: their own look. Keeps the old section id so ?tab=me&section=look links still land here. */
-export function appearanceSection(personId: string): HTMLElement {
+export function appearanceSection(personId: string, owner = false): HTMLElement {
   const msg = h('p', { class: 'msg', role: 'status' });
   return h('div', { class: 'section', id: 'sec-look' }, h('h2', {}, 'Appearance'),
     picker(savedChoice(), (c) => {
       void saveMyTheme(personId, c).then((err) => { msg.className = err ? 'msg err' : 'msg'; msg.textContent = err ?? ''; });
     }),
-    msg);
+    msg,
+    owner ? layoutPicker() : null);
 }
 
 /** Settings (owner): the look new people start with until they pick their own. */

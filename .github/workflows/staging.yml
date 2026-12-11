@@ -88,6 +88,11 @@ jobs:
           for f in $(ls test-results/*/error-context.md 2>/dev/null | head -8); do echo "=== $f"; head -c 6000 "$f"; echo; done
           node scripts/trace-summary.mjs test-results || true
 
+      # A step failed: what the staging database is busy with (long queries, locks). Read-only.
+      - name: Staging database activity
+        if: failure()
+        run: node scripts/staging-activity.mjs
+
       - name: Pass counts
         if: always()
         run: |

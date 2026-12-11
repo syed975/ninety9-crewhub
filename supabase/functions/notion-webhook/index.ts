@@ -6,7 +6,8 @@
 //
 // After that every event carries X-Notion-Signature: "sha256=" + HMAC-SHA256(raw body, token).
 // Requests that don't match are refused. Page events re-sync that one Shoot page in the background.
-import { admin, json, logSync } from '../_shared/db.ts';
+import { admin, json, logSync, syncLog } from '../_shared/db.ts';
+import { step } from '../_shared/sync_step.ts';
 import { DS, getPage } from '../_shared/notion.ts';
 import { safeEqual } from '../_shared/slack.ts';
 import { loadPeople, processInbox, syncShootPage, slackSweep } from '../_shared/sync.ts';
@@ -64,7 +65,13 @@ Deno.serve(async (req) => {
   }
 
   // 3. Answer Notion fast; do the work after the response.
-  const work = handleEvent(body).catch((e) => logSync('notion_webhook', false, `${body.type}: ${(e as Error).message}`));
+  // F24: through step() (F20), so a good event clears an old notion_webhook error (the owner
+  // header kept showing a stale "permission denied for function is_lead").
+  const out: Record<string, string> = {};
+  const work = step(out, 'event', 'notion_webhook', async () => { await handleEvent(body); return `${body.type ?? 'event'}: ok`; }, {
+    fail: (s, m) => syncLog.fail(s, `${body.type}: ${m.replace(/^error: /, '')}`),
+    ok: syncLog.ok,
+  });
   // deno-lint-ignore no-explicit-any
   const rt = (globalThis as any).EdgeRuntime;
   if (rt?.waitUntil) rt.waitUntil(work); else await work;

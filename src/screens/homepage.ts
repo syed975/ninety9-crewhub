@@ -134,7 +134,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
     cards.replaceChildren(...(cmd ? [cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
-        quiet.length ? h('p', { class: 'meta muted' }, `Nothing right now in ${quiet.join(', ')}.`) : null,
+        quiet.length ? h('p', { class: 'meta muted' }, `${quiet.join(', ')}: nothing right now.`) : null,
         h('div', { class: 'row-line' },
           h('button', { type: 'button', class: 'btn small', onclick: (() => { editing = true; draw(); }) as EventListener }, 'Edit home layout'),
           hidden.size ? h('span', { class: 'meta muted' }, `${hidden.size} hidden by you`) : null)));

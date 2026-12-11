@@ -31,6 +31,7 @@ import type { Person } from './lib/auth';
 import { bootTheme, syncTheme } from './lib/theme';
 import './styles/slate.css';
 import './styles/polish.css';
+import './styles/launch.css'; // F24 launch polish, last
 
 // This phone's last look, before anything is drawn.
 bootTheme();

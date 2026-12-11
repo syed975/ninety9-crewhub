@@ -3,6 +3,8 @@
 # then supabase/tests/rls.sql, and check it prints "RLS OK". No keys, no Supabase project.
 #
 #   scripts/test-rls-local.sh                # uses PG_BIN (default /usr/lib/postgresql/16/bin)
+#   scripts/test-rls-local.sh --prod-like    # also loads supabase/tests/local/prod_like.sql first
+#                                            # (a busy live day), so no check leans on "only test rows"
 #
 # Supabase-only pieces (auth, vault, pg_cron, pg_net) are faked by supabase/tests/local/stubs.sql.
 # This is a check of the SQL and the RLS rules; staging is still the real test before prod.
@@ -30,6 +32,10 @@ for pass in 1 2; do
   done
   echo "migrations applied (pass $pass)"
 done
+if [ "${1:-}" = "--prod-like" ]; then
+  "${PSQL[@]}" -f supabase/tests/local/prod_like.sql >/dev/null
+  echo "prod-like data loaded"
+fi
 out=$("${PSQL[@]}" -t -A -f supabase/tests/rls.sql 2>&1) || { echo "$out"; exit 1; }
 echo "$out" | grep -q '^RLS OK$' || { echo "$out"; echo 'FAIL: no RLS OK'; exit 1; }
 echo "RLS OK (local)"

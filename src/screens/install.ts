@@ -60,7 +60,8 @@ export function installScreen(me: Person, done: () => void): HTMLElement {
     h('h1', {}, installed() ? 'Turn on notifications' : 'Put Slate on your Home Screen'),
     installed() ? null : h('ol', { class: 'steps' }, ...STEPS[p].map((s) => h('li', {}, s))),
     iosNote,
-    state === 'unsupported' && !(p === 'ios' && !installed()) ? null : pushBtn,
+    // iPhone in Safari: push can't work until Slate is on the Home Screen, so no button yet (F24).
+    state === 'unsupported' || (p === 'ios' && !installed()) ? null : pushBtn,
     msg,
     h('button', { type: 'button', class: 'btn install-done', onclick: (() => { markSeen(); done(); }) as EventListener }, 'Done'),
   );

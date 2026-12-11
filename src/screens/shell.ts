@@ -25,6 +25,8 @@ import { clearShootLink, shootParam } from '../lib/shootlink';
 import { searchButton } from './search';
 import { startOutbox } from '../lib/outbox';
 import { clock } from '../lib/when';
+import { setupNeed } from '../lib/syncsetup';
+import { applyTarget, hashPath, resolveHash, takeHash } from '../lib/deeplink';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -34,6 +36,25 @@ let shellGen = 0; // a newer shell() call makes older ones stop
 
 const EDITOR_ROLES = ['Editing', 'Graphic design'];
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Screen snapshots (offline.ts) without style attributes (F24). Crew colors are set through
+// CSSOM (el.style.setProperty, allowed by the CSP), but outerHTML writes them out as style=""
+// and putting that back with innerHTML is an inline style the CSP blocks ("Applying inline
+// style violates style-src 'self'"). Saved copies drop them; old saved copies are parsed by
+// DOMParser (a separate document with no CSP) and cleaned before they go on the page.
+function snapHtml(el: HTMLElement): string {
+  const c = el.cloneNode(true) as HTMLElement;
+  c.removeAttribute('style');
+  c.querySelectorAll('[style]').forEach((x) => x.removeAttribute('style'));
+  return c.outerHTML;
+}
+function snapNodes(html: string): DocumentFragment {
+  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  body.querySelectorAll('[style], script').forEach((x) => (x.tagName === 'SCRIPT' ? x.remove() : x.removeAttribute('style')));
+  const f = document.createDocumentFragment();
+  f.append(...Array.from(body.childNodes).map((n) => document.importNode(n, true)));
+  return f;
+}
 
 export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const gen = ++shellGen;
@@ -61,6 +82,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const noteId = takeNoteId(); // opened from a push: mark that notification read (0021)
   if (noteId) void markRead([noteId]);
   const link = takeDeepLink();
+  const hashLink = link ? null : takeHash(); // #/salesdesk, #/command/brainmap ... (F24, lib/deeplink.ts)
   // Old keys (?tab=shoots) open the tab they moved into (0032).
   let current = resolveTab(link?.tab ?? savedTab(me.id) ?? '');
 
@@ -108,6 +130,13 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   if (savedRows) applyBase(savedProfile, savedRows, null);
   else { const [p, s, r] = await fresh; applyBase(p, r, s); }
   if (stale()) return;
+  // Tab names this person can be sent to by a hash link: key, label shown, registry labels.
+  const hashTabs = () => tabs.map((t) => ({ key: t.key, label: t.label, also: [t.def.label, ...Object.values(t.def.labels ?? {})] }));
+  let hashSection: string | undefined;
+  if (hashLink) {
+    const t = resolveHash(hashLink, hashTabs(), me.role === 'owner');
+    if (t && has(t.tab)) { current = applyTarget(t); hashSection = t.section; }
+  }
   saveTab(me.id, current);
 
   // ------------------------------------------------------------ frame
@@ -184,8 +213,11 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (me.role === 'owner' && navigator.onLine && Date.now() - syncChecked > 60_000) {
       syncChecked = Date.now();
       const { state } = await syncStatus();
-      const err = state.find((x) => x.last_error);
-      const old = state.find((x) => !x.last_synced || Date.now() - new Date(x.last_synced).getTime() > 24 * 3600e3);
+      // Setup waiting on Zuhayr (a secret not set, Leads not shared) isn't a failure: it's a
+      // "Needs setup" row on Home, not a red dot (F24, lib/syncsetup.ts).
+      const real = state.filter((x) => !setupNeed(x.source, x.last_error));
+      const err = real.find((x) => x.last_error);
+      const old = real.find((x) => !x.last_synced || Date.now() - new Date(x.last_synced).getTime() > 24 * 3600e3);
       syncState = err ? ['bad', `${err.source} sync error`] : old ? ['warn', `${old.source} sync is behind`] : ['ok', 'Synced'];
     }
     const [cls, text] = !navigator.onLine ? ['bad', 'Offline · saved'] : showingSavedSince !== null ? ['warn', 'Offline · saved'] : syncState;
@@ -238,7 +270,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       window.scrollTo(0, 0);
       const snap = viewing || shoot ? null : await loadSnap(`${me.id}:${current}`);
       if (n !== drawing) return;
-      if (snap) { const s = h('div', { class: 'snap', inert: true }); s.innerHTML = snap; pane.replaceChildren(s); }
+      if (snap) { const s = h('div', { class: 'snap', inert: true }); s.append(snapNodes(snap)); pane.replaceChildren(s); }
       else pane.replaceChildren(skeleton());
     }
     top.classList.add('loading');
@@ -258,7 +290,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     const y = same ? prevY : scrollMemo.get(key) ?? 0;
     if (y) window.scrollTo(0, Math.min(y, document.documentElement.scrollHeight));
     shownKey = key;
-    if (!viewing && !shoot) void saveSnap(`${me.id}:${current}`, el.outerHTML);
+    if (!viewing && !shoot) void saveSnap(`${me.id}:${current}`, snapHtml(el));
     // No signal: the screen is showing the last saved copy. Say so, with the time.
     offline.hidden = showingSavedSince === null;
     if (showingSavedSince !== null) {
@@ -304,7 +336,15 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   });
 
   redrawCurrent = () => { void draw(); };
-  await draw(undefined, link?.section);
+  await draw(undefined, link?.section ?? hashSection);
+  // A #/ link tapped while the app is open (a post, a pasted link): go there.
+  window.onhashchange = () => {
+    if (stale()) return;
+    const p = hashPath(window.location.hash);
+    const t = p && resolveHash(p, hashTabs(), me.role === 'owner');
+    takeHash();
+    if (t && has(t.tab)) ctx.go(applyTarget(t), t.section);
+  };
   // Every other screen's code loads in the background once this one is up (and is kept by the
   // service worker), so tab switches are instant and still work offline.
   const idle = (fn: () => void) => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));

@@ -1,0 +1,34 @@
+/* F24 launch polish (phone first). Loaded last (src/main.ts). Tokens only, no color values. */
+
+/* Sign-in, setup, claim and install cards: keep a margin on phones (they touched the edges). */
+#app:not(.wide) { padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)); }
+/* Setup and the install guide draw straight into the app frame (#app.wide): a centered card,
+   not edge to edge on phones and not 1280px wide on a laptop. */
+#app.wide > .card { max-width: 480px; margin: max(16px, env(safe-area-inset-top)) auto 24px; width: calc(100% - 24px); }
+
+/* A main button that can't be tapped yet reads as waiting, not as a faded red error. */
+.btn.primary:disabled { background: var(--surface); border-color: var(--border); color: var(--text3); opacity: 1; }
+
+/* Needs you: "Tomorrow" fits in its chip (it was cut to "Tomo..."). */
+.nrow { grid-template-columns: 84px minmax(0, 1fr) auto; }
+.nrow-chip { max-width: 84px; font-size: 12px; }
+
+/* Availability: 44px cells, the day column stays put while the hours scroll, a key, Save in reach. */
+.avail { overflow-x: auto; overscroll-behavior-x: contain; margin-inline: -4px; }
+.avail table { border-spacing: 2px; }
+.avail td button { width: 44px; height: 44px; }
+.avail th.tl { position: sticky; left: 0; z-index: 1; background: var(--bg); text-align: left; padding-right: 8px; font-size: 12px; }
+.av-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; color: var(--text2); margin: 4px 0 10px; }
+.av-sw { display: inline-block; width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); margin-right: -6px; vertical-align: middle; }
+.av-sw.free { background: color-mix(in srgb, var(--success) 26%, var(--bg)); border-color: var(--success); }
+.av-sw.busy { background: color-mix(in srgb, var(--danger) 22%, var(--bg)); border-color: var(--danger); }
+.av-save { position: sticky; bottom: calc(64px + 12px + env(safe-area-inset-bottom)); margin-top: 12px; z-index: 2; }
+@media (min-width: 900px) { .av-save { bottom: 16px; } }
+
+/* Chips used as filters (Resources "All") are full tap targets. */
+button.chip { min-width: 44px; min-height: 44px; }
+
+/* Home rows with two buttons (Offered to you: Accept + Decline): in a narrow column the title
+   broke mid-word ("heads hots"). The buttons drop under the text instead. */
+.hrow { flex-wrap: wrap; }
+.hrow .grow { flex: 1 1 11em; overflow-wrap: break-word; }

@@ -17,20 +17,23 @@ export async function availabilityScreen(me: Person, refresh: (msg?: string) => 
   });
 
   const table = h('table', {},
-    h('tr', {}, h('th', {}), ...HOURS.map((x) => h('th', {}, label(x)))),
+    h('tr', {}, h('th', { class: 'tl' }), ...HOURS.map((x) => h('th', { scope: 'col' }, label(x)))),
     ...days.map((day) => {
       const slots = { ...(saved[day] ?? {}) };
       return h('tr', {},
-        h('th', { class: 'tl' }, dayLong(day)),
+        h('th', { class: 'tl', scope: 'row' }, dayLong(day)),
         ...HOURS.map((x) => {
           const k = String(x);
-          const b = h('button', { type: 'button', class: slots[k] ?? '', 'aria-label': `${day} ${label(x)} ${slots[k] || 'not set'}` }) as HTMLButtonElement;
+          const name = `${dayLong(day)} ${label(x)}`;
+          const b = h('button', { type: 'button', class: slots[k] ?? '', 'aria-label': `${name}: ${slots[k] || 'not set'}` }) as HTMLButtonElement;
           b.onclick = () => {
             slots[k] = NEXT[slots[k] ?? ''];
             if (!slots[k]) delete slots[k];
             b.className = slots[k] ?? '';
+            b.setAttribute('aria-label', `${name}: ${slots[k] || 'not set'}`);
             draft[day] = { ...slots };
             save.disabled = false;
+            save.textContent = 'Save changes';
           };
           return h('td', {}, b);
         }));
@@ -44,8 +47,9 @@ export async function availabilityScreen(me: Person, refresh: (msg?: string) => 
 
   return h('div', {},
     h('h2', {}, 'Availability'),
-    h('p', { class: 'muted' }, 'Tap once for free, twice for busy, again to clear. Times are Central.'),
+    h('p', { class: 'muted' }, 'Tap once for free, twice for busy, again to clear. Times are Central. Swipe the grid for later hours.'),
+    h('p', { class: 'av-key', 'aria-hidden': 'true' }, h('span', { class: 'av-sw free' }), 'Free', h('span', { class: 'av-sw busy' }), 'Busy', h('span', { class: 'av-sw' }), 'Not set'),
     h('div', { class: 'avail section' }, table),
-    save,
+    h('div', { class: 'av-save' }, save),
   );
 }

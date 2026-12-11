@@ -176,10 +176,11 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   });
   const open = tickets.filter((t) => isOpenGroup(tickets, t, true));
   let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead);
-  if (grab.querySelector('.empty')) grab = emptyState('No shoots to grab right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
+  const none = !!grab.querySelector('.empty');
+  if (none) grab = emptyState('No shoots to grab right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
   return h('div', {},
     h('h3', { class: 'jobs-h' }, 'Your shoots'),
-    cards.length ? h('div', { class: 'list' }, ...cards) : h('p', { class: 'empty' }, 'No shoots on you.'),
+    cards.length ? h('div', { class: 'list' }, ...cards) : h('p', { class: 'empty' }, none ? 'No shoots on you yet.' : 'No shoots on you yet. Grab one below.'),
     h('h3', { class: 'jobs-h' }, 'Open to grab'), grab);
 }
 

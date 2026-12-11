@@ -22,6 +22,11 @@ interface State { lead: string; text: string; f: Record<string, string | boolean
 const blank = (): State => ({ lead: '', text: '', f: {}, picked: null, shown: false, savedId: null });
 let state = blank();
 
+/** Booking intake → "Make quote": start the form with these values (the shell then opens this tab). */
+export function prefillQuote(p: { lead: string; text: string; f: Record<string, string> }): void {
+  state = { ...blank(), lead: p.lead, text: p.text, f: p.f };
+}
+
 /** Today in Central (the engine uses it to pick the year for dates like 4/17). */
 const centralToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
 const usd = (n: number | null) => (n == null ? '' : '$' + commas(Number(n)));

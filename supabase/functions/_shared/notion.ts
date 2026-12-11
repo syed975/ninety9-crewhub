@@ -10,7 +10,7 @@ export const NOTION_VERSION = '2025-09-03';
 // Data source ids (the UUID in each collection:// URL).
 export const DS = {
   shoots: '31392f08-8a5b-41d2-856d-9ad3a2112a66',
-  bookingIntake: '43288d8c-1cdf-81ab-80ba-000b31c7a2ad', // read-only; only rows that became Shoots matter
+  bookingIntake: '43288d8c-1cdf-81ab-80ba-000b31c7a2ad', // read-only; mirrored into booking_intake (0025)
   clients: 'ef4cb0bd-12a0-4c54-8eb1-35bac1dacce7', // NAMES ONLY
   inbox: '43288d8c-1cdf-81b8-bcd8-000b83fe6659',
 } as const;

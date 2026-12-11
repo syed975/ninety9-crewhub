@@ -165,6 +165,13 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 - First paint uses what the phone already has (saved module list, a read-only snapshot of the screen from last time, or skeleton rows), then fresh data replaces it. Snapshots live in the same IndexedDB store as the offline reads and are cleared on sign-out.
 - Screens add `id="sec-<name>"` to sections that links and "Needs you" rows jump to.
 
+## Time and pay (0022)
+
+- **Clock in / out** (Hours, and on a shoot you hold on its day). The start time is stored in `time_clock`, so the timer keeps going if the app closes. One running clock per person. Clock out adds a **pending** hours entry rounded to the nearest 15 minutes (under 8 minutes logs nothing), with the clock times in the note. Crew only write clocks through `clock_in()`, `clock_out()`, `clock_cancel()`.
+- **Timesheet** (Hours): Mon–Sun with status chips and estimated pay from `my_week()`, plus pay statements from `my_pay_statements()`. Both return only the caller's rows. Rate: `pay_rates`, else `pay_settings.default_rate`, else $25 (`pay_rate_on()`, server only).
+- **Payroll** tab (owner; partner read only with `partner_money`): add a period, close it (approved hours up to the end date that aren't in a period yet become `pay_lines` per person and rate, rates locked), export CSV, mark paid for everyone or one person (lines and hours flip to paid; one `pay` notification per person with dates and hours, no dollars). A closed period with nothing paid can be reopened. Hours in a closed period can't be changed outside Payroll (`PERIOD_LOCKED`).
+- Money rules: `pay_periods` and `pay_lines` are owner-only, partner with `partner_money`, crew never (they use the two functions above). Command shows "pay period ready to close" when a period has ended with approved hours not yet in a period.
+
 ## How to add a module
 
 A module is one tab. Adding one = one screen file + one registry line + one migration row.

@@ -17,6 +17,7 @@ export const KINDS: { kind: string; label: string; slack: boolean }[] = [
   { kind: 'reply', label: 'Replies to your requests', slack: true },
   { kind: 'edit', label: 'Edit status changes', slack: true },
   { kind: 'hours', label: 'Hours approved or paid', slack: false },
+  { kind: 'pay', label: 'Pay sent', slack: false },
 ];
 
 /** Your notifications, newest first. null when it failed and nothing was saved on this phone. */

@@ -47,6 +47,10 @@ const READ_ONLY_RPCS = {
   who_is_free: { on_day: new Date().toISOString().slice(0, 10) },
   my_offers: {},
   shoot_page: { shoot: '00000000-0000-0000-0000-000000000000' },
+  // 0022 time and pay: own rows only (or 0 / nothing when not signed in)
+  my_week: { week_start: '2001-01-01' },
+  my_pay_statements: {},
+  payroll_ready_count: {},
 };
 
 // ---------- scanner ----------

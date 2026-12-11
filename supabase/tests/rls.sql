@@ -1447,6 +1447,420 @@ begin
   end;
 end $$;
 
+-- 22. Time and pay (0022): clock in/out, weekly timesheet, pay periods and pay lines.
+-- Test rows by fixed id; the period is in 2001 so no real hours fall in it.
+reset role;
+update public.settings set partner_money = false where id = 1;
+update public.pay_settings set default_rate = null where id = 1;
+insert into public.tickets (id, group_id, client_id, part, title, day, status, person_id) values
+  ('00000000-0000-0000-0000-0000000022f1', '00000000-0000-0000-0000-0000000022a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'A clock job', public.central_today(), 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000000022f2', '00000000-0000-0000-0000-0000000022a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'B clock job', public.central_today(), 'grabbed', '00000000-0000-0000-0000-0000000000c2');
+-- B has a running clock (A must not see it).
+insert into public.time_clock (id, person_id, ticket_id, started_at) values
+  ('00000000-0000-0000-0000-0000000022c2', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000022f2', now() - interval '1 hour');
+-- Hours in the 2001 test period: A 3h approved at $25, A 2h pending, B 4h approved at $30,
+-- A 1h approved with no locked rate (falls back to $25: no pay_rates row in 2001, no default).
+insert into public.hours (id, person_id, date, hours) values
+  ('00000000-0000-0000-0000-0000000022e1', '00000000-0000-0000-0000-0000000000c1', '2001-01-02', 3),
+  ('00000000-0000-0000-0000-0000000022e2', '00000000-0000-0000-0000-0000000000c1', '2001-01-03', 2),
+  ('00000000-0000-0000-0000-0000000022e3', '00000000-0000-0000-0000-0000000000c2', '2001-01-04', 4),
+  ('00000000-0000-0000-0000-0000000022e4', '00000000-0000-0000-0000-0000000000c1', '2001-01-05', 1),
+  ('00000000-0000-0000-0000-0000000022e6', '00000000-0000-0000-0000-0000000000c1', '2001-01-06', 5);
+-- e6 is "needs footage": not approved, so closing must leave it out.
+insert into public.hours_pay (hours_id, status, rate_at_time) values
+  ('00000000-0000-0000-0000-0000000022e6', 'footage', 25),
+  ('00000000-0000-0000-0000-0000000022e1', 'approved', 25),
+  ('00000000-0000-0000-0000-0000000022e3', 'approved', 30),
+  ('00000000-0000-0000-0000-0000000022e4', 'approved', null);
+
+-- 22a. Crew A: no one else's clock, no direct clock writes, clock only own tickets, one at a time.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.time_clock where person_id <> public.my_person_id()) then
+    raise exception 'FAIL: crew reads another person''s time_clock'; end if;
+  begin
+    insert into public.time_clock (person_id) values ('00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: crew inserted into time_clock directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.clock_in('00000000-0000-0000-0000-0000000022f2', null);
+    raise exception 'FAIL: crew clocked in on someone else''s ticket';
+  exception when raise_exception then
+    if sqlerrm not like 'NOT_YOURS%' then raise; end if;
+  end;
+  begin
+    perform public.clock_out(null);
+    raise exception 'FAIL: clock_out worked with no open clock';
+  exception when raise_exception then
+    if sqlerrm not like 'NOT_CLOCKED_IN%' then raise; end if;
+  end;
+  perform public.clock_in('00000000-0000-0000-0000-0000000022f1', 'Setup');
+  begin
+    perform public.clock_in(null, null);
+    raise exception 'FAIL: crew opened two clocks';
+  exception when raise_exception then
+    if sqlerrm not like 'ALREADY_CLOCKED_IN%' then raise; end if;
+  end;
+  if (select count(*) from public.time_clock where person_id = public.my_person_id() and ended_at is null) <> 1 then
+    raise exception 'FAIL: crew cannot read own running clock'; end if;
+  begin
+    update public.time_clock set started_at = now() - interval '10 hours' where person_id = public.my_person_id();
+    raise exception 'FAIL: crew changed their clock start';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.time_clock where person_id = public.my_person_id();
+    raise exception 'FAIL: crew deleted a clock row directly';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+-- Two hours and 5 minutes pass (moved back as the test runner, not as crew).
+reset role;
+update public.time_clock set started_at = now() - interval '125 minutes'
+ where person_id = '00000000-0000-0000-0000-0000000000c1' and ended_at is null;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+create temp table if not exists _clock_out (hid uuid);
+grant all on _clock_out to authenticated;
+do $$
+declare hid uuid; r record;
+begin
+  hid := public.clock_out('Ceremony');
+  if hid is null then raise exception 'FAIL: clock_out logged nothing for 2h05m'; end if;
+  insert into _clock_out values (hid);
+  select * into r from public.hours where id = hid;
+  if r.hours <> 2 or r.person_id <> public.my_person_id() or r.ticket_id <> '00000000-0000-0000-0000-0000000022f1' then
+    raise exception 'FAIL: clock_out hours row wrong (% h, ticket %)', r.hours, r.ticket_id; end if;
+  if r.date <> (select (started_at at time zone 'America/Chicago')::date from public.time_clock where hours_id = hid) then
+    raise exception 'FAIL: clock_out dated the hours on the wrong day'; end if;
+  if (select status from public.my_week(r.date - ((extract(isodow from r.date)::int) - 1)) where id = hid) <> 'pending' then
+    raise exception 'FAIL: clock_out hours are not pending'; end if;
+  if exists (select 1 from public.time_clock where person_id = public.my_person_id() and ended_at is null) then
+    raise exception 'FAIL: clock still running after clock_out'; end if;
+  -- A clock tapped by mistake can be thrown away; it logs nothing.
+  perform public.clock_in(null, null);
+  perform public.clock_cancel();
+  if exists (select 1 from public.time_clock where person_id = public.my_person_id() and ended_at is null) then
+    raise exception 'FAIL: clock_cancel left a clock running'; end if;
+  -- A clock under 8 minutes rounds to 0 and adds no hours.
+  perform public.clock_in(null, null);
+  if public.clock_out(null) is not null then raise exception 'FAIL: a 0-minute clock logged hours'; end if;
+  -- my_week: own rows only, with status and estimated pay.
+  if exists (select 1 from public.my_week('2001-01-01') w
+              where w.id in ('00000000-0000-0000-0000-0000000022e3')) then
+    raise exception 'FAIL: my_week returned someone else''s hours'; end if;
+  if (select count(*) from public.my_week('2001-01-01')) <> 4 then raise exception 'FAIL: my_week did not return my 4 test rows'; end if;
+  if (select est_pay from public.my_week('2001-01-01') where id = '00000000-0000-0000-0000-0000000022e1') <> 75 then
+    raise exception 'FAIL: my_week estimated pay wrong'; end if;
+  if (select rate from public.my_week('2001-01-01') where id = '00000000-0000-0000-0000-0000000022e4') <> 25 then
+    raise exception 'FAIL: my_week did not fall back to the $25 default'; end if;
+  -- The month box uses the same rates as the timesheet: 3h + 2h + 1h + 5h, all at $25.
+  if (select est_pay from public.my_pay_summary('2001-01-01')) <> 275
+     or (select est_pay from public.my_pay_summary('2001-01-01'))
+        <> (select sum(w.est_pay) from (select * from public.my_week('2001-01-01')) w) then
+    raise exception 'FAIL: my_pay_summary and my_week disagree on estimated pay'; end if;
+  if (select rate from public.my_pay_summary('2001-01-01')) is null then
+    raise exception 'FAIL: my_pay_summary has no rate fallback'; end if;
+end $$;
+reset role;
+do $$
+begin
+  -- The clock-out entry has no hours_pay row (pending) and crew can't approve it.
+  if exists (select 1 from public.hours_pay where hours_id = (select hid from _clock_out)) then
+    raise exception 'FAIL: clock_out created a pay status row'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    insert into public.hours_pay (hours_id, status) select hid, 'approved' from _clock_out;
+    raise exception 'FAIL: crew approved their own clock-out hours';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22b. Crew A and pay money: no pay_periods, no pay_lines, no payroll writes or functions.
+do $$
+begin
+  if (select count(*) from public.pay_periods) <> 0 then raise exception 'FAIL: crew reads pay_periods'; end if;
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: crew reads pay_lines'; end if;
+  if (select count(*) from public.pay_period_preview('00000000-0000-0000-0000-0000000022b1')) <> 0 then
+    raise exception 'FAIL: crew reads a pay period preview'; end if;
+  if public.payroll_ready_count() <> 0 then raise exception 'FAIL: crew gets the payroll ready count'; end if;
+  begin
+    insert into public.pay_periods (start_date, end_date) values ('2001-02-01', '2001-02-07');
+    raise exception 'FAIL: crew made a pay period';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.pay_lines (period_id, person_id, hours, rate, amount)
+    values (gen_random_uuid(), public.my_person_id(), 100, 100, 10000);
+    raise exception 'FAIL: crew inserted a pay line';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.pay_rate_on(public.my_person_id(), current_date);
+    raise exception 'FAIL: crew can call pay_rate_on';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22c. Owner: makes the period, overlap refused, sees it ready, closes it.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare n int;
+begin
+  insert into public.pay_periods (id, start_date, end_date, note) values ('00000000-0000-0000-0000-0000000022b1', '2001-01-01', '2001-01-07', 'RLS week');
+  begin
+    insert into public.pay_periods (start_date, end_date) values ('2001-01-05', '2001-01-10');
+    raise exception 'FAIL: overlapping pay period allowed';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_OVERLAP%' then raise; end if;
+  end;
+  begin
+    insert into public.pay_periods (start_date, end_date, status) values ('2001-03-01', '2001-03-07', 'paid');
+    raise exception 'FAIL: owner made a period that starts as paid';
+  exception when insufficient_privilege then null;
+  end;
+  if public.payroll_ready_count() < 1 then raise exception 'FAIL: ended period with approved hours not ready to close'; end if;
+  if (select approved_hours from public.pay_period_preview('00000000-0000-0000-0000-0000000022b1')
+       where person_id = '00000000-0000-0000-0000-0000000000c1') <> 4 then raise exception 'FAIL: preview approved hours wrong'; end if;
+  if (select pending_hours from public.pay_period_preview('00000000-0000-0000-0000-0000000022b1')
+       where person_id = '00000000-0000-0000-0000-0000000000c1') <> 7 then raise exception 'FAIL: preview waiting hours wrong (2 pending + 5 needs footage)'; end if;
+  begin
+    perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', null);
+    raise exception 'FAIL: marked an open period paid';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_OPEN%' then raise; end if;
+  end;
+  n := public.close_pay_period('00000000-0000-0000-0000-0000000022b1');
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') <> 'closed' then
+    raise exception 'FAIL: period not closed'; end if;
+  if (select sum(amount) from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b1'
+       and person_id = '00000000-0000-0000-0000-0000000000c1') <> 100 then raise exception 'FAIL: crew A pay line total wrong (expected 3h x 25 + 1h x 25)'; end if;
+  if (select amount from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b1'
+       and person_id = '00000000-0000-0000-0000-0000000000c2') <> 120 then raise exception 'FAIL: crew B pay line wrong'; end if;
+  if exists (select 1 from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e2') then
+    raise exception 'FAIL: pending hours went into the period'; end if;
+  if (select period_id from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e6') is not null then
+    raise exception 'FAIL: needs-footage hours went into the period'; end if;
+  if (select rate_at_time from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e4') <> 25 then
+    raise exception 'FAIL: closing did not lock the rate'; end if;
+  -- Closed: status can't be set by hand, hours in it are frozen outside Payroll.
+  begin
+    update public.pay_periods set status = 'paid' where id = '00000000-0000-0000-0000-0000000022b1';
+    raise exception 'FAIL: owner set a period status by hand';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.hours_pay set status = 'pending' where hours_id = '00000000-0000-0000-0000-0000000022e1';
+    raise exception 'FAIL: hours in a closed period changed outside Payroll';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_LOCKED%' then raise; end if;
+  end;
+  begin
+    delete from public.hours where id = '00000000-0000-0000-0000-0000000022e3';
+    raise exception 'FAIL: hours in a closed period deleted';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_LOCKED%' then raise; end if;
+  end;
+  begin
+    perform public.close_pay_period('00000000-0000-0000-0000-0000000022b1');
+    raise exception 'FAIL: closed a period twice';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_NOT_OPEN%' then raise; end if;
+  end;
+end $$;
+
+-- 22d. Partner without partner_money: no periods, no lines, no preview, no payroll actions.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: partner reads pay_lines with partner_money off'; end if;
+  if (select count(*) from public.pay_periods) <> 0 then raise exception 'FAIL: partner reads pay_periods with partner_money off'; end if;
+  if public.payroll_ready_count() <> 0 then raise exception 'FAIL: partner gets the payroll ready count'; end if;
+  if (select count(*) from public.time_clock where id = '00000000-0000-0000-0000-0000000022c2') <> 1 then
+    raise exception 'FAIL: partner cannot read crew clocks'; end if;
+  begin
+    perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', null);
+    raise exception 'FAIL: partner marked pay paid';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22e. Crew statements: own rows only (A sees $100 unpaid, never B's $120).
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select amount from public.my_pay_statements() where period_id = '00000000-0000-0000-0000-0000000022b1') <> 100 then
+    raise exception 'FAIL: crew A statement wrong'; end if;
+  if (select count(*) from public.my_pay_statements() where amount = 120) <> 0 then
+    raise exception 'FAIL: crew A sees crew B''s statement'; end if;
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: crew reads pay_lines after close'; end if;
+  begin
+    perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', public.my_person_id());
+    raise exception 'FAIL: crew marked their own pay paid';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.reopen_pay_period('00000000-0000-0000-0000-0000000022b1');
+    raise exception 'FAIL: crew reopened a period';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22f. Owner pays A only, then everyone. Lines and hours flip to paid; then the period.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', '00000000-0000-0000-0000-0000000000c1');
+  if (select status from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e1') <> 'paid' then
+    raise exception 'FAIL: paying A did not flip A''s hours'; end if;
+  if (select status from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e3') <> 'approved' then
+    raise exception 'FAIL: paying A flipped B''s hours'; end if;
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') <> 'closed' then
+    raise exception 'FAIL: period paid while B is unpaid'; end if;
+end $$;
+-- Notifications are read by their own person only, so check them as the test runner.
+reset role;
+do $$
+begin
+  -- 0021 notifications: A gets one 'pay' note (dates + hours, no dollars), no per-entry 'Hours paid'; B nothing yet.
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+       and kind = 'pay' and ref = 'pay:00000000-0000-0000-0000-0000000022b1') <> 1 then
+    raise exception 'FAIL: paying A did not send one pay notification'; end if;
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+              and kind = 'pay' and (body like '%$%' or title like '%$%' or body not like '%4h')) then
+    raise exception 'FAIL: pay notification has dollars or the wrong hours'; end if;
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+              and kind = 'hours' and title = 'Hours paid') then
+    raise exception 'FAIL: payroll also sent per-entry Hours paid notifications'; end if;
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c2' and kind = 'pay') then
+    raise exception 'FAIL: B got a pay notification before being paid'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    perform public.reopen_pay_period('00000000-0000-0000-0000-0000000022b1');
+    raise exception 'FAIL: reopened a period with paid lines';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_PAID%' then raise; end if;
+  end;
+  perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', null);
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') <> 'paid' then
+    raise exception 'FAIL: period not paid after paying everyone'; end if;
+  if (select status from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e3') <> 'paid' then
+    raise exception 'FAIL: paying the period did not flip B''s hours'; end if;
+  begin
+    delete from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1';
+    if exists (select 1 from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') then null;
+    else raise exception 'FAIL: owner deleted a paid period'; end if;
+  end;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.notifications where kind = 'pay' and ref = 'pay:00000000-0000-0000-0000-0000000022b1') <> 2 then
+    raise exception 'FAIL: paying everyone should leave one pay notification each for A and B'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+
+-- 22g. Reopen: a closed, unpaid period goes back to open and its hours are free again.
+do $$
+begin
+  insert into public.hours (id, person_id, date, hours) values
+    ('00000000-0000-0000-0000-0000000022e5', '00000000-0000-0000-0000-0000000000c2', '2001-01-10', 2);
+end $$;
+reset role;
+insert into public.hours_pay (hours_id, status, rate_at_time) values ('00000000-0000-0000-0000-0000000022e5', 'approved', 30);
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  insert into public.pay_periods (id, start_date, end_date) values ('00000000-0000-0000-0000-0000000022b2', '2001-01-08', '2001-01-14');
+  perform public.close_pay_period('00000000-0000-0000-0000-0000000022b2');
+  perform public.reopen_pay_period('00000000-0000-0000-0000-0000000022b2');
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b2') <> 'open' then
+    raise exception 'FAIL: reopen did not open the period'; end if;
+  if exists (select 1 from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b2') then
+    raise exception 'FAIL: reopen left pay lines'; end if;
+  if (select period_id from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e5') is not null then
+    raise exception 'FAIL: reopen left hours in the period'; end if;
+end $$;
+
+-- 22h. Partner with partner_money reads lines (read only); crew B sees only B.
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b1') <> 2 then
+    raise exception 'FAIL: partner with partner_money cannot read pay lines'; end if;
+  begin
+    perform public.close_pay_period('00000000-0000-0000-0000-0000000022b2');
+    raise exception 'FAIL: partner closed a pay period';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.pay_periods (start_date, end_date) values ('2001-04-01', '2001-04-07');
+    raise exception 'FAIL: partner made a pay period';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: crew reads pay_lines with partner_money on'; end if;
+  if (select count(*) from public.time_clock where person_id <> public.my_person_id()) <> 0 then
+    raise exception 'FAIL: crew B reads other clocks'; end if;
+  if (select amount from public.my_pay_statements() where period_id = '00000000-0000-0000-0000-0000000022b1') <> 120 then
+    raise exception 'FAIL: crew B statement wrong'; end if;
+  if (select count(*) from public.my_pay_statements() where period_id = '00000000-0000-0000-0000-0000000022b1') <> 1 then
+    raise exception 'FAIL: crew B sees more than their own statement'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.pay_lines limit 1;
+    raise exception 'FAIL: anon can read pay_lines';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.time_clock limit 1;
+    raise exception 'FAIL: anon can read time_clock';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.clock_in(null, null);
+    raise exception 'FAIL: anon can clock in';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

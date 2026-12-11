@@ -24,6 +24,7 @@ import { hubScreen } from '../screens/hub';
 import { inboxScreen } from '../screens/inbox';
 import { meScreen } from '../screens/me';
 import { payScreen } from '../screens/pay';
+import { payrollScreen } from '../screens/payroll';
 import { peopleScreen } from '../screens/people';
 import { quoteScreen } from '../screens/quote';
 import { settingsScreen } from '../screens/settings';
@@ -50,6 +51,8 @@ export const MODULES: Record<string, ModuleDef> = {
   people:   { label: 'People', roles: ['owner'], sort: 70, group: 'Team', noLiveRedraw: true, load: (c) => peopleScreen(c.me, c.refresh, c.openPerson) },
   // Partner sees Pay (read only) only when Zuhayr turns partner_money on. RLS enforces it anyway.
   pay:      { label: 'Pay', roles: LEADS, sort: 80, group: 'Admin', primary: { owner: 4 }, noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payScreen(c.me, c.refresh) },
+  // Payroll (0022): same rule as Pay. Pay periods and lines are owner-only in RLS (partner with partner_money).
+  payroll:  { label: 'Payroll', roles: LEADS, sort: 85, group: 'Admin', noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payrollScreen(c) },
   log:      { label: 'Log', roles: ['owner'], sort: 90, group: 'Admin', load: (c) => auditScreen(c.me) },
   settings: { label: 'Settings', roles: ['owner'], sort: 95, group: 'Admin', noLiveRedraw: true, load: (c) => settingsScreen(c) },
   inbox:    { label: 'Inbox', roles: ALL, sort: 98, group: 'You', load: (c) => inboxScreen(c) },

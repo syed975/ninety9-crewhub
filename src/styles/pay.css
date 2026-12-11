@@ -1,0 +1,45 @@
+/* Time and pay (0022): clock card, weekly timesheet, payroll periods. */
+.btn.big { min-height: 56px; font-size: 17px; }
+.btn.ghost { border-color: transparent; color: var(--muted); justify-self: center; }
+
+.clock { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 16px; display: grid; gap: 8px; }
+.clock.on { border-color: var(--accent); }
+.clock-head { display: flex; align-items: center; gap: 8px; font: 600 13px Inter, sans-serif; color: var(--accent); text-transform: uppercase; letter-spacing: .06em; }
+.clock-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .clock-dot { animation: none; } }
+.clock-time { font: 700 44px/1.05 'Inter Tight', Inter, sans-serif; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.clock-line { display: flex; align-items: center; gap: 10px; }
+.clock-line .clock-time { font-size: 24px; flex: 1; }
+.clock-line .btn { width: auto; }
+
+.week-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.week-nav .btn.small { min-height: 44px; min-width: 64px; }
+.sheet-days { display: grid; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.sheet-day { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.sheet-day:first-child { border-top: 0; }
+.sheet-day.today { box-shadow: inset 3px 0 0 var(--accent); }
+.sheet-day.none { padding-top: 8px; padding-bottom: 8px; }
+.sheet-day .grow { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.sheet-date { display: grid; width: 52px; flex: none; font-weight: 600; line-height: 1.25; }
+.sheet-date .meta { font-size: 12px; font-weight: 400; }
+.sheet-entry { display: grid; gap: 2px; }
+.sheet-top { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.sheet-top .btn.small { margin-left: auto; min-height: 36px; }
+.sheet-entry .meta { font-size: 13px; overflow-wrap: anywhere; }
+.sheet-total { width: 44px; text-align: right; flex: none; }
+
+.chip.st-pending, .chip.st-open { color: var(--warn); border-color: #5a4a1f; }
+.chip.st-footage { color: var(--err); border-color: #5a2a24; }
+.chip.st-approved { color: var(--text); border-color: #3a3a40; }
+.chip.st-paid { color: var(--ok); border-color: #1f4a35; }
+.chip { white-space: nowrap; }
+
+.period .actions .btn.small { min-height: 44px; }
+.pay-table { display: grid; border-top: 1px solid var(--line); }
+.pay-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.pay-row .grow { flex: 1; min-width: 0; }
+.pay-row .meta { font-size: 13px; }
+.pay-row .btn.small { min-height: 44px; }
+.pay-total { padding-top: 6px; }
+.meta.warn { color: var(--warn); font-size: 13px; }

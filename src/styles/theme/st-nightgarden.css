@@ -1,0 +1,58 @@
+/* Night garden (nightgarden). Same settings as the Command Center style "nightgarden". Loaded when picked. */
+@import './fonts/work.css';
+@import './fonts/fraunces.css';
+@import './fonts/jbm.css';
+:root.st-nightgarden {
+  --g: #9fd39a;
+  --g2: #7bb877;
+  --g3: #2f4a35;
+  --gd: #0f1a13;
+  --ln: #1f3326;
+  --tx: #eef3ea;
+  --mu: #8fa594;
+  --rgb: 159 211 154;
+  --hx-bg: #07100b;
+  --hx-img: radial-gradient(ellipse 70% 45% at 15% 0%, rgba(80,140,90,.22), transparent 70%), radial-gradient(ellipse 50% 40% at 100% 100%, rgba(200,170,90,.10), transparent 70%);
+  --hx-img-size: auto;
+  --hx-scan: none;
+  --hx-pbg: #0c1610;
+  --hx-pb: 1px solid #1f3326;
+  --hx-rad: 22px;
+  --hx-rad2: 14px;
+  --hx-navclip: none;
+  --hx-navrad: 14px;
+  --hx-br: none;
+  --hx-pshadow: none;
+  --hx-pshadow-hover: none;
+  --hx-tglow: none;
+  --hx-nglow: none;
+  --hx-dglow: none;
+  --hx-arcglow: none;
+  --f-ui: 'Work Sans', sans-serif;
+  --f-head: 'Fraunces', serif;
+  --f-num: 'Fraunces', serif;
+  --f-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --hx-hpre: '❦ ';
+  --hx-navclip: none;
+  --hx-navrad: 999px;
+  --hx-ticks: 0;
+  --hx-navbg: #0c1610;
+}
+:root.st-nightgarden .hx-brand { animation: none; text-shadow: none; }
+:root.st-nightgarden .btn.primary { box-shadow: none; }
+:root.st-nightgarden :is(.need, .hx-al, .toast) { box-shadow: none; }
+:root.st-nightgarden :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { font-size: clamp(24px, 6vw, 32px); }
+:root.st-nightgarden .hx-brand { font-style: italic; font-weight: 600; letter-spacing: .02em; color: #eef3ea; }
+:root.st-nightgarden .hx-brand span { color: #9fd39a; opacity: 1; }
+:root.st-nightgarden :is(.main h2, .hx-h) { font-style: italic; letter-spacing: .02em; font-size: 21px; font-weight: 500; }
+:root.st-nightgarden :is(.main h2, .hx-h)::before { color: #d9c07a; }
+:root.st-nightgarden :is(h3, .hx-l, .stat span, .fold > summary) { text-transform: none; letter-spacing: .03em; font-size: 14px; color: #a9bfae; }
+:root.st-nightgarden :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { font-weight: 600; color: #eef3ea; }
+:root.st-nightgarden :is(.side .nav-item, .sheet .nav-item, .tabs button, button.chip) { border-color: #1f3326; color: #cfe0d2; text-transform: none; letter-spacing: .02em; }
+:root.st-nightgarden :is(.side .nav-item:hover, .sheet .nav-item:hover, .side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"], .tabs button[aria-selected="true"], button.chip:hover) { background: #9fd39a; color: #07100b; }
+:root.st-nightgarden :is(.side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"], .side .nav-item:hover, .sheet .nav-item:hover) .ico { color: #07100b; }
+:root.st-nightgarden :is(.btn, .tabs button) { border-radius: 999px; text-transform: none; letter-spacing: .02em; }
+:root.st-nightgarden .btn.primary { background: #9fd39a; border-color: #9fd39a; color: #07100b; }
+:root.st-nightgarden :is(.need, .hx-al) { border-radius: 999px; border-color: #d9c07a; background: rgba(217,192,122,.08); }
+:root.st-nightgarden :is(.need-n, .hx-al b) { color: #d9c07a; }
+:root.st-nightgarden :is(.sync.ok, .hx-dot) { background: #9fd39a; }

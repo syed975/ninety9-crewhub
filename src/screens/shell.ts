@@ -116,8 +116,12 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     bell.setAttribute('aria-label', n ? `Inbox, ${n} unread` : 'Inbox');
     bell.replaceChildren(icon('bell'), ...(n ? [badge(n)!] : []));
   };
-  const top = h('header', { class: 'topbar' }, title,
+  const syncText = h('span', { class: 'sync-t', 'aria-hidden': 'true' });
+  // Brand line over the screen title, like the Command Center's "NINETY9 // COMMAND".
+  const top = h('header', { class: 'topbar' },
+    h('div', { class: 'tb-l' }, h('p', { class: 'tb-brand', 'aria-hidden': 'true' }, 'NINETY9', h('span', {}, ' // CREWHUB')), title),
     h('div', { class: 'top-right' },
+      syncText,
       me.role === 'owner' ? h('button', { type: 'button', class: 'sync-btn', 'aria-label': 'Sync status', onclick: (() => ctx.go('dash', 'sync')) as EventListener }, syncDot) : syncDot,
       bell,
       h('button', { type: 'button', class: 'avatar', 'aria-label': 'Me', onclick: (() => ctx.go('me')) as EventListener }, initial)));
@@ -155,7 +159,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 
     const group = (name: string, list: Tab[]) => h('div', { class: 'nav-group' }, h('h2', {}, name), ...list.map(item));
     side.replaceChildren(
-      h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, 'CrewHub')),
+      h('div', { class: 'brand hx-brand' }, 'NINETY9', h('span', {}, ' // CREWHUB')),
       h('div', { class: 'nav-group' }, ...nav.bar.map(item)),
       ...nav.more.map((g) => group(g.group, g.tabs)));
     sheet.replaceChildren(h('div', { class: 'sheet-body' },
@@ -195,6 +199,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     syncDot.setAttribute('class', 'sync ' + cls);
     syncDot.setAttribute('aria-label', text);
     syncDot.setAttribute('title', text);
+    syncText.textContent = text;
   }
 
   // ------------------------------------------------------------ toast

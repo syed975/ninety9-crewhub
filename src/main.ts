@@ -13,6 +13,12 @@ import { registerServiceWorker } from './lib/push';
 import { peek } from './lib/offline';
 import { h } from './lib/dom';
 import type { Person } from './lib/auth';
+import { bootTheme, syncTheme } from './lib/theme';
+// The look goes last so it sits on top of app.css and every screen's CSS.
+import './styles/theme/index.css';
+
+// This phone's last look, before anything is drawn.
+bootTheme();
 
 const app = document.getElementById('app')!;
 
@@ -35,6 +41,7 @@ function openApp(me: Person): void {
   app.classList.add('wide');
   app.removeAttribute('aria-live'); // the app has its own status messages (toast, offline line)
   void shell(me, app);
+  void syncTheme(me.id); // their saved look (other devices) or the team default
 }
 
 async function render(): Promise<void> {

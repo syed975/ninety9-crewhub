@@ -39,6 +39,9 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   const pending = lines.filter((l) => l.status === 'pending');
   const pendingHours = pending.reduce((a, l) => a + l.hours, 0);
   const owed = lines.filter((l) => l.status === 'approved').reduce((sum, l) => sum + l.hours * (l.rate_at_time ?? rateOn(allRates, l.person_id, l.date) ?? 0), 0);
+  // Gauge rings: approved vs waiting hours, open vs all current tickets, due-soon vs all edits.
+  const approvedHours = lines.filter((l) => l.status === 'approved').reduce((a, l) => a + l.hours, 0);
+  const live = real.filter((t) => t.is_current !== false && (t.status === 'open' || t.status === 'grabbed')).length;
   const due = edits.filter((e) => e.due && e.due <= t7);
   const late = due.filter((e) => e.due! < t0);
   const first = (id: string | null) => crew.find((c) => c.id === id)?.name.split(' ')[0] ?? null;
@@ -90,10 +93,10 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   // Numbers (owner only: pay owed is money; RLS returns nothing to anyone else anyway).
   root.append(h('section', { class: 'section', id: 'sec-numbers' }, h('h3', {}, 'Numbers'),
     h('div', { class: 'stats' },
-      stat(money(owed), 'pay owed (approved, not paid)'),
-      stat(`${pendingHours}h`, `waiting for approval`),
-      stat(String(open.length), plural(open.length, 'open ticket')),
-      stat(String(due.length), `edits due in 7 days${late.length ? `, ${late.length} late` : ''}`)),
+      gauge(money(owed), 'pay owed (approved, not paid)', approvedHours / (approvedHours + pendingHours)),
+      gauge(`${pendingHours}h`, `waiting for approval`, pendingHours / (approvedHours + pendingHours)),
+      gauge(String(open.length), plural(open.length, 'open ticket'), open.length / live),
+      gauge(String(due.length), `edits due in 7 days${late.length ? `, ${late.length} late` : ''}`, due.length / edits.length)),
     h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.go('pay')) as EventListener }, 'Open Pay')));
 
   if (due.length) {
@@ -151,7 +154,11 @@ function fold(id: string, label: string, ...body: (Node | null)[]): HTMLElement 
 // "Sat 12"
 const dayLabel = (d: string) => { const x = new Date(d + 'T12:00:00'); return x.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + x.getDate(); };
 
-const stat = (big: string, label: string) => h('div', { class: 'stat' }, h('b', {}, big), h('span', {}, label));
+// A key number in a gauge ring (CSS only: classes f0..f10 set how full it is, no inline style).
+const gauge = (big: string, label: string, frac: number) => {
+  const f = Number.isFinite(frac) ? Math.round(Math.min(1, Math.max(0, frac)) * 10) : 0;
+  return h('div', { class: 'stat gauge' }, h('i', { class: `ring f${f}`, 'aria-hidden': 'true' }), h('b', {}, big), h('span', {}, label));
+};
 function addDays(d: string, n: number): string { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); }
 
 // Owner ticket form. A shoot with editing posts two parts (shoot + edit) so crew can grab

@@ -2130,6 +2130,47 @@ begin
   end loop;
 end $$;
 
+
+-- 26. Look (0026): each person writes only their own style; the team default is owner-only
+-- to change and readable by anyone linked through team_style().
+reset role;
+update public.settings set ui_style = 'tokyo', ui_color = 'auto' where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare n int;
+begin
+  insert into public.profiles (person_id, ui_style, ui_color) values ('00000000-0000-0000-0000-0000000000c1', 'blackout', 'red')
+    on conflict (person_id) do update set ui_style = excluded.ui_style, ui_color = excluded.ui_color;
+  if (select ui_style from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c1') <> 'blackout' then
+    raise exception 'FAIL: crew cannot save their own style'; end if;
+  update public.profiles set ui_style = 'y2k' where person_id = '00000000-0000-0000-0000-0000000000c2';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed another person''s style'; end if;
+  update public.settings set ui_style = 'y2k' where id = 1;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed the team default style'; end if;
+  if (select ui_style from public.team_style()) is distinct from 'tokyo' then
+    raise exception 'FAIL: crew cannot read the team default style'; end if;
+  begin
+    update public.profiles set ui_style = 'Bad Value!' where person_id = '00000000-0000-0000-0000-0000000000c1';
+    raise exception 'FAIL: a style id with odd characters was saved';
+  exception when check_violation then null;
+  end;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform public.team_style();
+    raise exception 'FAIL: anon can read the team style';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

@@ -1,0 +1,56 @@
+/* Cognac lounge (cognac). Same settings as the Command Center style "cognac". Loaded when picked. */
+@import './fonts/franklin.css';
+@import './fonts/playfair.css';
+@import './fonts/courier.css';
+:root.st-cognac {
+  --g: #d08a4a;
+  --g2: #b8743a;
+  --g3: #5a3a24;
+  --gd: #1c130d;
+  --ln: #33241a;
+  --tx: #f3e6d6;
+  --mu: #a8907a;
+  --rgb: 208 138 74;
+  --hx-bg: #0f0a07;
+  --hx-img: radial-gradient(ellipse 70% 50% at 50% -10%, rgba(208,138,74,.14), transparent 70%), repeating-linear-gradient(115deg, rgba(255,255,255,.012) 0 2px, transparent 2px 6px);
+  --hx-img-size: auto;
+  --hx-scan: none;
+  --hx-pbg: #17100b;
+  --hx-pb: 1px solid #33241a;
+  --hx-rad: 6px;
+  --hx-rad2: 4px;
+  --hx-navclip: none;
+  --hx-navrad: 4px;
+  --hx-br: none;
+  --hx-pshadow: none;
+  --hx-pshadow-hover: none;
+  --hx-tglow: none;
+  --hx-nglow: none;
+  --hx-dglow: none;
+  --hx-arcglow: none;
+  --f-ui: 'Libre Franklin', sans-serif;
+  --f-head: 'Playfair Display', serif;
+  --f-num: 'Playfair Display', serif;
+  --f-mono: 'Courier Prime', ui-monospace, monospace;
+  --hx-hpre: '';
+  --hx-ticks: 0;
+}
+:root.st-cognac .hx-brand { animation: none; text-shadow: none; }
+:root.st-cognac .btn.primary { box-shadow: none; }
+:root.st-cognac :is(.need, .hx-al, .toast) { box-shadow: none; }
+:root.st-cognac :is(.side .nav-item, .sheet .nav-item) { border: 0; clip-path: none; border-bottom: 1px solid transparent; background: none; }
+:root.st-cognac :is(.side .nav-item:hover, .sheet .nav-item:hover, .side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"]) { background: none; border-bottom-color: var(--g); }
+:root.st-cognac :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { font-size: clamp(24px, 6vw, 32px); }
+:root.st-cognac :is(.card, .job, .stat, .clock, .facts, .offer, .member, .sheet-days, .hx-p, .command > .section:not(.needs)) { outline: 1px dashed rgba(208,138,74,.28); outline-offset: -6px; }
+:root.st-cognac .hx-brand { font-weight: 700; letter-spacing: .08em; color: #f3e6d6; }
+:root.st-cognac .hx-brand span { color: #d08a4a; opacity: 1; font-style: italic; }
+:root.st-cognac :is(.main h2, .hx-h) { letter-spacing: .06em; font-size: 21px; color: #f3e6d6; }
+:root.st-cognac :is(.main h2, .hx-h)::before { content: ''; width: 22px; height: 1px; background: #d08a4a; }
+:root.st-cognac :is(h3, .hx-l, .stat span, .fold > summary) { color: #c9a27c; }
+:root.st-cognac :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { color: #f6d9b4; font-weight: 700; }
+:root.st-cognac :is(.side .nav-item, .sheet .nav-item, .tabs button, button.chip) { color: #c9b29a; }
+:root.st-cognac :is(.side .nav-item:hover, .sheet .nav-item:hover, .side .nav-item[aria-current="page"], .sheet .nav-item[aria-current="page"], .tabs button[aria-selected="true"], button.chip:hover) { color: #d08a4a; }
+:root.st-cognac :is(.btn, .tabs button) { border-color: #5a3a24; }
+:root.st-cognac .btn.primary { background: #d08a4a; border-color: #d08a4a; color: #1c130d; }
+:root.st-cognac :is(.need, .hx-al) { border-color: #d08a4a; background: rgba(208,138,74,.08); }
+:root.st-cognac :is(.sync.ok, .hx-dot) { background: #d08a4a; }

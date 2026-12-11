@@ -1,0 +1,23 @@
+/* Code rain (coderain). Same settings as the Command Center style "coderain". Loaded when picked. */
+@import './fonts/vt323.css';
+:root.st-coderain {
+  --g: #33ff77;
+  --g2: #1a9e47;
+  --g3: #0d5c26;
+  --gd: #021a08;
+  --ln: #0a3a18;
+  --tx: #c8ffd8;
+  --mu: #1a9e47;
+  --rgb: 51 255 119;
+  --hx-bg: #010a03;
+  --hx-img: none;
+  --f-head: 'VT323', ui-monospace, monospace;
+  --f-num: 'VT323', ui-monospace, monospace;
+  --hx-hpre: '$ ';
+}
+:root.st-coderain :is(h3, .hx-l, .stat span, .fold > summary) { font-size: 16px; letter-spacing: .1em; }
+:root.st-coderain :is(.main h2, .hx-h) { font-size: 22px; letter-spacing: .14em; }
+:root.st-coderain :is(.stat b, .need-n, .clock-time, .qprice, .hx-big, .sheet-total) { font-size: clamp(30px, 7vw, 40px); }
+:root.st-coderain :is(.side .nav-item, .sheet .nav-item, .tabs button, button.chip) { font-size: 16px; }
+:root.st-coderain .nav-item { font-size: 13px; }
+:root.st-coderain .hx-brand { font-size: 24px; }

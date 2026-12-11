@@ -1,5 +1,5 @@
-/* Ninety9 look carried over from v1: dark, Inter Tight / Inter, one accent. */
-@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap');
+/* Layout and base rules. Colors, fonts and the HUD look come from styles/theme/ (loaded after
+   this file); the variables below are mapped to the theme there. */
 
 :root {
   --bg: #0e0e0f;

@@ -3,6 +3,7 @@
 // The Slack step only shows when Zuhayr has set the Slack invite link in Settings (0013).
 // Answers go to `profiles` (only you and the leads can read them).
 import { h, brandMark } from '../lib/dom';
+import { field } from './ui';
 import type { Person } from '../lib/auth';
 import { finishSetup, myProfile, saveProfile, type Profile } from '../lib/data';
 import { slackInviteLink } from '../lib/claims';
@@ -36,17 +37,27 @@ export async function setupScreen(me: Person, done: () => void): Promise<HTMLEle
     let collect: () => Partial<Profile> | null = () => ({});
 
     if (k === 'contact') {
-      const f = (key: keyof Profile, ph: string, type = 'text') =>
-        h('input', { type, placeholder: ph, 'aria-label': ph, value: String(p[key] ?? '') }) as HTMLInputElement;
-      const name = f('legal_name', 'Your name'), phone = f('phone', 'Phone', 'tel'), email = f('contact_email', 'Email', 'email');
-      const ecn = f('ec_name', 'Emergency contact name'), ecp = f('ec_phone', 'Emergency contact phone', 'tel');
-      body.append(h('h2', {}, 'Your contact info'), h('p', { class: 'muted' }, 'Only you and Zuhayr can see this.'), name, phone, email, ecn, ecp);
+      // Labels above, the right keyboard, and each error under its own field (F14).
+      const f = (key: keyof Profile, label: string, type = 'text', extra: Record<string, string> = {}) =>
+        field(label, h('input', { type, value: String(p[key] ?? ''), ...extra }) as HTMLInputElement);
+      const name = f('legal_name', 'Your name', 'text', { autocomplete: 'name', autocapitalize: 'words' });
+      const phone = f('phone', 'Phone', 'tel', { autocomplete: 'tel', inputmode: 'tel' });
+      const email = f('contact_email', 'Email', 'email', { autocomplete: 'email', inputmode: 'email', autocapitalize: 'off' });
+      const ecn = f('ec_name', 'Emergency contact name', 'text', { autocapitalize: 'words' });
+      const ecp = f('ec_phone', 'Emergency contact phone', 'tel', { inputmode: 'tel' });
+      body.append(h('h2', {}, 'Your contact info'), h('p', { class: 'muted' }, 'Only you and Zuhayr can see this.'),
+        h('div', { class: 'form' }, name.el, phone.el, email.el, ecn.el, ecp.el));
       collect = () => {
-        const v = { legal_name: name.value.trim(), phone: phone.value.trim(), contact_email: email.value.trim(), ec_name: ecn.value.trim(), ec_phone: ecp.value.trim() };
-        if (Object.values(v).some((x) => !x)) { err.textContent = 'Fill in every field.'; return null; }
-        if (!PHONE.test(v.phone) || !PHONE.test(v.ec_phone)) { err.textContent = 'Check the phone numbers (10 digits).'; return null; }
-        if (!EMAIL.test(v.contact_email)) { err.textContent = 'Check the email.'; return null; }
-        return v;
+        const all = [name, phone, email, ecn, ecp];
+        all.forEach((x) => x.error(null));
+        const val = (x: typeof name) => x.input.value.trim();
+        for (const x of all) if (!val(x)) x.error('Fill this in.');
+        if (val(phone) && !PHONE.test(val(phone))) phone.error('Use a 10-digit phone number.');
+        if (val(ecp) && !PHONE.test(val(ecp))) ecp.error('Use a 10-digit phone number.');
+        if (val(email) && !EMAIL.test(val(email))) email.error('Check the email.');
+        const bad = all.find((x) => x.input.getAttribute('aria-invalid') === 'true');
+        if (bad) { bad.input.focus(); return null; }
+        return { legal_name: val(name), phone: val(phone), contact_email: val(email), ec_name: val(ecn), ec_phone: val(ecp) };
       };
     }
     if (k === 'work') {

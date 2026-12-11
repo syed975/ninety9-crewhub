@@ -2,6 +2,7 @@
 // the same way v1 showed them. Grab buttons: "Grab shoot + edit", "Shoot only", "Edit only".
 import { h } from '../lib/dom';
 import { grabTicket, isOpenNow, type Ticket } from '../lib/data';
+import { dayLong } from '../lib/when';
 
 const PART_ORDER = { shoot: 0, edit: 1, design: 2 } as const;
 
@@ -14,7 +15,7 @@ export function partLabel(t: Ticket): string {
 export function when(t: Pick<Ticket, 'day' | 'due' | 'start_time' | 'end_time'>): string {
   const d = t.day || t.due;
   if (!d) return 'No date yet';
-  const nice = new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  const nice = dayLong(d);
   const time = t.start_time ? ` · ${t.start_time}${t.end_time ? '–' + t.end_time : ''}` : '';
   return (t.day ? '' : 'Due ') + nice + time;
 }
@@ -64,7 +65,7 @@ function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: st
   const msg = h('p', { class: 'msg' });
   const grab = (t: Ticket, withEdit: boolean, label: string) =>
     h('button', {
-      type: 'button', class: withEdit || j.parts.length === 1 ? 'btn primary' : 'btn',
+      type: 'button', class: 'btn', // outline: a list has no one main action (F14)
       onclick: (async (ev: Event) => {
         const btn = ev.currentTarget as HTMLButtonElement; // currentTarget is null after the await
         btn.disabled = true;

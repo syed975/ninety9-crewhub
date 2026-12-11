@@ -17,7 +17,10 @@ import { QUEUED } from '../lib/outbox';
 import { clockIn } from '../lib/pay';
 import { boardGotIt } from '../lib/notify';
 import { openShoot } from '../lib/shootlink';
-import { centralAt } from '../lib/when';
+import { centralAt, centralHour, countdown, day, dayLong, plusDays, todayCentral, weekday } from '../lib/when';
+import { fetchHome } from '../lib/home';
+import { ask } from '../lib/ask';
+import { undoable } from '../lib/undo';
 import type { Ctx } from '../modules/types';
 import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
@@ -32,17 +35,37 @@ export function folded(d: HomeData): string[] {
 // ---------------------------------------------------------------- small helpers
 
 const DAY_MS = 86400e3;
-const central = (ms: number, o: Intl.DateTimeFormatOptions) => new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', ...o });
-const addDays = (iso: string, n: number) => { const x = new Date(iso + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-const dayLabel = (iso: string, today: string) => iso === today ? 'Today' : iso === addDays(today, 1) ? 'Tomorrow'
-  : new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+// Dates come from the one Central-time formatter (src/lib/when.ts).
+const addDays = plusDays;
+const dayLabel = (iso: string, today: string) => day(iso, today);
 const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
 
+function laterBtn(label: string, run: (b: HTMLElement) => void): HTMLElement {
+  return h('button', { type: 'button', class: 'btn small', onclick: ((e: Event) => { const b = e.currentTarget as HTMLButtonElement; b.disabled = true; run(b); }) as EventListener }, label);
+}
 function tap(label: string, onclick: () => void, cls = 'btn small'): HTMLElement {
   return h('button', { type: 'button', class: cls, onclick: ((e: Event) => { (e.currentTarget as HTMLButtonElement).disabled = true; onclick(); }) as EventListener }, label);
 }
 function go(label: string, onclick: () => void, cls = 'btn small'): HTMLElement {
   return h('button', { type: 'button', class: cls, onclick: onclick as EventListener }, label);
+}
+/** A reversible tap on a row (accept, Got it): the row goes at once with "<msg> · Undo"; the
+ *  call goes out when the Undo window closes, then Home reloads quietly (src/lib/undo.ts). */
+export function later(ctx: Ctx, btn: HTMLElement, rowSel: string, msg: string, commit: () => Promise<string | null>): void {
+  const row = btn.closest<HTMLElement>(rowSel) ?? btn;
+  undoable(msg, {
+    apply: () => { row.hidden = true; },
+    revert: () => { row.hidden = false; (btn as HTMLButtonElement).disabled = false; },
+    commit,
+    after: (err) => { if (!err) void fetchHome(ctx.me.id).then(() => ctx.refresh()); },
+  });
+}
+/** Accept an offer: undoable. "This offer has run out" puts the row back with that message. */
+export const acceptOffer = (ctx: Ctx, btn: HTMLElement, rowSel: string, o: { offer_id: string; title: string }) =>
+  later(ctx, btn, rowSel, `It's yours: ${o.title}`, async () => { const [e, r] = await respondOffer(o.offer_id, true); return e ?? (r === 'accepted' ? null : 'This offer has run out.'); });
+/** Decline can't be undone (it goes back to Zuhayr to offer again): ask once. */
+export async function declineOffer(act: Act, o: { offer_id: string }): Promise<void> {
+  if (await ask('Decline this shoot?', 'Decline', 'It goes back to Zuhayr to offer to someone else.')) void act(async () => (await respondOffer(o.offer_id, false))[0], 'Declined.');
 }
 /** Open a shoot page, then scroll to one of its sections once it has drawn. */
 function openShootAt(ctx: Ctx, id: string, section?: string): void {
@@ -63,8 +86,7 @@ const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ b
 
 export function glance(d: HomeData | null, ctx: Ctx, offline: boolean): HTMLElement {
   const first = d?.first || ctx.me.name.split(' ')[0];
-  const now = Date.now();
-  const hour = Number(central(now, { hour: 'numeric', hour12: false }));
+  const hour = centralHour();
   const hi = hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
   const role = ctx.me.role === 'owner' ? 'Owner' : ctx.me.role === 'partner' ? 'Production' : null;
   const sync = !d ? h('span', { class: 'faint' }, 'Loading')
@@ -72,7 +94,7 @@ export function glance(d: HomeData | null, ctx: Ctx, offline: boolean): HTMLElem
       : h('span', { class: 'gl-sync ok' }, 'Synced');
   return h('div', { class: 'glance' },
     h('div', { class: 'gl-text' },
-      h('p', { class: 'gl-meta' }, central(now, { weekday: 'short', month: 'short', day: 'numeric' }), ' · ', sync, role ? ` · ${role}` : null),
+      h('p', { class: 'gl-meta' }, dayLong(todayCentral()), ' · ', sync, role ? ` · ${role}` : null),
       h('p', { class: 'gl-hi disp' }, `${hi}, `, h('span', { class: 'home-first' }, first))),
     h('button', { type: 'button', class: 'gl-av', 'aria-label': 'Me', onclick: (() => ctx.go('me')) as EventListener }, (first[0] || '?').toUpperCase()));
 }
@@ -86,13 +108,13 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
       h('p', { class: 'klbl hero-lbl' }, 'Next shoot'),
       h('p', { class: 'hero-big disp' }, 'No shoots booked.'),
       h('p', { class: 'muted' }, 'Grab a job and it shows here.'),
-      h('div', { class: 'actions mt8' }, go('See open jobs', () => scrollTo('sec-jobs'), 'btn')))];
+      h('div', { class: 'actions mt8' }, go('Grab a job', () => ctx.go('jobs'), 'btn')))];
   }
   const m = d.frame?.mine?.shoot_id === n.shoot_id ? d.frame.mine : null;
   const target = centralAt(n.day, n.call_time ?? n.start_time) ?? (n.starts_at ? Date.parse(n.starts_at) : null);
   const mins = target === null ? null : Math.round((target - Date.now()) / 60000);
   const live = mins !== null && mins > 0 && mins < 60;
-  const when = mins !== null && mins > 0 && mins < 12 * 60 ? `in ${mins < 60 ? mins + ' min' : Math.floor(mins / 60) + 'h' + (mins % 60 ? ' ' + (mins % 60) + 'm' : '')}` : dayLabel(n.day, d.today);
+  const when = mins !== null && mins > 0 && mins < 12 * 60 ? countdown(target, Date.now()) : dayLabel(n.day, d.today);
   const status = n.checked_in_at ? h('span', { class: 'chip ok' }, 'Checked in') : n.is_today ? h('span', { class: 'chip in' }, 'Today') : h('span', { class: 'chip ok' }, shootStatus('scheduled', true));
   const big = n.call_time ?? n.start_time ?? 'Time TBD';
   const sub = [n.place, m?.hours ? `${m.hours} hrs` : null, n.crew.length ? 'with ' + n.crew.join(', ') : 'just you so far'].filter(Boolean).join(' · ');
@@ -178,17 +200,17 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   for (const o of d.offers ?? []) {
     out.push({ rank: 2, chip: ['Offer', 'in'], title: o.title, detail: [o.day ? dayLabel(o.day, d.today) : null, o.start_time, `from ${o.offered_by ?? 'Zuhayr'}`].filter(Boolean).join(' · '),
       actions: [
-        tap('Accept', () => void act(async () => { const [e, r] = await respondOffer(o.offer_id, true); return e ?? (r === 'accepted' ? null : 'This offer has run out.'); }, `It's yours: ${o.title}`), 'btn small primary'),
-        tap('Decline', () => void act(async () => (await respondOffer(o.offer_id, false))[0], 'Declined.'))] });
+        laterBtn('Accept', (b) => acceptOffer(ctx, b, '.nrow', o)),
+        go('Decline', () => void declineOffer(act, o))] });
   }
   if (d.frame?.avail) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
   for (const p of d.posts?.list ?? []) {
     if (p.mine || p.got_it) continue;
-    out.push({ rank: 2.2, chip: ['Post', 'in'], title: p.body.split('\n')[0].slice(0, 70), detail: `From ${p.by}`, actions: [tap('Got it', () => void act(() => boardGotIt(p.id), 'Got it.'))] });
+    out.push({ rank: 2.2, chip: ['Post', 'in'], title: p.body.split('\n')[0].slice(0, 70), detail: `From ${p.by}`, actions: [laterBtn('Got it', (b) => later(ctx, b, '.nrow', 'Got it.', () => boardGotIt(p.id)))] });
   }
   const job = (d.jobs?.list ?? []).find((t) => !t.clash);
   if (job) out.push({ rank: 3, chip: ['New', 'in'], title: [job.title, job.day ? dayLabel(job.day, d.today).split(',')[0] : null, job.start_time].filter(Boolean).join(' · '),
-    detail: `Open job · ${job.part}${job.est_hours ? ' · ' + job.est_hours + 'h' : ''}`, actions: [tap('Grab', () => void act(() => grabTicket(job.ticket_id, false), `It's yours: ${job.title}`), 'btn small primary')] });
+    detail: `Open job · ${job.part}${job.est_hours ? ' · ' + job.est_hours + 'h' : ''}`, actions: [tap('Grab', () => void act(() => grabTicket(job.ticket_id, false), `It's yours: ${job.title}`))] });
   return out;
 }
 
@@ -214,7 +236,7 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   for (const e of d.creative?.list ?? []) {
     const late = !!e.due && e.due < d.today;
     if (e.status === 'In review') out.push({ rank: late ? 0 : 1.5, chip: ['Review', 'wn'], title: e.title, detail: `Edited by ${e.who}`, actions: [go('Review', () => ctx.go('edits', 'review'))] });
-    else if (late) out.push({ rank: 0, chip: ['Late', 'dg'], title: e.title, detail: `Due ${dayLabel(e.due!, d.today)} · ${e.who}`, actions: [go('Nudge', () => ctx.go('creative', 'queue'))] });
+    else if (late) out.push({ rank: 0, chip: ['Late', 'dg'], title: e.title, detail: `Due ${dayLabel(e.due!, d.today).replace(/^(Today|Tomorrow|Yesterday)$/, (w) => w.toLowerCase())} · ${e.who}`, actions: [go('Nudge', () => ctx.go('creative', 'queue'))] });
   }
   const req = d.creative?.requests ?? 0;
   if (req) out.push({ rank: 2, chip: ['Ask', 'in'], title: `${req} creative ${plural(req, 'request')}`, detail: 'From the crew', actions: [go('Reply', () => ctx.go('creative', 'requests'))] });
@@ -251,11 +273,10 @@ function weekStrip(d: HomeData, ctx: Ctx): HTMLElement | null {
   return h('section', { class: 'ctx', id: 'sec-thisweek' },
     h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'This week'), h('span', { class: 'sp' }), h('span', { class: 'faint' }, right)),
     h('div', { class: 'wstrip' }, ...strip.map((x) => {
-      const dt = new Date(x.day + 'T12:00:00Z');
-      const wd = dt.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' });
-      return h('button', { type: 'button', class: 'wk-day', 'aria-label': `${wd} ${dt.getUTCDate()}: ${x.n} ${plural(x.n, 'shoot')}`, onclick: (() => ctx.go('schedule')) as EventListener },
+      const wd = weekday(x.day), dn = Number(x.day.slice(8, 10));
+      return h('button', { type: 'button', class: 'wk-day', 'aria-label': `${dayLong(x.day)}: ${x.n} ${plural(x.n, 'shoot')}`, onclick: (() => ctx.go('schedule')) as EventListener },
         h('span', { class: 'wk-d' }, wd),
-        h('span', { class: 'wk-n' + (x.day === d.today ? ' today' : x.n ? ' on' : '') }, String(dt.getUTCDate())),
+        h('span', { class: 'wk-n' + (x.day === d.today ? ' today' : x.n ? ' on' : '') }, String(dn)),
         h('span', { class: 'wk-c' }, x.n ? String(x.n) : ''));
     })));
 }
@@ -302,7 +323,7 @@ export function smartCrew(d: HomeData, ctx: Ctx, act: Act, now = Date.now(), fir
     const b = firstNeed.actions[0] as HTMLButtonElement;
     return { label: `${b.textContent}: ${firstNeed.title}`.slice(0, 44), run: () => b.click() };
   }
-  return { label: 'Grab a job', icon: 'up', run: () => scrollTo('sec-jobs') };
+  return { label: 'Grab a job', icon: 'up', run: () => (document.getElementById('sec-jobs') ? scrollTo('sec-jobs') : ctx.go('jobs')) };
 }
 
 function smartOwner(d: HomeData, ctx: Ctx): Smart {
@@ -350,7 +371,7 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
 /** Loading: the same blocks as stripe-shimmer skeletons. */
 export function frameSkeleton(d: null, ctx: Ctx): HTMLElement {
   return h('div', { class: 'frame', 'aria-busy': 'true', 'aria-label': 'Loading' }, glance(d, ctx, false),
-    h('div', { class: 'skel-block sk-hero' }), h('div', { class: 'skel-block sk-short' }),
+    h('div', { class: 'skel-block sk-hero' }), h('div', { class: 'skel-block sk-short' }), h('div', { class: 'skel-block sk-head' }),
     h('div', { class: 'skel-block sk-row' }), h('div', { class: 'skel-block sk-row' }), h('div', { class: 'skel-block sk-row' }));
 }
 

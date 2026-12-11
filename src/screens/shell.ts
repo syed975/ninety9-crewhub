@@ -11,7 +11,9 @@ import { icon } from '../lib/icons';
 import type { Person } from '../lib/auth';
 import { myProfile, onChanges, settings, setupDone, type Profile } from '../lib/data';
 import { moduleRows, openNeedCount, syncStatus, type ModuleRow } from '../lib/hub';
-import { MODULES, navFor, tabsFor, type Ctx, type Nav, type NavRole, type Tab } from '../modules';
+import { MODULES, navFor, preloadAll, tabsFor, type Ctx, type Nav, type NavRole, type Tab } from '../modules';
+import { setToastHost, undoPending, whenSettled } from '../lib/undo';
+import { expireHome } from '../lib/home';
 import { personScreen } from './person';
 import { setupScreen } from './setup';
 import { installGuideSeen, installScreen } from './install';
@@ -19,9 +21,10 @@ import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../
 import { pendingClaimCount } from '../lib/claims';
 import { homeTab, resolveTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
 import { markRead, unreadCount } from '../lib/notify';
-import { clearShootLink } from '../lib/shootlink';
+import { clearShootLink, shootParam } from '../lib/shootlink';
 import { searchButton } from './search';
 import { startOutbox } from '../lib/outbox';
+import { clock } from '../lib/when';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -72,7 +75,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); saveTab(me.id, current); void draw(undefined, section); },
+    go: (key, section) => { if (key === current && !viewing && !section) scrollMemo.delete(current); clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); saveTab(me.id, current); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },
@@ -193,33 +196,47 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   }
 
   // ------------------------------------------------------------ toast
+  // One line, plus an Undo button for reversible actions (src/lib/undo.ts). A plain message
+  // doesn't replace one that still has its Undo showing.
   let toastT: number | undefined;
-  const toast = (m: string) => {
-    toastEl.textContent = m;
+  const toast = (m: string, undo?: () => void, ms = 3200) => {
+    if (!undo && undoPending() && toastEl.querySelector('.toast-undo')) return;
+    const text = h('span', { class: 'toast-t' }, m);
+    const btn = undo ? h('button', { type: 'button', class: 'toast-undo', onclick: (() => { clearTimeout(toastT); toastEl.classList.remove('show'); undo(); }) as EventListener }, 'Undo') : null;
+    toastEl.replaceChildren(text, ...(btn ? [btn] : []));
+    toastEl.classList.toggle('has-undo', !!undo);
     toastEl.classList.add('show');
     clearTimeout(toastT);
-    toastT = window.setTimeout(() => toastEl.classList.remove('show'), 3200);
+    toastT = window.setTimeout(() => toastEl.classList.remove('show'), ms);
   };
+  setToastHost(toast);
 
   // ------------------------------------------------------------ draw the open screen
   let drawing = 0;
   let shownKey = '';
+  // Scroll position per screen ("schedule", "person:<id>" ...) while the app is open.
+  const scrollMemo = new Map<string, number>();
   const skeleton = () => h('div', { class: 'skel', 'aria-busy': 'true', 'aria-label': 'Loading' },
     ...[1, 2, 3, 4, 5].map(() => h('div', { class: 'skel-row' })));
 
   async function draw(msg?: string, section?: string): Promise<void> {
     const n = ++drawing;
     const tab = tabs.find((t) => t.key === current)!;
-    const key = viewing ? 'person:' + viewing : current;
+    // A shoot page (?shoot=) is its own screen for scroll memory, so Back lands where the list was.
+    const shoot = shootParam();
+    const key = viewing ? 'person:' + viewing : current + (shoot ? ':shoot:' + shoot : '');
     title.textContent = viewing ? 'Team page' : tab.label;
     document.title = `${title.textContent} · Slate`;
     drawNav();
     countBadges();
     if (msg) toast(msg);
+    const prevY = window.scrollY;
     if (key !== shownKey) {
+      // Leaving a screen: remember where it was scrolled, so Back (or its tab) returns there.
+      if (shownKey) scrollMemo.set(shownKey, prevY);
       // New screen: show its last snapshot (read only) or skeleton rows while it loads.
       window.scrollTo(0, 0);
-      const snap = viewing ? null : await loadSnap(`${me.id}:${current}`);
+      const snap = viewing || shoot ? null : await loadSnap(`${me.id}:${current}`);
       if (n !== drawing) return;
       if (snap) { const s = h('div', { class: 'snap', inert: true }); s.innerHTML = snap; pane.replaceChildren(s); }
       else pane.replaceChildren(skeleton());
@@ -234,14 +251,18 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     }
     if (n !== drawing) return; // ignore stale draws
     top.classList.remove('loading');
+    const same = key === shownKey;
     pane.replaceChildren(el);
+    // Same screen redrawn (live update, pull to refresh, after an action): stay where you were.
+    // Back on a screen you left: return to where you were on it. Tapping the open tab: top.
+    const y = same ? prevY : scrollMemo.get(key) ?? 0;
+    if (y) window.scrollTo(0, Math.min(y, document.documentElement.scrollHeight));
     shownKey = key;
-    if (!viewing) void saveSnap(`${me.id}:${current}`, el.outerHTML);
+    if (!viewing && !shoot) void saveSnap(`${me.id}:${current}`, el.outerHTML);
     // No signal: the screen is showing the last saved copy. Say so, with the time.
     offline.hidden = showingSavedSince === null;
     if (showingSavedSince !== null) {
-      offline.textContent = 'Offline · saved ' +
-        new Date(showingSavedSince).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      offline.textContent = 'Offline · saved ' + clock(showingSavedSince);
     }
     void drawSync();
     if (section) reveal(section);
@@ -260,8 +281,10 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   let startY = -1;
   let pulled = 0;
   const PULL = 70;
+  // Home, Schedule, Jobs and every other screen without a form (noLiveRedraw tabs keep what's typed).
+  const canPull = () => !viewing && (['home', 'schedule', 'jobs'].includes(current) || !tabs.find((x) => x.key === current)?.def.noLiveRedraw);
   mainCol.addEventListener('touchstart', (e) => {
-    startY = window.scrollY <= 0 ? e.touches[0].clientY : -1;
+    startY = window.scrollY <= 0 && canPull() ? e.touches[0].clientY : -1;
     pulled = 0;
   }, { passive: true });
   mainCol.addEventListener('touchmove', (e) => {
@@ -274,6 +297,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (startY >= 0 && pulled > PULL) {
       ptr.className = 'ptr pull busy'; ptr.textContent = 'Refreshing';
       syncChecked = 0;
+      expireHome(); // Home's 5-second cache doesn't skip a pull
       void draw().then(() => { ptr.className = 'ptr'; });
     } else ptr.className = 'ptr';
     startY = -1;
@@ -281,6 +305,10 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 
   redrawCurrent = () => { void draw(); };
   await draw(undefined, link?.section);
+  // Every other screen's code loads in the background once this one is up (and is kept by the
+  // service worker), so tab switches are instant and still work offline.
+  const idle = (fn: () => void) => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
+  idle(() => preloadAll(nav.bar.map((t) => t.key)));
   // Offline taps (clock, check-in, Got it) saved on this phone go now and on reconnect (0031).
   startOutbox(me.id, (m) => { if (!stale()) ctx.refresh(m); });
 
@@ -315,7 +343,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     // Someone is typing in this tab: don't wipe it. The next change or tab switch redraws.
     const typing = document.activeElement;
     if (typing && pane.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
-    clearTimeout(t); t = window.setTimeout(() => { void draw(); }, 400);
+    clearTimeout(t); t = window.setTimeout(() => whenSettled(() => { void draw(); }), 400);
   });
 }
 

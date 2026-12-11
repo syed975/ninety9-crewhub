@@ -5,6 +5,7 @@
 import { supabase } from './supabase';
 import { remember } from './offline';
 import { clockWithQueue, runOrQueue } from './outbox';
+import { dayShort, todayCentral } from './when';
 
 export type HourStatus = 'pending' | 'approved' | 'paid' | 'footage';
 
@@ -41,7 +42,7 @@ const num = <T>(rows: T[], keys: (keyof T)[]) => rows.map((r) => {
 
 /** Today in Dallas time (YYYY-MM-DD). Hours and shoot days are Central dates. */
 export function centralToday(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  return todayCentral();
 }
 export function addDays(d: string, n: number): string {
   const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10);
@@ -53,8 +54,7 @@ export function mondayOf(d: string): string {
 }
 /** "Dec 1 – Dec 7" */
 export function range(a: string, b: string): string {
-  const f = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  return `${f(a)} – ${f(b)}`;
+  return `${dayShort(a)} – ${dayShort(b)}`;
 }
 
 // ---------------------------------------------------------------- clock (crew)

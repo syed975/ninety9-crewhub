@@ -22,6 +22,9 @@ import { openEditCard } from './edits';
 import { bookingScreen } from './booking';
 import { quoteScreen } from './quote';
 import { shortDate } from './fmt';
+import { emptyState, segScroller } from './ui';
+import { undoable } from '../lib/undo';
+import { ask } from '../lib/ask';
 
 type Seg = 'open' | 'offers' | 'edits' | 'gear' | 'all' | 'booking' | 'quotes';
 let seg: Seg = 'open'; // kept while the app is open
@@ -44,7 +47,6 @@ export async function jobsScreen(ctx: Ctx): Promise<HTMLElement> {
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Jobs' }, ...segs.map(([k, label, n]) =>
     h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === seg), onclick: (() => { seg = k; ctx.refresh(); }) as EventListener },
       label, n ? h('span', { class: 'n' }, String(n)) : null)));
-  requestAnimationFrame(() => tabs.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
 
   let body: HTMLElement;
   try {
@@ -52,34 +54,55 @@ export async function jobsScreen(ctx: Ctx): Promise<HTMLElement> {
   } catch {
     body = h('p', { class: 'empty' }, "This didn't load. Pull down to try again.");
   }
-  return h('div', { class: 'jobs' }, h('h2', {}, 'Jobs'), tabs, h('div', { class: 'mt10', id: 'sec-' + seg }, body));
+  // The chips scroll sideways on a phone: fade edge + the open one kept in view (ui.ts).
+  return h('div', { class: 'jobs' }, h('h2', {}, 'Jobs'), segScroller(tabs), h('div', { class: 'mt10', id: 'sec-' + seg }, body));
 }
 
 async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTMLElement> {
   const me = ctx.me;
   const toShoot = (id: string) => openShoot(ctx, id, 'jobs');
   switch (s) {
-    case 'open':
-      return openTicketsView(await listTickets(), (m) => ctx.refresh(m), toShoot);
+    case 'open': {
+      const view = openTicketsView(await listTickets(), (m) => ctx.refresh(m), toShoot);
+      // Nothing open: say what to do next (keep your week set so Zuhayr can offer you shoots).
+      if (view.querySelector('.empty')) return emptyState('No open jobs right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
+      return view;
+    }
 
     case 'offers': {
       const list = await myOffers();
-      if (!list.length) return h('p', { class: 'empty' }, 'No offers right now.');
+      if (!list.length) return emptyState('No offers right now.', ['See open jobs', () => { seg = 'open'; ctx.refresh(); }]);
       return h('div', { class: 'list' }, ...list.map((o) => {
         const msg = h('p', { class: 'msg' });
-        const answer = (accept: boolean) => async (e: Event) => {
-          (e.currentTarget as HTMLButtonElement).disabled = true;
-          const [err, r] = await respondOffer(o.offer_id, accept);
-          if (err) { msg.className = 'msg err'; msg.textContent = err; return; } // e.g. "Clashes with ..."
-          ctx.refresh(!accept ? 'Declined.' : r === 'accepted' ? `It's yours: ${o.title}` : 'This offer has run out.');
+        // Accept: the card goes at once, with Undo; sent when the Undo window closes (undo.ts).
+        // An error (e.g. "Clashes with ...") puts the card back and shows under it.
+        const accept = (e: Event) => {
+          const btn = e.currentTarget as HTMLButtonElement;
+          btn.disabled = true;
+          const card = btn.closest<HTMLElement>('.job')!;
+          undoable(`It's yours: ${o.title}`, {
+            apply: () => { card.hidden = true; },
+            revert: () => { card.hidden = false; btn.disabled = false; },
+            commit: async () => { const [err, r] = await respondOffer(o.offer_id, true); return err ?? (r === 'accepted' ? null : 'This offer has run out.'); },
+            after: (err) => { if (err) { msg.className = 'msg err'; msg.textContent = err; } else ctx.refresh(); },
+          });
+        };
+        // Decline can't be undone: ask once.
+        const decline = async (e: Event) => {
+          const btn = e.currentTarget as HTMLButtonElement;
+          if (!(await ask('Decline this shoot?', 'Decline', 'It goes back to Zuhayr to offer to someone else.'))) return;
+          btn.disabled = true;
+          const [err] = await respondOffer(o.offer_id, false);
+          if (err) { msg.className = 'msg err'; msg.textContent = err; btn.disabled = false; return; }
+          ctx.refresh('Declined.');
         };
         return h('div', { class: 'job' },
           o.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => toShoot(o.shoot_id!)) as EventListener }, o.title) : h('b', {}, o.title),
           h('div', { class: 'meta muted' }, [partName(o.part, o.kind), o.day ? longDay(o.day) : null, o.start_time, o.place].filter(Boolean).join(' · ')),
           h('div', { class: 'meta' }, `From ${o.offered_by ?? 'Zuhayr'}`),
           h('div', { class: 'actions' },
-            h('button', { type: 'button', class: 'btn small primary', onclick: answer(true) as EventListener }, 'Accept'),
-            h('button', { type: 'button', class: 'btn small', onclick: answer(false) as EventListener }, 'Decline')),
+            h('button', { type: 'button', class: 'btn small', onclick: accept as EventListener }, 'Accept'),
+            h('button', { type: 'button', class: 'btn small', onclick: decline as EventListener }, 'Decline')),
           msg);
       }));
     }
@@ -89,7 +112,7 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
       if (!rows) return h('p', { class: 'empty' }, "Edits didn't load. Pull down to try again.");
       const mine = rows.filter((e) => e.person_id === me.id && e.status !== 'Delivered')
         .sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'));
-      if (!mine.length) return h('p', { class: 'empty' }, 'No edits on you. Grab one under Open.');
+      if (!mine.length) return emptyState('No edits on you.', ['Find an edit to grab', () => { seg = 'open'; ctx.refresh(); }]);
       return h('div', { class: 'list' }, ...mine.map((e) => h('button', { type: 'button', class: 'row tap', onclick: (() => openEditCard(ctx, e.id)) as EventListener },
         h('span', { class: 'grow' }, h('b', {}, e.title), h('span', { class: 'meta block' }, [e.client, e.due ? 'Due ' + shortDate(e.due) : 'No due date'].filter(Boolean).join(' · '))),
         h('span', { class: 'chip ' + statusTone(e.status) }, editStatus(e.status)))));
@@ -99,7 +122,7 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
       const items = await gearDesk();
       if (!items) return h('p', { class: 'empty' }, "Gear didn't load. Pull down to try again.");
       const mine = items.filter((g) => g.holder_id === me.id);
-      if (!mine.length) return h('p', { class: 'empty' }, 'No gear out with you.');
+      if (!mine.length) return emptyState('No gear out with you.', ['Check out gear', () => ctx.go('gear')]);
       return h('div', { class: 'list' }, ...mine.map((g) => h('button', { type: 'button', class: 'row tap', onclick: (() => ctx.go('gear')) as EventListener },
         h('span', { class: 'grow' }, h('b', {}, g.name), h('span', { class: 'meta block' }, g.shoot_title ?? 'Not for a shoot')),
         h('span', { class: g.overdue ? 'chip late' : 'chip' }, g.due_back ? (g.overdue ? 'Late · ' : 'Back ') + shortDate(g.due_back) : 'Out'))));
@@ -124,7 +147,7 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
   const nameOf = (id: string | null) => people.find((p) => p.id === id)?.name ?? 'Someone';
   const live = tickets.filter((t) => !t.is_test && t.is_current !== false && ['open', 'grabbed', 'in_progress'].includes(t.status))
     .sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || (a.day ?? a.due ?? '9999').localeCompare(b.day ?? b.due ?? '9999'));
-  if (!live.length) return h('p', { class: 'empty' }, 'No open or taken tickets right now.');
+  if (!live.length) return emptyState('No open or taken tickets right now.', ['Open schedule', () => ctx.go('schedule')]);
 
   const row = (t: Ticket) => {
     const msg = h('p', { class: 'msg' });
@@ -137,7 +160,7 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
     const pick = h('select', { class: 'small', 'aria-label': `Who for ${t.title}` }, h('option', { value: '' }, 'Pick someone'),
       ...crew.map((p) => h('option', { value: p.id }, p.name))) as HTMLSelectElement;
     const need = () => { if (pick.value) return true; msg.className = 'msg err'; msg.textContent = 'Pick someone first.'; return false; };
-    const assign = h('button', { type: 'button', class: 'btn small primary', onclick: (async (e: Event) => {
+    const assign = h('button', { type: 'button', class: 'btn small', onclick: (async (e: Event) => {
       if (!need()) return;
       const btn = e.currentTarget as HTMLButtonElement;
       btn.disabled = true;

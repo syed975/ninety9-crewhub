@@ -8,6 +8,7 @@ import { addDays, addPeriod, centralToday, closePeriod, deletePeriod, lines, mar
 import type { Ctx } from '../modules/types';
 import { money, shortDate } from './fmt';
 import '../styles/pay.css';
+import { todayCentral } from '../lib/when';
 
 const STATUS: Record<Period['status'], string> = { open: 'Open', closed: 'Closed, not paid', paid: 'Paid' };
 const hrs = (n: number) => `${Math.round(n * 100) / 100}h`;
@@ -129,7 +130,7 @@ function downloadCsv(p: Period, ls: Line[], nameOf: (id: string) => string): voi
   const rows = [['Period start', 'Period end', 'Name', 'Hours', 'Rate', 'Amount', 'Status', 'Paid on'],
     ...ls.slice().sort((a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id))).map((l) => [
       p.start_date, p.end_date, nameOf(l.person_id), l.hours, l.rate.toFixed(2), l.amount.toFixed(2),
-      l.status === 'paid' ? 'Paid' : 'Not paid', l.paid_at ? new Date(l.paid_at).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : '']),
+      l.status === 'paid' ? 'Paid' : 'Not paid', l.paid_at ? todayCentral(Date.parse(l.paid_at)) : '']),
     ['', '', 'Total', sum(ls, 'hours'), '', sum(ls, 'amount').toFixed(2), '', '']];
   const blob = new Blob([rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `payroll-${p.start_date}-to-${p.end_date}.csv` }) as HTMLAnchorElement;

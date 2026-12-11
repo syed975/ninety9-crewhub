@@ -51,3 +51,35 @@ Deno.test('countdown steps', () => {
   assertEquals(countdown(now - 1000, now), 'Now');
   assertEquals(countdown(null, now), '');
 });
+
+// ---------------------------------------------------------------- the shared formatter (F14)
+import { ago as agoF, at as atF, clock, day, dayLong, dayShort, plusDays, todayCentral } from '../../src/lib/when.ts';
+
+Deno.test('formats in Central time whatever the clock', () => {
+  const t = at('2026-12-11T19:30:00Z'); // Fri Dec 11, 1:30 PM CST
+  assertEquals(atF(t), 'Fri, Dec 11 · 1:30 PM');
+  assertEquals(clock(t), '1:30 PM');
+  // 11:30 PM CST on Dec 11 is already Dec 12 in UTC: still Dec 11 here.
+  assertEquals(todayCentral(at('2026-12-12T05:30:00Z')), '2026-12-11');
+  assertEquals(dayShort('2026-12-11T19:30:00Z'), 'Dec 11');
+});
+
+Deno.test('days: Today, Tomorrow, Yesterday, else the date', () => {
+  assertEquals(day('2026-12-10', '2026-12-10'), 'Today');
+  assertEquals(day('2026-12-11', '2026-12-10'), 'Tomorrow');
+  assertEquals(day('2026-12-09', '2026-12-10'), 'Yesterday');
+  assertEquals(day('2026-12-15', '2026-12-10'), 'Tue, Dec 15');
+  assertEquals(dayLong('2027-01-01'), 'Fri, Jan 1');
+  assertEquals(dayShort('2026-12-11'), 'Dec 11');
+  assertEquals(plusDays('2026-12-31', 1), '2027-01-01');
+  assertEquals(plusDays('2026-03-08', -1), '2026-03-07');
+});
+
+Deno.test('relative: in 18h, 5m ago, Yesterday', () => {
+  const now = at('2026-12-11T01:24:00Z'); // Thu Dec 10, 7:24 PM CST
+  assertEquals(agoF(now - 5 * 60000, now), '5m ago');
+  assertEquals(agoF(now - 3 * 3600e3, now), '3h ago');
+  assertEquals(agoF(at('2026-12-09T20:00:00Z'), now), 'Yesterday');
+  assertEquals(agoF(at('2026-12-07T20:00:00Z'), now), 'Mon, Dec 7');
+  assertEquals(atF(at('2026-12-11T19:30:00Z'), true, now), 'Tomorrow · 1:30 PM');
+});

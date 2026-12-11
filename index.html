@@ -20,7 +20,8 @@
     <title>Slate</title>
   </head>
   <body>
-    <main id="app" aria-live="polite"></main>
+    <!-- Painted before the app's code arrives (first paint on 4G), replaced by the app. -->
+    <main id="app" aria-live="polite"><div class="skel boot" aria-busy="true" aria-label="Loading"><p class="boot-name">Slate</p><div class="skel-row"></div><div class="skel-row"></div><div class="skel-row"></div></div></main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

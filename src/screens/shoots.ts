@@ -14,6 +14,8 @@ import { clockLine } from './clock';
 import { centralToday, myClock } from '../lib/pay';
 import { when } from './tickets';
 import { ticketStatus } from '../lib/status';
+import { emptyState } from './ui';
+import { ask } from '../lib/ask';
 
 type Refresh = (msg?: string) => void;
 
@@ -86,8 +88,8 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
     live ? shotBox(t) : null,
     live && crew ? h('div', { class: 'actions mt10' },
       t.status === 'grabbed' ? h('button', { type: 'button', class: 'btn', onclick: (() => act(() => setTicketStatus(t.id, 'in_progress'), 'Marked started.')) as EventListener }, "I'm here") : null,
-      h('button', { type: 'button', class: 'btn primary', onclick: (() => act(() => setTicketStatus(t.id, 'done'), 'Marked wrapped.')) as EventListener }, 'Wrapped'),
-      h('button', { type: 'button', class: 'btn', onclick: (() => { if (confirm('Give this shoot back so someone else can grab it?')) void act(() => releaseTicket(t.id), 'Given back.'); }) as EventListener }, 'Give back'),
+      h('button', { type: 'button', class: 'btn', onclick: (() => act(() => setTicketStatus(t.id, 'done'), 'Marked wrapped.')) as EventListener }, 'Wrapped'),
+      h('button', { type: 'button', class: 'btn', onclick: (async () => { if (await ask('Give this shoot back?', 'Give back', 'Someone else can grab it.')) void act(() => releaseTicket(t.id), 'Given back.'); }) as EventListener }, 'Give back'),
     ) : null,
     !live && me.role === 'owner' ? reviewForm(t, revs, nameOf, refresh) : null,
     !live && me.role !== 'owner' ? h('span', { class: 'chip' }, t.status === 'done' ? ticketStatus(t.status) : 'Past') : null,
@@ -96,9 +98,9 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
   return h('div', {},
     h('div', { class: 'section' }, h('h2', {}, crew ? 'Your shoots' : 'Shoots'),
       upcoming.length ? h('div', { class: 'list' }, ...upcoming.map((t) => card(t, true)))
-        : h('p', { class: 'empty' }, crew ? 'No shoots yet. Grab one from Hub.' : 'No upcoming shoots.')),
+        : crew ? emptyState('No shoots booked.', ['Grab a job', () => ctx.go('jobs')]) : emptyState('No upcoming shoots.', ['Open jobs', () => ctx.go('jobs')])),
     h('div', { class: 'section' }, h('h3', {}, 'Past'),
-      past.length ? h('div', { class: 'list' }, ...past.map((t) => card(t, false))) : h('p', { class: 'empty' }, 'Nothing yet.')),
+      past.length ? h('div', { class: 'list' }, ...past.map((t) => card(t, false))) : h('p', { class: 'empty' }, 'No past shoots yet.')),
     await gearSection(me, refresh),
   );
 }

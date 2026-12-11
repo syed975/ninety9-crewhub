@@ -3,6 +3,18 @@
 // screens), then the Slate components last so they sit on top.
 import './styles/themes.css';
 import './styles/app.css';
+// Every screen's CSS up front (one small file): screens load as their own chunks since F14, and
+// some share each other's rules (row.tap, job cards), so none may wait for another's chunk.
+import './styles/shoots.css';
+import './styles/edits.css';
+import './styles/field.css';
+import './styles/gear.css';
+import './styles/inbox.css';
+import './styles/lanes.css';
+import './styles/office.css';
+import './styles/pay.css';
+import './styles/quote.css';
+import './styles/team.css';
 import { configured } from './lib/supabase';
 import { getSession, loadMe, onAuthChange } from './lib/auth';
 import { loginScreen } from './screens/login';
@@ -18,6 +30,7 @@ import { h } from './lib/dom';
 import type { Person } from './lib/auth';
 import { bootTheme, syncTheme } from './lib/theme';
 import './styles/slate.css';
+import './styles/polish.css';
 
 // This phone's last look, before anything is drawn.
 bootTheme();

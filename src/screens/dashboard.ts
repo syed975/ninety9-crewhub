@@ -16,6 +16,7 @@ import { dateTime, money, shortDate } from './fmt';
 import { jobs, when } from './tickets';
 import { openShoot } from '../lib/shootlink';
 import { editStatus, shootStatus } from '../lib/status';
+import { ago, weekday } from '../lib/when';
 
 const COMMAND_CENTER = 'https://claude.ai/artifact/BCvK8WB89UtpNvqJ9xCytZ';
 
@@ -141,7 +142,7 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   root.append(fold('crew', 'Crew last seen',
     h('div', { class: 'list' }, ...crew.filter((c) => c.active).map((c) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('b', {}, c.name), h('div', { class: 'meta' }, c.role)),
-      h('span', { class: 'meta' }, c.last_seen_at ? 'Seen ' + new Date(c.last_seen_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Not signed in yet'))))));
+      h('span', { class: 'meta' }, c.last_seen_at ? 'Seen ' + ago(c.last_seen_at) : 'Not signed in yet'))))));
 
   root.append(h('p', { class: 'meta muted mt10' }, 'Sales and pipeline are in the ',
     h('a', { href: COMMAND_CENTER, target: '_blank', rel: 'noopener' }, 'Command Center'), '.'));
@@ -153,7 +154,7 @@ function fold(id: string, label: string, ...body: (Node | null)[]): HTMLElement 
   return h('details', { class: 'fold section', id: 'sec-' + id }, h('summary', {}, label), h('div', { class: 'mt8' }, ...body));
 }
 // "Sat 12"
-const dayLabel = (d: string) => { const x = new Date(d + 'T12:00:00'); return x.toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + x.getDate(); };
+const dayLabel = (d: string) => `${weekday(d)} ${Number(d.slice(8, 10))}`;
 
 // A key number in a gauge ring (CSS only: classes f0..f10 set how full it is, no inline style).
 const gauge = (big: string, label: string, frac: number) => {

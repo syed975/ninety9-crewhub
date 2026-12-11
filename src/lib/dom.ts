@@ -9,8 +9,14 @@ export function h(tag: string, attrs: Attrs = {}, ...children: (Node | string | 
     else el.setAttribute(k, v === true ? '' : String(v));
   }
   for (const c of children) if (c != null) el.append(c);
+  // The right phone keyboard for every input, unless the screen chose one (F14).
+  if (tag === 'input' && !el.hasAttribute('inputmode')) {
+    const mode = KEYBOARD[el.getAttribute('type') ?? ''];
+    if (mode) el.setAttribute('inputmode', mode);
+  }
   return el;
 }
+const KEYBOARD: Record<string, string> = { number: 'decimal', tel: 'tel', email: 'email', url: 'url', search: 'search' };
 
 // A small color dot for a person. Uses an SVG fill attribute (not a style attribute),
 // which the site's CSP allows. Anything that isn't a plain color name or hex is ignored.

@@ -41,3 +41,8 @@ export function statusTone(status: string | null | undefined): 'ok' | 'wn' | 'dg
     default: return 'in'; // Not started, In progress
   }
 }
+
+/** Request to Zuhayr (needs.status): open = Open, anything else = Done. */
+export function requestStatus(status: string | null | undefined): string {
+  return status === 'open' ? 'Open' : 'Done';
+}

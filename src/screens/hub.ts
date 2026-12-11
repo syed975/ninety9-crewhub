@@ -4,6 +4,7 @@
 // No prices or rates anywhere: team_schedule() and team_list() (0009) don't return any,
 // and private clients come back as the job type only.
 import { dot, h } from '../lib/dom';
+import { undoable } from '../lib/undo';
 import { listTickets, postBoard, teamBoard } from '../lib/data';
 import { hubBlocks, pinPost, posts, removePost, saveHubBlock, teamList, teamSchedule, type HubBlock, type TeamMember } from '../lib/hub';
 import type { Ctx } from '../modules/types';
@@ -104,7 +105,16 @@ function postFoot(p: Post, meId: string, reads: { board_id: string; got_it_at: s
   const got = Boolean(reads.find((x) => x.board_id === p.id)?.got_it_at);
   const button = p.author_id === meId ? null : h('button', {
     type: 'button', class: 'btn small got-it', 'aria-pressed': got ? 'true' : 'false', disabled: got,
-    onclick: (async () => refresh((await boardGotIt(p.id)) ?? 'Got it.')) as EventListener,
+    // Pressed at once, with Undo; sent when the Undo window closes (undo.ts).
+    onclick: ((e: Event) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      undoable('Got it.', {
+        apply: () => { b.disabled = true; b.setAttribute('aria-pressed', 'true'); },
+        revert: () => { b.disabled = false; b.setAttribute('aria-pressed', 'false'); },
+        commit: () => boardGotIt(p.id),
+        after: (err) => { if (!err) refresh(); },
+      });
+    }) as EventListener,
   }, 'Got it');
   const list = (label: string, names: string[]) => names.length ? h('p', {}, `${label}: ${names.join(', ')}`) : null;
   const receipt = r ? h('details', { class: 'receipt' },

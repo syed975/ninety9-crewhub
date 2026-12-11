@@ -66,6 +66,8 @@ const READ_ONLY_RPCS = {
   home_dashboard: {},
   // 0032 hubs: counts for the caller; null without a signed-in person
   hub_counts: {},
+  // 0034 Command in Slate: owner only; null without a signed-in person
+  command_center: {},
 };
 
 // ---------- scanner ----------

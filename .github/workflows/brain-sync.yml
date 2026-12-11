@@ -46,7 +46,7 @@ jobs:
         if: steps.gate.outputs.run == 'yes'
         with:
           sparse-checkout: scripts
-      # Only the brain folders the snapshot reads (root files like Roles.md always come along).
+      # The whole brain at depth 1: the brain map (0034) reads every note.
       - uses: actions/checkout@v4
         if: steps.gate.outputs.run == 'yes'
         with:
@@ -54,11 +54,6 @@ jobs:
           token: ${{ secrets.BRAIN_TOKEN }}
           path: brain
           fetch-depth: 1
-          sparse-checkout: |
-            Handoffs
-            Logs
-            .tools
-            Systems/CrewHub App
       # The runner's preinstalled Node; the scripts have no dependencies.
       - name: Sync
         if: steps.gate.outputs.run == 'yes'
@@ -76,9 +71,9 @@ jobs:
           set -euo pipefail
           [ -s "$RUNNER_TEMP/changed.txt" ] || { echo "Nothing new"; exit 0; }
           cd brain
-          # Guard: only the two state files may change, and Handoffs notes may only be new (never
+          # Guard: only the four state files may change, and Handoffs notes may only be new (never
           # edited or deleted). Anything else stops here.
-          BAD=$(git status --porcelain | grep -vE '^(\?\?| M) \.tools/state/crewhub-(task-done|answers)\.json$' \
+          BAD=$(git status --porcelain | grep -vE '^(\?\?| M) \.tools/state/crewhub-(task-done|answers|paygot|todos)\.json$' \
                                       | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' || true)
           if [ -n "$BAD" ]; then echo "Unexpected brain changes, not committing:"; echo "$BAD"; exit 1; fi
           git config user.name "CrewHub Office sync"

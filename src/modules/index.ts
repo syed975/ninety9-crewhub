@@ -25,6 +25,7 @@ import { inboxScreen } from '../screens/inbox';
 import { meScreen } from '../screens/me';
 import { payScreen } from '../screens/pay';
 import { peopleScreen } from '../screens/people';
+import { quoteScreen } from '../screens/quote';
 import { settingsScreen } from '../screens/settings';
 import { shootsScreen } from '../screens/shoots';
 import { stubScreen } from '../screens/stub';
@@ -54,7 +55,8 @@ export const MODULES: Record<string, ModuleDef> = {
 
   // Future modules: off until built. Each is a placeholder screen for now.
   sales:    { label: 'Sales', roles: ['owner'], sort: 200, off: true, load: (c) => stubScreen(c) },
-  quote:    { label: 'Quotes', roles: LEADS, sort: 210, off: true, load: (c) => stubScreen(c) },
+  // Client prices: partner only with partner_money (like Pay). RLS on price_book/quotes enforces it anyway.
+  quote:    { label: 'Quotes', roles: LEADS, sort: 210, group: 'Work', noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => quoteScreen(c) },
   booking:  { label: 'Booking intake', roles: ['owner'], sort: 220, off: true, load: (c) => stubScreen(c) },
   brain:    { label: 'Brain', roles: ['owner'], sort: 230, off: true, load: (c) => stubScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)

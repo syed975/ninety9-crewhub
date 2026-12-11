@@ -1,0 +1,48 @@
+# Mirror the brain's Pricing/price-book.json into the price_book table (scripts/price-book-sync.mjs).
+# The Quotes tab reads prices from that row; the brain stays the only place prices are changed.
+#
+# When: nightly 11:07 PM Central (05:07 UTC), by hand (Run workflow), or right after a price
+# change via repository_dispatch (event type "price-book", e.g. from the brain:
+#   gh api repos/syed975/ninety9-crewhub/dispatches -f event_type=price-book).
+# Where: staging until the Quotes tab is released. After release set the repository variable
+# PRICE_BOOK_TARGET to "both" (Settings → Secrets and variables → Actions → Variables);
+# no code change needed. A manual run can pick staging / prod / both.
+# Needs BRAIN_TOKEN (read the brain) and SUPABASE_ACCESS_TOKEN.
+name: price-book
+on:
+  schedule:
+    - cron: '7 5 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which database: staging, prod or both'
+        type: choice
+        options: [staging, prod, both]
+        default: staging
+  repository_dispatch:
+    types: [price-book]
+concurrency: price-book
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Only the Pricing folder of the brain; read-only.
+      - uses: actions/checkout@v4
+        with:
+          repository: syed975/ninety9-brain
+          token: ${{ secrets.BRAIN_TOKEN }}
+          path: brain
+          fetch-depth: 1
+          sparse-checkout: Pricing
+      - name: Mirror the price book
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          TARGET: ${{ inputs.target || vars.PRICE_BOOK_TARGET || 'staging' }}
+        run: |
+          set -euo pipefail
+          SHA=$(git -C brain rev-parse HEAD)
+          node scripts/price-book-sync.mjs --book brain/Pricing/price-book.json --sha "$SHA" --target "$TARGET"

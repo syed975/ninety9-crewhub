@@ -37,6 +37,9 @@ jobs:
         run: cd supabase/functions && deno check --node-modules-dir=none */index.ts _shared/*.ts
       - name: Test Edge Functions
         run: cd supabase/functions && deno test --node-modules-dir=none _shared/
+      # src/lib/quote.ts vs the brain's quote.py (tests/quote/cases.json), to the cent.
+      - name: Test quote engine
+        run: deno test --node-modules-dir=none tests/
   rls-local:
     runs-on: ubuntu-latest
     steps:

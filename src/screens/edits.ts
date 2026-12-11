@@ -10,6 +10,7 @@
 // Each send for review is a version (v1, v2, ...), worked out from the review history
 // (lib/versions.ts); the approved one is marked. Approve and Request changes ask once.
 import '../styles/edits.css';
+import '../styles/mega.css';
 import { emptyState } from './ui';
 import { h } from '../lib/dom';
 import { ask } from '../lib/ask';
@@ -22,6 +23,7 @@ import type { Ctx } from '../modules/types';
 import { dateTime, shortDate } from './fmt';
 import { needsYou, plural } from './needs';
 import { editStatus } from '../lib/status';
+import { editFolders } from '../lib/mega';
 
 // View and phone step survive redraws (live updates) for this session.
 let view: 'board' | 'list' = (localStorage.getItem('crewhub-edits-view') as 'board' | 'list') || 'board';
@@ -48,7 +50,10 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     return h('div', { class: 'section' }, h('p', { class: 'empty' }, "Edits didn't load."),
       h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.refresh()) as EventListener }, 'Try again'));
   }
-  const history = await reviewsFor(rows.map((e) => e.id));
+  // MEGA folders of the edits' shoots (0035): folder for "Use shoot folder", final link for Approve.
+  const open = rows.filter((e) => e.status !== 'Delivered').map((e) => e.id);
+  const [history, folders] = await Promise.all([reviewsFor(rows.map((e) => e.id)), editFolders(open)]);
+  const folderOf = (id: string) => folders.find((f) => f.edit_id === id);
   const t0 = localToday();
   const act = async (fn: () => Promise<string | null>, ok: string) => ctx.refresh((await fn()) ?? ok);
   const byStep = (s: Step) => rows.filter((e) => e.status === s);
@@ -97,8 +102,10 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
 
   const sendForm = (e: BoardEdit) => {
     const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'https://… Frame.io, Drive or MEGA', 'aria-label': 'Review link for ' + e.title, value: e.review_link ?? '' }) as HTMLInputElement;
+    const folder = folderOf(e.id)?.folder_url;
+    const use = folder ? h('button', { type: 'button', class: 'btn small eb-usefolder', onclick: (() => { link.value = folder; link.focus(); }) as EventListener }, 'Use shoot folder') : null;
     return h('details', { class: 'eb-act' }, h('summary', { class: 'btn small' }, 'Send for review'),
-      h('div', { class: 'stack mt8' }, link,
+      h('div', { class: 'stack mt8' }, link, use,
         h('button', { type: 'button', class: 'btn primary', onclick: (() => act(() => sendForReview(e.id, link.value), `${e.title}: sent for review`)) as EventListener }, 'Send')));
   };
 
@@ -111,11 +118,12 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
 
   const reviewForms = (e: BoardEdit, v: Versions) => {
     const ver = v.current ? `v${v.current} of ` : '';
-    const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'Delivery link (MEGA, Drive or Frame.io)', 'aria-label': 'Delivery link for ' + e.title, value: e.delivery_link ?? '' }) as HTMLInputElement;
+    const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'Delivery link (MEGA, Drive or Frame.io)', 'aria-label': 'Delivery link for ' + e.title, value: e.delivery_link ?? folderOf(e.id)?.final_url ?? '' }) as HTMLInputElement;
     const note = h('textarea', { rows: '3', placeholder: 'What needs to change', 'aria-label': 'Changes for ' + e.title }) as HTMLTextAreaElement;
     return h('div', { class: 'eb-review' },
       h('details', { class: 'eb-act' }, h('summary', { class: 'btn small primary' }, 'Approve'),
         h('div', { class: 'stack mt8' }, link,
+          !e.delivery_link && folderOf(e.id)?.final_url ? h('p', { class: 'meta muted' }, "Filled in with the shoot's client link (04 Final).") : null,
           h('button', { type: 'button', class: 'btn primary', onclick: (async () => {
             if (!(await ask(`Approve ${ver}${e.title}?`, 'Approve and deliver', 'It is marked Delivered and the editor is told.'))) return;
             await act(() => approveEdit(e.id, link.value), `${e.title}: v${v.current || 1} approved`);

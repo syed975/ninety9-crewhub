@@ -113,6 +113,7 @@ Edge Functions in `supabase/functions` (shared code in `_shared/`):
 | `slack-actions` | Slack buttons | Grab shoot + edit / shoot / edit |
 | `calendar` | Calendar apps | `/calendar/<calendar_token>.ics`, the person's own items |
 | `dashboard-feed` | Ops dashboard artifact | JSON summary; needs `x-crewhub-key` |
+| `mega-folders` | `mega_kick()` from the 5-minute sync, `mega_queue()` (pg_net) | Makes booked shoots' MEGA folders and links (0035) |
 | `health` | GitHub Actions, pg_cron | Self-check; `?post=ops` posts the daily status to #ops (14:23 UTC) |
 
 Rules the sync follows: Notion wins for shoot facts (title, date, time, place); CrewHub wins for grabs, status and hours. Nothing is deleted in Notion or CrewHub; cancelled work is marked cancelled. Client prices are never read. Money only goes to #ops.
@@ -134,7 +135,7 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data)
 
-Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
+Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`, and optionally `MEGA_EMAIL`, `MEGA_PASSWORD` (MEGA folders, 0035). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
 
 ### Deploys
 `deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`. Pull requests get the preview address above from `preview.yml` (same Netlify site, never `--prod`).
@@ -242,6 +243,25 @@ The Quotes tab prices a lead from the brain's price book. Owner; partner only wh
 - **Thread** (`shoot_comments`): read and write only by people on the shoot, Zuhayr and Huzaifa. Crew can't read threads of shoots they're not on (RLS).
 - **Offers** (`ticket_offers`): from an open spot on a shoot page, owner/partner pick a person (free people that day first, from Availability) and tap Offer (`offer_ticket()`). The person gets an `offer` notification (Inbox + push + Slack DM if linked, through `notify()`, 0021) and sees it at the top of Hub. Accept grabs it through `grab_ticket()`, the same path as the Grab button (`respond_offer()`); Decline frees it. Offers expire when the shoot starts (`shoot_start_at()`: start time in Central, end of the day if there's no time); the 5-minute sync marks them expired (`_shared/offers.ts`). Not for Quoted shoots.
 - **Schedule** tab (`schedule`, all roles, group Work, in More on phones): Agenda (default on phones), Week, Month (default on laptops). Crew see their shoots plus confirmed ones they can grab; owner/partner see all with crew colors and, in Week/Month, "Who's free" for the picked day (`who_is_free()`, partner doesn't get Zuhayr's row).
+
+## MEGA folders (0035)
+
+When a shoot is booked, the app makes its MEGA folders and links in one dedicated Ninety9 MEGA account:
+
+```
+/Ninety9 Crew/<YYYY-MM-DD> <public title or client> - <job type>/
+    01 Raw   02 Selects   03 Edits   04 Final
+```
+
+- **Who makes them:** the `mega-folders` Edge Function (`_shared/mega.ts`, live side in `_shared/mega_live.ts`, megajs 1.3.10 pinned). Never the browser. The 5-minute sync has one step (`_shared/mega_step.ts` → `mega_kick()`) that starts it through pg_net when a shoot needs folders, so a slow MEGA login never holds up the Notion sync. Zuhayr's **Make folders now** on a shoot page calls `mega_queue()`, which queues the shoot and starts the function the same way.
+- **Which shoots:** status scheduled (Booked), a date in the next 60 days, no folder yet (`mega_todo()`); or queued by Zuhayr. Up to 8 shoots a run, a short pause between them, busy / rate-limit errors retried with back-off (1s, 2s, 4s). One shoot failing is marked `error` with the text and the rest go on; errors retry hourly, 5 times, or when queued again. Rows are locked while a run works on them (`mega_claim()`), so two runs never make the same folder.
+- **Idempotent:** the saved folder handle is reused first, then a folder with the same name; nothing is made twice. Two different shoots with the same name get `(2)`.
+- **Links:** an export link to the shoot folder (team view, `folder_url`) and one to `04 Final` (client delivery, `final_url`), both kept in `shoot_storage` with the node handles and the status (`queued`, `made`, `error`, `dry-run`).
+- **Who sees what:** owner and partner read `shoot_storage`. Crew on the shoot get `folder_url` only, through `shoot_folder()`, `my_footage_folders()` and `edit_folders()`; `final_url` only after Zuhayr ticks **Crew can see the client link** on the shoot page (`mega_share_final()`). Only the service role writes.
+- **In the app:** shoot page **Footage folder** (Open in MEGA, the subfolder names; owner/partner also see the status, error text and client link). Crew Home's **Upload footage** button opens the folder. Edits: **Use shoot folder** fills the review link; Approve is filled in with the client link, and approving with an empty link uses it on the server (`edit_review()`, same link rules as before).
+- **Uploading:** MEGA export links are view only. Crew upload through the top **Ninety9 Crew** folder, which Zuhayr shares once with each crew member's own MEGA account (read and write). Every new shoot folder sits inside it, so it shows up in their MEGA app with upload rights. A crew member without a MEGA account makes a free one, accepts the share invite, then uploads in the shared folder. megajs can't make MEGA "file requests" (upload-only links), so there is no upload link without an account.
+- **Secrets:** `MEGA_EMAIL` and `MEGA_PASSWORD` (Supabase → Edge Functions → Secrets), typed in by Zuhayr. Never in the repo, a chat or a log; error text has them blanked out. Without them every run is a **dry run**: it logs what it would make (`sync_log`, source `mega`), marks the shoot `dry-run` and makes nothing in MEGA. Once the secrets are set, dry-run shoots are picked up within the hour.
+- **Limits:** the whole account's file tree is loaded at each login, so keep this account for crew folders only. Two-step verification on the account blocks the login (megajs needs a code each time), so leave it off on this dedicated account and use a long random password. The function has about 150 seconds a run; 8 shoots a run keeps well inside it.
 
 ## Look (Slate)
 

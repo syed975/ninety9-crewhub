@@ -304,7 +304,9 @@ export function smartCrew(d: HomeData, ctx: Ctx, act: Act, now = Date.now(), fir
     if (call !== null) {
       const wrap = call + (m?.hours || 2) * 3600e3;
       if (now >= wrap) {
-        if (!m?.uploaded) return { label: 'Upload footage', icon: 'up', run: () => ctx.go('deliv') };
+        // Opens the shoot's MEGA folder when it's made (0035), else Deliveries as before.
+        const folder = d.folders?.[n.shoot_id];
+        if (!m?.uploaded) return { label: 'Upload footage', icon: 'up', run: () => (folder ? window.open(folder, '_blank', 'noopener') : ctx.go('deliv')) };
         if (!m?.logged) return { label: 'Log hours', icon: 'check', run: () => ctx.go('hours') };
       } else if (!n.checked_in_at && now >= call - 15 * 60e3) {
         return { label: 'Check in', icon: 'check', run: () => void act(async () => { const r = await checkIn(ctx.me.id, n.shoot_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Checked in.') };

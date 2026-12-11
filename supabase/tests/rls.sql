@@ -3311,6 +3311,154 @@ begin
   if exists (select 1 from public.deal_paid_marks where lead_id = 'rls-lead-1') then raise exception 'FAIL: tidy_paid_marks kept a paid mark'; end if;
 end $$;
 
+-- 35. MEGA folders (0035). shoot_storage: owner + partner read rows; crew read folder_url of
+-- shoots they're on only through shoot_folder() / my_footage_folders() / edit_folders(), and
+-- final_url only after Zuhayr shares it. Writes are service role only. mega_queue and
+-- mega_share_final are owner only; mega_todo / mega_claim / mega_kick service role only.
+-- Approving an edit with no link uses the shoot's final_url. Own rows by fixed id.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-00000000c11e', 'RLS 35 held', 'Video', public.central_today() + 1, 'scheduled'),
+  ('00000000-0000-0000-0000-000000005a36', '00000000-0000-0000-0000-00000000c11e', 'RLS 35 not held', 'Video', public.central_today() + 1, 'scheduled'),
+  ('00000000-0000-0000-0000-000000005a37', '00000000-0000-0000-0000-00000000c12e', 'Jones – headshots (Thumbtack)', 'Photo', public.central_today(), 'scheduled'),
+  ('00000000-0000-0000-0000-000000005a38', '00000000-0000-0000-0000-00000000c11e', 'RLS 35 cancelled', 'Video', public.central_today() + 2, 'cancelled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f35a', '00000000-0000-0000-0000-00000000aa35', '00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS 35 held', 'Video', public.central_today() + 1, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f35e', '00000000-0000-0000-0000-00000000aa35', '00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-00000000c11e', 'edit', 'RLS 35 held – edit', 'Editing', null, 'in_progress', '00000000-0000-0000-0000-0000000000c1');
+insert into public.edits (id, ticket_id, person_id, project, status, review_link) values
+  ('00000000-0000-0000-0000-0000000ed35a', '00000000-0000-0000-0000-00000000f35e', '00000000-0000-0000-0000-0000000000c1', 'RLS 35 edit', 'In review', 'https://mega.nz/folder/rls35review');
+insert into public.shoot_storage (shoot_id, status, folder_handle, folder_url, final_handle, final_url, made_at) values
+  ('00000000-0000-0000-0000-000000005a35', 'made', 'rlsH35a', 'https://mega.nz/folder/rls35a#k1', 'rlsF35a', 'https://mega.nz/folder/rls35final#k2', now()),
+  ('00000000-0000-0000-0000-000000005a36', 'made', 'rlsH36a', 'https://mega.nz/folder/rls36a#k1', 'rlsF36a', 'https://mega.nz/folder/rls36final#k2', now());
+
+-- Crew A: no rows; own shoot's folder_url only; nothing on other shoots; no writes, no owner or server calls.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb;
+begin
+  if exists (select 1 from public.shoot_storage) then raise exception 'FAIL: crew reads shoot_storage rows'; end if;
+  j := public.shoot_folder('00000000-0000-0000-0000-000000005a35');
+  if j ->> 'folder_url' is distinct from 'https://mega.nz/folder/rls35a#k1' then raise exception 'FAIL: crew on the shoot does not get folder_url'; end if;
+  if j ->> 'final_url' is not null or j ? 'status' or j ? 'error' then raise exception 'FAIL: crew gets final_url or status before it is shared'; end if;
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a36') is not null then raise exception 'FAIL: crew gets the folder of a shoot they are not on'; end if;
+  j := public.my_footage_folders();
+  if j ->> '00000000-0000-0000-0000-000000005a35' is null or j ? '00000000-0000-0000-0000-000000005a36' then raise exception 'FAIL: my_footage_folders'; end if;
+  if j::text ~ 'final' then raise exception 'FAIL: my_footage_folders carries a final link'; end if;
+  if not exists (select 1 from public.edit_folders(array['00000000-0000-0000-0000-0000000ed35a'::uuid]) f where f.folder_url is not null and f.final_url is null) then
+    raise exception 'FAIL: edit_folders for crew'; end if;
+  perform pg_temp.rls_expect($q$insert into public.shoot_storage (shoot_id) values ('00000000-0000-0000-0000-000000005a36')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.shoot_storage set final_shared = true$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mega_queue('00000000-0000-0000-0000-000000005a35')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_queue()$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_share_final('00000000-0000-0000-0000-000000005a35', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.mega_claim(5, false)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mega_kick()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.mega_todo(false)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed35a', 'approved', null, null)$q$, 'NOT_LEAD');
+end $$;
+reset role;
+
+-- Crew B (not on the shoot): nothing, even through the edit.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') is not null then raise exception 'FAIL: crew B gets A''s shoot folder'; end if;
+  if public.my_footage_folders() ? '00000000-0000-0000-0000-000000005a35' then raise exception 'FAIL: crew B my_footage_folders'; end if;
+  if exists (select 1 from public.edit_folders(array['00000000-0000-0000-0000-0000000ed35a'::uuid])) then raise exception 'FAIL: crew B edit_folders'; end if;
+end $$;
+reset role;
+
+-- Partner: reads every row and final_url; can't queue or share.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.shoot_storage where shoot_id in ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-000000005a36')) <> 2 then
+    raise exception 'FAIL: partner does not read shoot_storage'; end if;
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a36') ->> 'final_url' is null then raise exception 'FAIL: partner shoot_folder final_url'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_queue('00000000-0000-0000-0000-000000005a35')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_share_final('00000000-0000-0000-0000-000000005a35', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$update public.shoot_storage set error = 'x'$q$, 'permission denied');
+end $$;
+reset role;
+
+-- Owner: reads all, queues (not a cancelled shoot), shares the final link with the crew.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'status' <> 'made' then raise exception 'FAIL: owner shoot_folder status'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_queue('00000000-0000-0000-0000-000000005a38')$q$, 'NOT_BOOKED');
+  perform pg_temp.rls_expect($q$insert into public.shoot_storage (shoot_id) values ('00000000-0000-0000-0000-000000005a37')$q$, 'permission denied');
+  if public.mega_queue('00000000-0000-0000-0000-000000005a36') <> 1 then raise exception 'FAIL: mega_queue one shoot'; end if;
+  if (select status from public.shoot_storage where shoot_id = '00000000-0000-0000-0000-000000005a36') <> 'queued' then raise exception 'FAIL: mega_queue status'; end if;
+  perform public.mega_share_final('00000000-0000-0000-0000-000000005a35', true);
+end $$;
+reset role;
+
+-- Crew A sees the final link once shared.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'final_url' is distinct from 'https://mega.nz/folder/rls35final#k2' then
+    raise exception 'FAIL: crew does not get the shared final_url'; end if;
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.shoot_storage', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.shoot_folder('00000000-0000-0000-0000-000000005a35')$q$, 'permission denied');
+  perform pg_temp.rls_expect('select public.my_footage_folders()', 'permission denied');
+  perform pg_temp.rls_expect('select public.mega_queue()', 'permission denied');
+  perform pg_temp.rls_expect('select public.mega_kick()', 'permission denied');
+end $$;
+reset role;
+
+-- Service role (the Edge Function): the private client's new shoot is on the work list with
+-- its public title; once claimed it's locked, so a second run doesn't take it.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r record;
+begin
+  if not exists (select 1 from public.mega_todo(false) where shoot_id = '00000000-0000-0000-0000-000000005a37') then
+    raise exception 'FAIL: mega_todo misses a new booked shoot'; end if;
+  if exists (select 1 from public.mega_todo(true) where shoot_id in ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-000000005a38')) then
+    raise exception 'FAIL: mega_todo lists a made or cancelled shoot'; end if;
+  select * into r from public.mega_claim(25, false) c where c.shoot_id = '00000000-0000-0000-0000-000000005a37';
+  if found then
+    if r.label <> 'Headshots' or r.kind <> 'Photo' then raise exception 'FAIL: mega_claim label % / %', r.label, r.kind; end if;
+    if exists (select 1 from public.mega_todo(true) where shoot_id = '00000000-0000-0000-0000-000000005a37') then
+      raise exception 'FAIL: a claimed shoot is still on the work list'; end if;
+  end if;
+  perform public.mega_kick();
+end $$;
+reset role;
+
+-- Approve with no link: the shoot's 04 Final link is used; with no folder, BAD_LINK as before.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed35a', 'approved', null, null);
+  if (select mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed35a') is distinct from 'https://mega.nz/folder/rls35final#k2' then
+    raise exception 'FAIL: approve did not prefill the final link'; end if;
+end $$;
+reset role;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

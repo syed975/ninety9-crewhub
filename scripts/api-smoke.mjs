@@ -56,6 +56,9 @@ const READ_ONLY_RPCS = {
   onboarding_progress: {},
   // 0027 global search: security invoker; returns nothing without a signed-in person
   search_all: { q: 'test', lim: 8 },
+  // 0035 MEGA folders: stable; nothing without a signed-in person
+  shoot_folder: { shoot: '00000000-0000-0000-0000-000000000000' },
+  my_footage_folders: {},
   // 0029 Schedule lanes: owner/partner only; nothing without a signed-in person
   schedule_lanes: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },
   // 0028 edit board + gear: stable; return nothing without a signed-in person

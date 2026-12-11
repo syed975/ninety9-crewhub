@@ -31,3 +31,13 @@ export function ticketStatus(status: string | null | undefined): string {
     default: return status || 'Open';
   }
 }
+
+/** Slate status color (.chip.ok / .wn / .dg / .in) for a stored value: a word plus a color. */
+export function statusTone(status: string | null | undefined): 'ok' | 'wn' | 'dg' | 'in' {
+  switch (status) {
+    case 'done': case 'Delivered': case 'grabbed': case 'in_progress': case 'scheduled': return 'ok';
+    case 'open': case 'In review': case 'tentative': return 'wn';
+    case 'cancelled': return 'dg';
+    default: return 'in'; // Not started, In progress
+  }
+}

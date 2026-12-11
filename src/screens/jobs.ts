@@ -15,7 +15,7 @@ import { gearDesk } from '../lib/gear';
 import { myOffers, offerTicket, partName, respondOffer, longDay } from '../lib/shoots';
 import { openShoot } from '../lib/shootlink';
 import { assignTicket, hubCounts, type HubCounts } from '../lib/hubs';
-import { editStatus, ticketStatus } from '../lib/status';
+import { editStatus, statusTone, ticketStatus } from '../lib/status';
 import type { Ctx } from '../modules/types';
 import { openTicketsView, partLabel, when } from './tickets';
 import { openEditCard } from './edits';
@@ -92,7 +92,7 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
       if (!mine.length) return h('p', { class: 'empty' }, 'No edits on you. Grab one under Open.');
       return h('div', { class: 'list' }, ...mine.map((e) => h('button', { type: 'button', class: 'row tap', onclick: (() => openEditCard(ctx, e.id)) as EventListener },
         h('span', { class: 'grow' }, h('b', {}, e.title), h('span', { class: 'meta block' }, [e.client, e.due ? 'Due ' + shortDate(e.due) : 'No due date'].filter(Boolean).join(' · '))),
-        h('span', { class: 'chip' }, editStatus(e.status)))));
+        h('span', { class: 'chip ' + statusTone(e.status) }, editStatus(e.status)))));
     }
 
     case 'gear': {
@@ -130,7 +130,7 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
     const msg = h('p', { class: 'msg' });
     const head = h('div', { class: 'row-line' },
       t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!, 'jobs')) as EventListener }, t.title) : h('b', {}, t.title),
-      h('span', { class: t.status === 'open' ? 'chip on' : 'chip' }, ticketStatus(t.status)));
+      h('span', { class: 'chip ' + statusTone(t.status) }, ticketStatus(t.status)));
     const meta = h('div', { class: 'meta muted' }, [partLabel(t), when(t), t.clients?.name, t.status === 'open' ? null : nameOf(t.person_id)].filter(Boolean).join(' · '));
     if (t.status !== 'open') return h('div', { class: 'job' }, head, meta);
 

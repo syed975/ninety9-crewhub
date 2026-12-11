@@ -7,8 +7,12 @@
 // closes the ticket) or Request changes (a note; revisions + 1, back to In progress, the editor
 // is told). The database functions check all of this; the buttons only show who can use them.
 // Crew see job titles by the public rule and no private client names (edit_board()).
+// Each send for review is a version (v1, v2, ...), worked out from the review history
+// (lib/versions.ts); the approved one is marked. Approve and Request changes ask once.
 import '../styles/edits.css';
 import { h } from '../lib/dom';
+import { ask } from '../lib/ask';
+import { versionsOf, type Versions } from '../lib/versions';
 import {
   approveEdit, editBoard, requestChanges, reviewsFor, sendForReview, startEdit, STEPS,
   type BoardEdit, type ReviewRow, type Step,
@@ -35,7 +39,7 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     return h('div', { class: 'section' }, h('p', { class: 'empty' }, "Edits didn't load."),
       h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.refresh()) as EventListener }, 'Try again'));
   }
-  const history = await reviewsFor(rows.filter((e) => e.status !== 'Delivered').map((e) => e.id));
+  const history = await reviewsFor(rows.map((e) => e.id));
   const t0 = localToday();
   const act = async (fn: () => Promise<string | null>, ok: string) => ctx.refresh((await fn()) ?? ok);
   const byStep = (s: Step) => rows.filter((e) => e.status === s);
@@ -49,11 +53,13 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     const canReview = lead && e.status === 'In review';
     const meta = [e.client, lead && !mine ? e.editor : null].filter(Boolean).join(' · ');
     const past = history.filter((r) => r.edit_id === e.id);
+    const v = versionsOf(past);
     return h('article', { class: 'job eb-card' + (late ? ' late' : ''), 'aria-label': e.title },
       h('div', { class: 'row-line' }, h('b', { class: 'eb-title' }, e.title),
         showStep ? h('span', { class: 'chip' + (e.status === 'In review' ? ' on' : '') }, e.status) : null),
       meta ? h('div', { class: 'meta muted' }, meta) : null,
       h('div', { class: 'eb-tags' },
+        versionChip(e, v),
         e.due ? h('span', { class: late ? 'chip late' : 'chip' }, (late ? 'Late · due ' : 'Due ') + shortDate(e.due)) : h('span', { class: 'chip' }, 'No due date'),
         e.revisions ? h('span', { class: 'chip' }, `${e.revisions} ${plural(e.revisions, 'revision')}`) : null,
         e.changes_requested ? h('span', { class: 'chip eb-flag' }, 'Changes requested') : null,
@@ -65,8 +71,8 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
         ? h('div', { class: 'actions mt8' }, h('button', { type: 'button', class: 'btn small primary', onclick: (() => act(() => startEdit(e.id), `${e.title}: started`)) as EventListener }, 'Start'))
         : null,
       mine && (e.status === 'Not started' || e.status === 'In progress') ? sendForm(e) : null,
-      canReview ? reviewForms(e) : null,
-      past.length ? historyFold(past) : null);
+      canReview ? reviewForms(e, v) : null,
+      past.length ? historyFold(past, v) : null);
   };
 
   const links = (e: BoardEdit) => {
@@ -84,22 +90,38 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
         h('button', { type: 'button', class: 'btn primary', onclick: (() => act(() => sendForReview(e.id, link.value), `${e.title}: sent for review`)) as EventListener }, 'Send')));
   };
 
-  const reviewForms = (e: BoardEdit) => {
+  // "v2" while it moves; "v2 approved" once delivered. Nothing before the first send.
+  const versionChip = (e: BoardEdit, v: Versions) => {
+    if (!v.current) return null;
+    if (e.status === 'Delivered' && v.approved) return h('span', { class: 'chip on eb-ver' }, `v${v.approved} approved`);
+    return h('span', { class: 'chip eb-ver' + (e.status === 'In review' ? ' on' : '') }, `v${v.current}` + (e.status === 'In review' ? ' in review' : ''));
+  };
+
+  const reviewForms = (e: BoardEdit, v: Versions) => {
+    const ver = v.current ? `v${v.current} of ` : '';
     const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'Delivery link (MEGA, Drive or Frame.io)', 'aria-label': 'Delivery link for ' + e.title, value: e.delivery_link ?? '' }) as HTMLInputElement;
     const note = h('textarea', { rows: '3', placeholder: 'What needs to change', 'aria-label': 'Changes for ' + e.title }) as HTMLTextAreaElement;
     return h('div', { class: 'eb-review' },
       h('details', { class: 'eb-act' }, h('summary', { class: 'btn small primary' }, 'Approve'),
         h('div', { class: 'stack mt8' }, link,
-          h('button', { type: 'button', class: 'btn primary', onclick: (() => act(() => approveEdit(e.id, link.value), `${e.title}: delivered`)) as EventListener }, 'Approve and deliver'))),
+          h('button', { type: 'button', class: 'btn primary', onclick: (async () => {
+            if (!(await ask(`Approve ${ver}${e.title}?`, 'Approve and deliver', 'It is marked Delivered and the editor is told.'))) return;
+            await act(() => approveEdit(e.id, link.value), `${e.title}: v${v.current || 1} approved`);
+          }) as EventListener }, 'Approve and deliver'))),
       h('details', { class: 'eb-act' }, h('summary', { class: 'btn small' }, 'Request changes'),
         h('div', { class: 'stack mt8' }, note,
-          h('button', { type: 'button', class: 'btn', onclick: (() => act(() => requestChanges(e.id, note.value), `Changes sent to ${e.editor ?? 'the editor'}`)) as EventListener }, 'Send changes'))));
+          h('button', { type: 'button', class: 'btn', onclick: (async () => {
+            if (!note.value.trim()) { await act(() => requestChanges(e.id, note.value), ''); return; } // shows "Say what needs to change."
+            if (!(await ask(`Send changes on ${ver}${e.title} to ${e.editor ?? 'the editor'}?`, 'Send changes'))) return;
+            await act(() => requestChanges(e.id, note.value), `Changes sent to ${e.editor ?? 'the editor'}`);
+          }) as EventListener }, 'Send changes'))));
   };
 
-  const historyFold = (past: ReviewRow[]) => h('details', { class: 'fold eb-hist' }, h('summary', {}, `History (${past.length})`),
-    h('ul', {}, ...past.map((r) => h('li', {},
+  const historyFold = (past: ReviewRow[], v: Versions) => h('details', { class: 'fold eb-hist' }, h('summary', {}, `History (${past.length})`),
+    h('ul', {}, ...past.map((r) => h('li', { class: r.decision === 'approved' ? 'approved' : undefined },
       h('span', { class: 'when' }, dateTime(r.at)), ' ',
-      { sent: 'Sent for review', approved: 'Approved', changes: 'Changes requested' }[r.decision],
+      h('b', { class: 'eb-v' }, `v${v.of.get(r.id) ?? 1}`), ' ',
+      { sent: 'sent for review', approved: 'approved', changes: 'changes requested' }[r.decision],
       r.people?.name ? ` by ${r.people.name.split(' ')[0]}` : '',
       r.note ? h('div', { class: 'meta muted' }, r.note) : null))));
 

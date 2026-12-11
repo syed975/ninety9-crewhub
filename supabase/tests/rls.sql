@@ -2740,6 +2740,182 @@ begin
   end;
 end $$;
 
+-- 31. Field polish (0031): Got it on the call time, parking note, offline-safe clock and
+-- check-in, the "Still clocked in?" nudge and the 8 PM not-confirmed alert. Test rows by fixed id.
+-- Shoot 5a31 is tomorrow (A and B on it, call 1:30 PM). Shoot 5a3c ended an hour ago (A on it).
+reset role;
+update public.time_clock set ended_at = greatest(started_at, now())
+ where person_id = '00000000-0000-0000-0000-0000000000c1' and ended_at is null;
+insert into public.shoots (id, client_id, title, kind, day, start_time, call_time, status) values
+  ('00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-00000000c11e', 'RLS call sheet shoot', 'Video', public.central_today() + 1, '2 PM', '1:30 PM', 'scheduled');
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, status) values
+  ('00000000-0000-0000-0000-000000005a3c', '00000000-0000-0000-0000-00000000c11e', 'RLS ended shoot', 'Video',
+   ((now() - interval '1 hour') at time zone 'America/Chicago')::date,
+   to_char((now() - interval '3 hours') at time zone 'America/Chicago', 'FMHH12:MI AM'),
+   to_char((now() - interval '1 hour') at time zone 'America/Chicago', 'FMHH12:MI AM'), 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f31a', '00000000-0000-0000-0000-00000000aa31', '00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS call sheet shoot', 'Video', public.central_today() + 1, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f31b', '00000000-0000-0000-0000-00000000aa31', '00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS call sheet shoot', 'Video', public.central_today() + 1, 'grabbed', '00000000-0000-0000-0000-0000000000c2'),
+  ('00000000-0000-0000-0000-00000000f31c', '00000000-0000-0000-0000-00000000aa3c', '00000000-0000-0000-0000-000000005a3c', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS ended shoot', 'Video', null, 'grabbed', '00000000-0000-0000-0000-0000000000c1');
+
+-- 31a. Owner sets parking. Crew B confirms the call time.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+select public.set_shoot_parking('00000000-0000-0000-0000-000000005a31', 'Garage on 2nd St, level 3');
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+select public.shoot_confirm('00000000-0000-0000-0000-000000005a31');
+
+-- 31b. Crew A: own confirm only, can't write rows or parking, Got it is safe to send twice.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare x jsonb;
+begin
+  if exists (select 1 from public.shoot_confirms where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew reads other people''s confirms'; end if;
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if not (x->>'must_confirm')::boolean or x->>'confirmed_at' is not null then
+    raise exception 'FAIL: crew A should be asked for Got it (%)', x; end if;
+  if x->'confirms' <> '[]'::jsonb then raise exception 'FAIL: crew sees who confirmed'; end if;
+  if x->>'parking' is distinct from 'Garage on 2nd St, level 3' then raise exception 'FAIL: crew on the shoot misses the parking note'; end if;
+  if public.shoot_extras('00000000-0000-0000-0000-0000000005a1') is not null then
+    raise exception 'FAIL: shoot_extras opens a shoot crew A is not on'; end if;
+  begin
+    insert into public.shoot_confirms (shoot_id, person_id, call_time_seen) values ('00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-0000000000c2', 'x');
+    raise exception 'FAIL: crew wrote a confirm row directly';
+  exception when insufficient_privilege then null;
+  end;
+  perform pg_temp.rls_expect($q$select public.set_shoot_parking('00000000-0000-0000-0000-000000005a31', 'Street')$q$, 'NOT_ALLOWED');
+  update public.shoots set parking = 'Street' where id = '00000000-0000-0000-0000-000000005a31';
+  perform pg_temp.rls_expect($q$select public.shoot_confirm('00000000-0000-0000-0000-0000000005a1')$q$, 'NOT_YOURS');
+  perform public.shoot_confirm('00000000-0000-0000-0000-000000005a31');
+  perform public.shoot_confirm('00000000-0000-0000-0000-000000005a31');
+  if (select count(*) from public.shoot_confirms where shoot_id = '00000000-0000-0000-0000-000000005a31') <> 1 then
+    raise exception 'FAIL: Got it twice should leave one row'; end if;
+  if public.shoot_extras('00000000-0000-0000-0000-000000005a31')->>'confirmed_at' is null then
+    raise exception 'FAIL: Got it did not confirm'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select parking from public.shoots where id = '00000000-0000-0000-0000-000000005a31') <> 'Garage on 2nd St, level 3' then
+    raise exception 'FAIL: crew changed the parking note'; end if;
+end $$;
+
+-- 31c. Partner reads all confirms; changing the call time resets them.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare x jsonb;
+begin
+  if (select count(*) from public.shoot_confirms where shoot_id = '00000000-0000-0000-0000-000000005a31') <> 2 then
+    raise exception 'FAIL: partner cannot read every confirm'; end if;
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if (select count(*) from jsonb_array_elements(x->'confirms') e where (e->>'ok')::boolean) <> 2 then
+    raise exception 'FAIL: partner should see 2 confirmed (%)', x->'confirms'; end if;
+  perform public.set_shoot_info('00000000-0000-0000-0000-000000005a31', '1 PM', null);
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if exists (select 1 from jsonb_array_elements(x->'confirms') e where (e->>'ok')::boolean) then
+    raise exception 'FAIL: a call time change did not reset the confirms'; end if;
+  perform public.set_shoot_parking('00000000-0000-0000-0000-000000005a31', '  ');
+  if (select parking from public.shoots where id = '00000000-0000-0000-0000-000000005a31') is not null then
+    raise exception 'FAIL: partner could not clear the parking note'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.shoot_confirms where shoot_id = '00000000-0000-0000-0000-000000005a31') <> 2 then
+    raise exception 'FAIL: owner cannot read every confirm'; end if;
+end $$;
+
+-- 31d. Crew A: asked again after the change; an old offline Got it stays stale. Offline replay
+-- of clock in/out and check-in is safe to send twice and keeps the tapped time.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare x jsonb; c uuid; h1 uuid; h2 uuid; t1 timestamptz; t2 timestamptz;
+begin
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if x->>'confirmed_at' is not null or not (x->>'call_changed')::boolean then
+    raise exception 'FAIL: crew A not asked again after the call time changed (%)', x; end if;
+  perform public.shoot_confirm('00000000-0000-0000-0000-000000005a31', public.call_key(public.central_today() + 1, '1:30 PM', '2 PM'), now() - interval '1 hour');
+  if public.shoot_extras('00000000-0000-0000-0000-000000005a31')->>'confirmed_at' is not null then
+    raise exception 'FAIL: an offline Got it for the old call time counted'; end if;
+
+  c := public.clock_in_at('00000000-0000-0000-0000-0000000031c1', now() - interval '2 hours');
+  if c <> '00000000-0000-0000-0000-0000000031c1' or public.clock_in_at('00000000-0000-0000-0000-0000000031c1', now()) <> c then
+    raise exception 'FAIL: clock_in_at twice should return the same clock'; end if;
+  if (select count(*) from public.time_clock where person_id = public.my_person_id() and ended_at is null) <> 1 then
+    raise exception 'FAIL: clock_in_at twice made two clocks'; end if;
+  if (select started_at from public.time_clock where id = c) <> now() - interval '2 hours' then
+    raise exception 'FAIL: clock_in_at did not keep the tapped time'; end if;
+  perform pg_temp.rls_expect($q$select public.clock_in_at('00000000-0000-0000-0000-0000000031c9', now())$q$, 'ALREADY_CLOCKED_IN');
+  h1 := public.clock_out_at('00000000-0000-0000-0000-0000000031d1', now() - interval '1 hour');
+  h2 := public.clock_out_at('00000000-0000-0000-0000-0000000031d1', now());
+  if h1 is null or h1 <> h2 then raise exception 'FAIL: clock_out_at twice should return the same hours row'; end if;
+  if not exists (select 1 from public.hours where id = h1 and hours = 1 and note like '%sent offline%') then
+    raise exception 'FAIL: offline clock out should log 1h marked sent offline'; end if;
+  if (select count(*) from public.hours where person_id = public.my_person_id() and id = h1) <> 1 then
+    raise exception 'FAIL: clock_out_at twice logged twice'; end if;
+  -- A future time is clamped to now; a time days ago to 24 hours back.
+  c := public.clock_in_at('00000000-0000-0000-0000-0000000031c2', now() - interval '5 days');
+  if (select started_at from public.time_clock where id = c) <> now() - interval '24 hours' then
+    raise exception 'FAIL: clock_in_at did not clamp an old time'; end if;
+  perform public.clock_cancel();
+  -- Check-in on the ended shoot (today), sent twice: the first time wins.
+  if ((now() - interval '1 hour') at time zone 'America/Chicago')::date = public.central_today() then
+    t1 := public.check_in_at('00000000-0000-0000-0000-000000005a3c', now() - interval '3 hours');
+    t2 := public.check_in_at('00000000-0000-0000-0000-000000005a3c', now());
+    if t1 <> t2 or t1 <> now() - interval '3 hours' then raise exception 'FAIL: check_in_at twice changed the time'; end if;
+  end if;
+  perform pg_temp.rls_expect($q$select public.check_in_at('00000000-0000-0000-0000-000000005a31', now())$q$, 'NOT_TODAY');
+  -- Still clocked in from before the shoot ended: the nudge below finds this clock.
+  perform public.clock_in_at('00000000-0000-0000-0000-0000000031c3', now() - interval '150 minutes');
+  if exists (select 1 from public.field_alerts) then raise exception 'FAIL: crew reads field_alerts'; end if;
+  perform pg_temp.rls_expect('select public.clock_nudges()', 'permission denied');
+  perform pg_temp.rls_expect('select public.confirm_alerts()', 'permission denied');
+end $$;
+
+-- 31e. The sync: "Still clocked in?" once per clock; 8 PM alert to Zuhayr once per shoot per day.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare eight timestamptz := (public.central_today() + time '20:05') at time zone 'America/Chicago';
+begin
+  perform public.clock_nudges();
+  perform public.clock_nudges();
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1' and kind = 'clock'
+       and ref = 'clock:00000000-0000-0000-0000-0000000031c3' and link = '?tab=hours&section=clock') <> 1 then
+    raise exception 'FAIL: Still clocked in? should go to crew A exactly once'; end if;
+  if public.confirm_alerts(eight - interval '2 hours') <> 0 then raise exception 'FAIL: not-confirmed alert before 8 PM'; end if;
+  perform public.confirm_alerts(eight);
+  perform public.confirm_alerts(eight + interval '30 minutes');
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'shoot'
+       and ref = 'confirm:00000000-0000-0000-0000-000000005a31:' || public.central_today()) <> 1 then
+    raise exception 'FAIL: Zuhayr should hear once about unconfirmed crew'; end if;
+  if not exists (select 1 from public.notifications where ref = 'confirm:00000000-0000-0000-0000-000000005a31:' || public.central_today()
+                  and body like 'Not yet: Test, Test.%') then
+    raise exception 'FAIL: not-confirmed alert should name both crew'; end if;
+  if exists (select 1 from public.notifications where ref like 'confirm:00000000-0000-0000-0000-000000005a31:%'
+              and person_id in ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2')) then
+    raise exception 'FAIL: not-confirmed alert went to someone other than Zuhayr'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select * from public.shoot_confirms', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.field_alerts', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.shoot_extras('00000000-0000-0000-0000-000000005a31')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.shoot_confirm('00000000-0000-0000-0000-000000005a31')$q$, 'permission denied');
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

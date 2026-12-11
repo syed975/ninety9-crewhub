@@ -21,6 +21,8 @@ import { onChanges, grabTicket, listTickets } from '../lib/data';
 import { fetchHome, homeBadges, homeIsFresh, layoutFor, savedHome, saveLayout, type HomeData, type Layout } from '../lib/home';
 import { checkIn, longDay, partName, respondOffer } from '../lib/shoots';
 import { clockIn } from '../lib/pay';
+import { ask } from '../lib/ask';
+import { QUEUED } from '../lib/outbox';
 import { boardGotIt, parseLink, markRead } from '../lib/notify';
 import { saveAnswer } from '../lib/office';
 import { openShoot } from '../lib/shootlink';
@@ -271,10 +273,10 @@ function nextCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
   if (n.is_today) {
     onDay.push(n.checked_in_at
       ? h('span', { class: 'chip on' }, 'Checked in ' + new Date(n.checked_in_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))
-      : btn('I\'m here', () => void act(() => checkIn(n.shoot_id), 'Checked in.'), 'btn primary'));
+      : btn('I\'m here', () => void act(async () => { const r = await checkIn(ctx.me.id, n.shoot_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Checked in.'), 'btn primary'));
     onDay.push(d.clock
       ? h('span', { class: 'chip on' }, 'Clocked in')
-      : btn('Clock in', () => void act(() => clockIn(n.ticket_id), 'Clocked in.'), 'btn'));
+      : btn('Clock in', () => void act(async () => { const r = await clockIn(ctx.me.id, n.ticket_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Clocked in.'), 'btn'));
   }
   return h('div', { class: 'hnext' },
     h('div', { class: 'hnext-top' }, ticking(target),
@@ -296,7 +298,7 @@ function offersCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
       h('div', { class: 'meta' }, `From ${o.offered_by ?? 'Zuhayr'}`)),
     h('div', { class: 'actions' },
       btn('Accept', () => void act(async () => { const [e, r] = await respondOffer(o.offer_id, true); return e ?? (r === 'accepted' ? null : 'This offer has run out.'); }, `It's yours: ${o.title}`), 'btn small primary'),
-      btn('Decline', () => void act(async () => (await respondOffer(o.offer_id, false))[0], 'Declined.'))))));
+      btn('Decline', async () => { if (await ask('Decline this shoot?', 'Decline', 'It goes back to Zuhayr to offer to someone else.')) void act(async () => (await respondOffer(o.offer_id, false))[0], 'Declined.'); })))));
 }
 
 function dayCard(d: HomeData, ctx: Ctx): HTMLElement | null {

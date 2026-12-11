@@ -3,6 +3,7 @@
 // crew get private clients by job type only, first names, no phone numbers, no prices.
 import { supabase } from './supabase';
 import { remember } from './offline';
+import { runOrQueue } from './outbox';
 
 export interface CrewOn {
   person_id: string; name: string; color: string | null; parts: string[]; kinds: string[]; status: string;
@@ -92,8 +93,34 @@ export async function withdrawOffer(offer: string): Promise<string | null> {
   return fail(error);
 }
 
-export async function checkIn(shoot: string): Promise<string | null> {
-  const { error } = await supabase.rpc('check_in', { shoot });
+/** What the shoot page adds (0031): parking, Got it state, who has confirmed (owner/partner). */
+export interface ShootExtras {
+  parking: string | null; call_key: string; must_confirm: boolean; confirmed_at: string | null; call_changed: boolean;
+  confirms: { person_id: string; name: string; ok: boolean; at: string | null }[];
+}
+
+export async function shootExtras(id: string): Promise<ShootExtras | null> {
+  const { data, error } = await supabase.rpc('shoot_extras', { shoot: id });
+  return remember<ShootExtras | null>(`shoot_x:${id}`, error ? null : (data as ShootExtras | null), null);
+}
+
+/** Field taps that work offline (lib/outbox.ts). queued: saved on the phone, sent later. */
+export interface FieldResult { error: string | null; queued: boolean }
+
+/** "I'm here", with the tap time (check_in_at, 0031). */
+export async function checkIn(person: string, shoot: string): Promise<FieldResult> {
+  const r = await runOrQueue('check_in', person, { shoot });
+  return { error: fail(r.error), queued: r.queued };
+}
+
+/** Got it on the call time. seen: the call key on screen, so a late send can't confirm a newer time. */
+export async function confirmCall(person: string, shoot: string, seen: string): Promise<FieldResult> {
+  const r = await runOrQueue('confirm', person, { shoot, seen });
+  return { error: fail(r.error), queued: r.queued };
+}
+
+export async function setParking(shoot: string, parking: string): Promise<string | null> {
+  const { error } = await supabase.rpc('set_shoot_parking', { shoot, parking });
   return fail(error);
 }
 

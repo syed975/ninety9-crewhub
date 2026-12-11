@@ -4,10 +4,11 @@
 // partner_money); RLS enforces all of it, these helpers just ask.
 import { supabase } from './supabase';
 import { remember } from './offline';
+import { clockWithQueue, runOrQueue } from './outbox';
 
 export type HourStatus = 'pending' | 'approved' | 'paid' | 'footage';
 
-export interface Clock { id: string; ticket_id: string | null; started_at: string; note: string | null }
+export interface Clock { id: string; ticket_id: string | null; started_at: string; note: string | null; pending?: boolean }
 export interface WeekRow { id: string; date: string; hours: number; note: string | null; ticket_id: string | null; status: HourStatus; rate: number; est_pay: number }
 export interface Statement { period_id: string; start_date: string; end_date: string; hours: number; amount: number; status: 'paid' | 'unpaid'; paid_at: string | null }
 export interface Period { id: string; start_date: string; end_date: string; status: 'open' | 'closed' | 'paid'; closed_at: string | null; paid_at: string | null; note: string | null }
@@ -58,27 +59,30 @@ export function range(a: string, b: string): string {
 
 // ---------------------------------------------------------------- clock (crew)
 
-/** Your running clock, or null. undefined = couldn't load and nothing saved. */
+/** Your running clock, or null. undefined = couldn't load and nothing saved. A clock in or
+ * out still waiting in the offline queue (outbox.ts) is applied on top, marked pending. */
 export async function myClock(personId: string): Promise<Clock | null | undefined> {
   const { data, error } = await supabase.from('time_clock').select('id, ticket_id, started_at, note')
     .eq('person_id', personId).is('ended_at', null).maybeSingle();
   // Wrapped in {c} because remember() reads a bare null as "the request failed".
   const got = await remember<{ c: Clock | null } | null>(`clock:${personId}`, error ? null : { c: (data as Clock) ?? null }, null);
-  return got ? got.c : undefined;
+  return got ? clockWithQueue(got.c, personId) : undefined;
 }
 
-export async function clockIn(ticketId: string | null, note = ''): Promise<string | null> {
-  const { error } = await supabase.rpc('clock_in', { ticket: ticketId, note: note || null });
-  return fail(error);
+/** Clock in and out work offline: queued: true means saved on the phone, sent later (0031). */
+export interface ClockResult { error: string | null; queued: boolean; hours: number }
+
+export async function clockIn(personId: string, ticketId: string | null, note = ''): Promise<ClockResult> {
+  const r = await runOrQueue('clock_in', personId, { ticket: ticketId, note: note || null });
+  return { error: fail(r.error), queued: r.queued, hours: 0 };
 }
 
-/** Returns [error, hours logged]. hours 0 = under 8 minutes, nothing logged. */
-export async function clockOut(note = ''): Promise<[string | null, number]> {
-  const { data, error } = await supabase.rpc('clock_out', { note: note || null });
-  if (error) return [fail(error), 0];
-  if (!data) return [null, 0];
-  const { data: row } = await supabase.from('hours').select('hours').eq('id', data as string).maybeSingle();
-  return [null, Number(row?.hours ?? 0)];
+/** hours 0 = under 8 minutes, nothing logged (or not known yet when queued). */
+export async function clockOut(personId: string, note = ''): Promise<ClockResult> {
+  const r = await runOrQueue('clock_out', personId, { note: note || null });
+  if (r.error || r.queued || !r.data) return { error: fail(r.error), queued: r.queued, hours: 0 };
+  const { data: row } = await supabase.from('hours').select('hours').eq('id', r.data as string).maybeSingle();
+  return { error: null, queued: false, hours: Number(row?.hours ?? 0) };
 }
 
 export async function clockCancel(): Promise<string | null> {

@@ -3,17 +3,23 @@
 // shoot_page() in 0020: crew see private clients by job type, first names, no phones and
 // only their own check-in; owner/partner see everyone, phones, check-ins and offers.
 // No prices anywhere (none are stored).
+// 0031 adds: Got it on the call time (crew; owner/partner see who has confirmed), a parking
+// note, and offline-safe "I'm here" and Got it (lib/outbox.ts). Decline asks once.
 import { dot, h } from '../lib/dom';
+import { ask } from '../lib/ask';
+import { pending, QUEUED } from '../lib/outbox';
 import { grabTicket, onChanges } from '../lib/data';
 import { addShot, removeShot, shotChecks, shotList, tickShot, type ShotItem } from '../lib/crew';
 import { teamList } from '../lib/hub';
 import {
-  addComment, checkIn, deleteComment, longDay, offerTicket, partName, respondOffer, setShootInfo, shootPage,
-  whoIsFree, withdrawOffer, hourRuns, type OpenSlot, type ShootPage,
+  addComment, checkIn, confirmCall, deleteComment, longDay, offerTicket, partName, respondOffer, setParking, setShootInfo,
+  shootExtras, shootPage, whoIsFree, withdrawOffer, hourRuns, centralToday, type FieldResult, type OpenSlot, type ShootPage,
+  type ShootExtras,
 } from '../lib/shoots';
 import { closeShoot } from '../lib/shootlink';
 import type { Ctx } from '../modules/types';
 import '../styles/shoots.css';
+import '../styles/field.css';
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const RSVP: Record<string, string> = { yes: 'Yes', no: 'No', maybe: 'Maybe', here: "I'm here", wrapped: 'Wrapped' };
@@ -30,13 +36,16 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
       h('p', { class: 'empty' }, "This shoot can't be opened. It may be over, cancelled, or someone else has it."));
   }
   const canTick = p.on_shoot || p.lead;
-  const [items, checks, team, free] = await Promise.all([
+  const [items, checks, team, free, x] = await Promise.all([
     canTick ? shotList([id]) : Promise.resolve([] as ShotItem[]),
     canTick ? shotChecks([id]) : Promise.resolve([]),
     p.lead ? teamList() : Promise.resolve([]),
     p.lead && p.day ? whoIsFree(p.day) : Promise.resolve([]),
+    shootExtras(id),
   ]);
   const act = async (fn: () => Promise<string | null>, ok: string) => { const err = await fn(); ctx.refresh(err ?? ok); };
+  // Field taps that may be queued offline.
+  const field = async (fn: () => Promise<FieldResult>, ok: string) => { const r = await fn(); ctx.refresh(r.error ?? (r.queued ? QUEUED : ok)); };
 
   const root = h('div', { class: 'shoot' }, back);
 
@@ -59,7 +68,10 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   } else {
     whenRows.push(fact('Place', p.private && !p.on_shoot ? 'Shown once you have the shoot' : 'Not set'));
   }
+  if (x?.parking) whenRows.push(fact('Parking', x.parking));
   root.append(h('section', { class: 'section facts', id: 'sec-when' }, ...whenRows));
+  const call = callSection(p, x, me.id, field);
+  if (call) root.append(call);
 
   // ---- my offer (crew): accept / decline
   const mine = p.offers.find((o) => o.person_id === me.id && o.status === 'offered');
@@ -74,6 +86,7 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
           ctx.refresh(err ?? (r === 'accepted' ? "It's yours." : 'This offer has run out.'));
         }) as EventListener }, 'Accept'),
         h('button', { type: 'button', class: 'btn', onclick: (async () => {
+          if (!(await ask('Decline this shoot?', 'Decline', 'It goes back to Zuhayr to offer to someone else.'))) return;
           const [err] = await respondOffer(mine.id, false);
           ctx.refresh(err ?? 'Declined.');
         }) as EventListener }, 'Decline'))));
@@ -82,9 +95,11 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   // ---- check-in (on the day, people on the shoot)
   const meOn = p.crew.find((c) => c.person_id === me.id);
   if (meOn && p.is_today) {
+    const queued = pending(me.id, 'check_in', id)[0];
     root.append(h('section', { class: 'section', id: 'sec-checkin' }, meOn.checked_in_at
       ? h('p', { class: 'checked' }, "Checked in at " + time(meOn.checked_in_at))
-      : h('button', { type: 'button', class: 'btn primary big', onclick: (() => act(() => checkIn(id), 'Checked in.')) as EventListener }, "I'm here")));
+      : queued ? h('div', {}, h('p', { class: 'checked' }, 'Checked in at ' + time(queued.at)), queuedNote())
+        : h('button', { type: 'button', class: 'btn primary big', onclick: (() => field(() => checkIn(me.id, id), 'Checked in.')) as EventListener }, "I'm here")));
   }
 
   // ---- crew on it
@@ -141,11 +156,14 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
       p.notes ? h('p', { class: 'notes' }, p.notes) : h('p', { class: 'empty' }, 'No notes.'));
     if (p.lead) {
       const call = h('input', { placeholder: 'Call time (1:30 PM)', 'aria-label': 'Call time', maxlength: '20', value: p.call_time ?? '' }) as HTMLInputElement;
-      const notes = h('textarea', { 'aria-label': 'Notes for crew', placeholder: 'Parking, contact on site, what to wear', maxlength: '2000' }) as HTMLTextAreaElement;
+      const notes = h('textarea', { 'aria-label': 'Notes for crew', placeholder: 'Contact on site, what to wear', maxlength: '2000' }) as HTMLTextAreaElement;
       notes.value = p.notes ?? '';
-      sec.append(h('details', { class: 'fold' }, h('summary', {}, 'Edit call time and notes'),
-        h('div', { class: 'stack mt8' }, call, notes,
-          h('button', { type: 'button', class: 'btn small', onclick: (() => act(() => setShootInfo(id, call.value, notes.value), 'Saved.')) as EventListener }, 'Save'))));
+      const park = h('input', { placeholder: 'Parking (where to park, gate code)', 'aria-label': 'Parking', maxlength: '500', value: x?.parking ?? '' }) as HTMLInputElement;
+      sec.append(h('details', { class: 'fold' }, h('summary', {}, 'Edit call time, parking and notes'),
+        h('div', { class: 'stack mt8' }, call, park, notes,
+          h('p', { class: 'meta muted' }, 'Changing the call time asks the crew to tap Got it again.'),
+          h('button', { type: 'button', class: 'btn small', onclick: (() => act(async () =>
+            (await setShootInfo(id, call.value, notes.value)) ?? (park.value.trim() !== (x?.parking ?? '') ? setParking(id, park.value) : null), 'Saved.')) as EventListener }, 'Save'))));
     }
     root.append(sec);
   }
@@ -161,13 +179,44 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   if (canTick) root.append(thread(p, ctx));
 
   unsub?.();
-  unsub = onChanges(['shoot_comments', 'ticket_offers'], () => {
+  unsub = onChanges(['shoot_comments', 'ticket_offers', 'shoot_confirms'], () => {
     if (!root.isConnected) { unsub?.(); unsub = null; return; }
     const typing = document.activeElement;
     if (typing && root.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
     ctx.refresh();
   });
   return root;
+}
+
+const queuedNote = () => h('p', { class: 'meta queued' }, 'Saved on this phone. Sends when you are back online.');
+
+// Call time: crew on the shoot tap Got it; owner/partner see who has and hasn't. A confirm
+// counts only for the call time on screen now (call_key, 0031): change it and they're asked again.
+function callSection(p: ShootPage, x: ShootExtras | null, me: string, field: (fn: () => Promise<FieldResult>, ok: string) => Promise<void>): HTMLElement | null {
+  if (!x || p.status === 'cancelled' || p.status === 'done' || !p.day || p.day < centralToday()) return null;
+  const callText = `${p.call_time || p.start_time || 'Time not set'}, ${longDay(p.day)}`;
+  const rows: (HTMLElement | null)[] = [];
+  if (x.must_confirm) {
+    const queued = pending(me, 'confirm', p.id).find((o) => o.seen === x.call_key);
+    rows.push(x.confirmed_at
+      ? h('p', { class: 'checked' }, `Call ${callText}. You confirmed at ${time(x.confirmed_at)}.`)
+      : queued ? h('div', {}, h('p', { class: 'checked' }, `Call ${callText}. Got it.`), queuedNote())
+        : h('div', { class: 'stack' },
+          h('p', {}, h('b', {}, `Call ${callText}`)),
+          x.call_changed ? h('p', { class: 'meta call-changed' }, 'The call time changed. Tap Got it again.') : null,
+          h('button', { type: 'button', class: 'btn primary big', onclick: ((e: Event) => {
+            (e.currentTarget as HTMLButtonElement).disabled = true;
+            void field(() => confirmCall(me, p.id, x.call_key), 'Got it. Zuhayr can see you confirmed.');
+          }) as EventListener }, 'Got it')));
+  }
+  if (p.lead && x.confirms.length) {
+    const yes = x.confirms.filter((c) => c.ok).map((c) => c.name);
+    const no = x.confirms.filter((c) => !c.ok).map((c) => c.name);
+    rows.push(h('p', { class: 'confirm-line' },
+      h('span', { class: 'ok' }, 'Confirmed: ' + (yes.join(', ') || 'no one yet')),
+      no.length ? h('span', { class: 'not' }, ' · Not yet: ' + no.join(', ')) : null));
+  }
+  return rows.length ? h('section', { class: 'section', id: 'sec-call' }, h('h3', {}, 'Call time'), ...rows) : null;
 }
 
 const fact = (label: string, value: string) => h('div', { class: 'fact' }, h('span', { class: 'meta muted' }, label), h('b', {}, value));
@@ -231,7 +280,7 @@ function thread(p: ShootPage, ctx: Ctx): HTMLElement {
         h('span', { class: 'meta muted' }, new Date(c.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))),
       h('p', {}, c.body),
       c.person_id === p.me || ctx.me.role === 'owner' ? h('button', { type: 'button', class: 'linkbtn', onclick: (async () => {
-        if (confirm('Delete this message?')) ctx.refresh((await deleteComment(c.id)) ?? 'Deleted.');
+        if (await ask('Delete this message?', 'Delete')) ctx.refresh((await deleteComment(c.id)) ?? 'Deleted.');
       }) as EventListener }, 'Delete') : null)))
       : h('p', { class: 'empty' }, 'No messages yet. Only the crew on this shoot, Zuhayr and Huzaifa see this.'),
     h('div', { class: 'stack mt8' }, ta, h('button', { type: 'button', class: 'btn small', onclick: (async () => {

@@ -14,16 +14,12 @@
 // Delivery/{Photos, Video/Short form, Video/Long form, Graphics}. Made by the GitHub Actions
 // worker (mega-sorter.yml), never the browser.
 import { supabase } from './supabase';
+import { deliveryPath, type Slot } from './delivery';
 
 export const SUBFOLDERS = ['Raw', 'Delivery'];
 
-/** Which Delivery folder fits a ticket (delivery_slot(), 0037). null = Delivery itself. */
-export type Slot = 'photos' | 'short' | 'long' | 'graphics';
-export const SLOT_PATH: Record<Slot, string> = {
-  photos: 'Delivery/Photos', short: 'Delivery/Video/Short form', long: 'Delivery/Video/Long form', graphics: 'Delivery/Graphics',
-};
-export const deliveryPath = (s: Slot | null | undefined) => (s ? SLOT_PATH[s] : 'Delivery');
-
+// Which Delivery folder fits a ticket (delivery_slot(), 0037): the rules live in delivery.ts (unit tested).
+export { SLOT_PATH, deliveryPath, type Slot } from './delivery';
 export type StorageStatus = 'queued' | 'made' | 'error' | 'dry-run';
 export interface ShootFolder {
   lead: boolean;
@@ -55,18 +51,22 @@ export interface TicketFolder {
   long_url: string | null; graphics_url: string | null; delivered_at: string | null; slot: Slot | null;
 }
 
-/** The Delivery link for this ticket: its own subfolder, else Delivery, else the job folder. */
-export function deliveryLink(f: TicketFolder | undefined | null): { url: string | null; label: string } {
+/** The Delivery link for this ticket: its own subfolder (the editor's pick wins, F22), else
+ *  Delivery, else the job folder. */
+export function deliveryLink(f: TicketFolder | undefined | null, pick: Slot | null = null): { url: string | null; label: string } {
   if (!f) return { url: null, label: 'Delivery' };
   const by: Record<Slot, string | null> = { photos: f.photos_url, short: f.short_url, long: f.long_url, graphics: f.graphics_url };
-  const sub = f.slot ? by[f.slot] : null;
-  if (sub) return { url: sub, label: deliveryPath(f.slot) };
+  const slot = pick ?? f.slot;
+  const sub = slot ? by[slot] : null;
+  if (sub) return { url: sub, label: deliveryPath(slot) };
   return { url: f.delivery_url ?? f.edits_url ?? f.folder_url, label: f.delivery_url ? 'Delivery' : 'the job folder' };
 }
 
-/** Crew: finished work is in Delivery. Returns the link Zuhayr got, or an error. */
-export async function markDelivered(ticket: string): Promise<[string | null, string | null]> {
-  const { data, error } = await supabase.rpc('mark_delivered', { ticket });
+/** Crew: finished work is in Delivery (pick = the subfolder they chose, 0040). Returns the link
+ *  Zuhayr got, or an error. Also used to deliver again after "Needs changes". */
+export async function markDelivered(ticket: string, pick: Slot | null = null): Promise<[string | null, string | null]> {
+  if (!navigator.onLine) return [OFFLINE, null];
+  const { data, error } = await supabase.rpc('mark_delivered', { ticket, pick });
   if (!error) return [null, data as string];
   const m = /NOT_YOURS/.test(error.message) ? 'This job isn\'t yours.' : /NO_FOLDER/.test(error.message) ? 'The folder isn\'t made yet.'
     : /NOT_EDIT/.test(error.message) ? 'Use Done uploading for footage.' : 'That didn\'t go through. Try again.';
@@ -83,10 +83,23 @@ export async function megaLastRun(): Promise<MegaRun | null> {
 /** "MEGA last run: ok, 42s" */
 export const runLine = (r: MegaRun) => `MEGA last run: ${r.ok ? 'ok' : 'failed'}, ${Math.round((r.total_ms ?? 0) / 1000)}s`;
 export async function ticketFolders(ids: string[]): Promise<Map<string, TicketFolder>> {
+  return (await ticketLinks(ids)) ?? new Map();
+}
+/** Same, but null when the call failed (offline, slow): then say the links didn't load,
+ *  never "the folder is being made" (F22). */
+export async function ticketLinks(ids: string[]): Promise<Map<string, TicketFolder> | null> {
   if (!ids.length) return new Map();
   const { data, error } = await supabase.rpc('ticket_links', { ids });
-  return new Map((error ? [] : (data as TicketFolder[]) ?? []).map((f) => [f.ticket_id, f]));
+  return error ? null : new Map(((data as TicketFolder[]) ?? []).map((f) => [f.ticket_id, f]));
 }
+
+/** When the MEGA worker last ran (0040, time only, anyone signed in). null = never or failed. */
+export async function lastRunAt(): Promise<string | null> {
+  const { data, error } = await supabase.rpc('mega_last_run_at');
+  return !error && typeof data === 'string' ? data : null;
+}
+
+export const OFFLINE = "You're offline. Try again when you have signal.";
 export async function taskFolders(): Promise<Map<string, { folder_url: string | null; folder_name: string | null }>> {
   const { data, error } = await supabase.rpc('task_folders');
   return new Map((error ? [] : (data as { task_id: string; folder_url: string | null; folder_name: string | null }[]) ?? []).map((f) => [f.task_id, f]));
@@ -94,6 +107,7 @@ export async function taskFolders(): Promise<Map<string, { folder_url: string | 
 
 /** Crew: the files are in. A ticket part, or (shoot page) my shoot part on that shoot. */
 export async function doneUploading(ticket: string | null, shoot: string | null = null): Promise<string | null> {
+  if (!navigator.onLine) return OFFLINE;
   const { error } = await supabase.rpc('done_uploading', { ticket, shoot });
   return error ? (/NOT_YOURS/.test(error.message) ? 'This job isn\'t yours.' : 'That didn\'t go through. Try again.') : null;
 }

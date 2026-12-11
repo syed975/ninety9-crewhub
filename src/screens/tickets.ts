@@ -5,7 +5,7 @@
 import { h } from '../lib/dom';
 import { grabTicket, isOpenNow, type Ticket } from '../lib/data';
 import { dayLong } from '../lib/when';
-import { uploadSteps } from './upload';
+import { uploadSummary } from './upload';
 
 const PART_ORDER = { shoot: 0, edit: 1, design: 2 } as const;
 
@@ -118,7 +118,7 @@ function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: st
     j.lead.is_test ? h('p', {}, h('span', { class: 'chip' }, 'Test ticket')) : null,
     // Where the files go once it's yours (0037): Raw for footage, Delivery for finished work.
     h('details', { class: 'up-how' }, h('summary', { class: 'linkbtn' }, 'How uploads work'),
-      uploadSteps([...(shoot ? ['shoot' as const] : []), ...(edit ? ['edit' as const] : [])])),
+      uploadSummary(!!shoot, !!edit)),
     h('div', { class: 'actions' }, ...buttons),
     msg,
   );

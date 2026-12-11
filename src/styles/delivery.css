@@ -1,0 +1,21 @@
+/* Delivery flow (F22): deliverable pick, making line, late cards, Deliveries groups. Theme tokens only. */
+.up-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.up-pick .meta { width: 100%; }
+.up-pick button.chip { min-height: var(--touch-min); padding: 0 14px; font-size: 15px; cursor: pointer; }
+ol.up-steps { padding-left: 20px; }
+.up-making { margin: 8px 0 0; }
+.job.dv-late { border-color: var(--danger); }
+.dv-note { margin: 8px 0; }
+.dv-run { margin: -4px 0 8px; min-height: 1.2em; }
+.dv-sec h3 { display: flex; align-items: center; gap: 8px; }
+.dv-n { font-style: normal; color: var(--text2); font-size: 14px; font-weight: 500; }
+.dv-card .eb-tags { margin-top: 8px; }
+.dv-review { margin-top: 10px; }
+.dv-review .actions { align-items: flex-start; }
+.dv-review .actions > .btn { flex: 1 1 140px; }
+/* Approve and Needs changes side by side; the open note box takes the whole row. */
+.dv-changes { flex: 1 1 140px; }
+.dv-changes > summary { width: 100%; justify-content: center; }
+.dv-changes[open] { flex-basis: 100%; }
+.dv-changes textarea { font-size: 16px; width: 100%; }
+@media (min-width: 900px) { .dv-review .actions > .btn, .dv-changes { flex: 0 0 200px; } .dv-changes[open] { flex: 1 1 100%; max-width: 520px; } }

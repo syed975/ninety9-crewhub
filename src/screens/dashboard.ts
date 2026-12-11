@@ -8,6 +8,7 @@ import { cancelJob, clientNames, crewList, isOpenNow, listTickets, openNeeds, po
 import { payLines, rateOn, rates } from '../lib/admin';
 import { editQueue, shootsBetween, syncStatus, type ShootRow } from '../lib/hub';
 import { pendingClaimCount } from '../lib/claims';
+import { payrollReady } from '../lib/pay';
 import { needsYou, plural } from './needs';
 import type { Ctx } from '../modules/types';
 import { dateTime, money, shortDate } from './fmt';
@@ -25,9 +26,9 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Command is Zuhayr\'s page.');
   const t0 = today(), t3 = addDays(t0, 3), t7 = addDays(t0, 7);
   const from = addDays(t0, -56); // pay lines: last 8 weeks, same as Pay
-  const [tickets, needs, crew, s, clients, shoots, sync, lines, allRates, edits, claims] = await Promise.all([
+  const [tickets, needs, crew, s, clients, shoots, sync, lines, allRates, edits, claims, payroll] = await Promise.all([
     listTickets(), openNeeds(), crewList(), settings(), clientNames(), shootsBetween(t0, t7), syncStatus(),
-    payLines(from), rates(), editQueue(), pendingClaimCount(),
+    payLines(from), rates(), editQueue(), pendingClaimCount(), payrollReady(),
   ]);
   const real = tickets.filter((t) => !t.is_test);
   // Counts use current jobs only (0016 is_current, same rule as Slack). Past or undated open
@@ -53,6 +54,7 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
       { n: claims, text: `${plural(claims, 'name claim')} to approve`, go: () => ctx.go('crewhub', 'approvals') },
       { n: needs.length, text: `crew ${plural(needs.length, 'request')} open`, go: () => ctx.go('crewhub', 'requests') },
       { n: pending.length, text: `hours ${plural(pending.length, 'entry', 'entries')} to approve (${pendingHours}h)`, go: () => ctx.go('pay') },
+      { n: payroll, text: `pay ${plural(payroll, 'period')} ready to close`, go: () => ctx.go('payroll', 'periods') },
       { n: noCrew.length, text: `${plural(noCrew.length, 'shoot')} in the next 3 days with no crew`, go: () => ctx.go('shoots') },
       { n: late.length, text: `${plural(late.length, 'edit')} past due`, go: () => ctx.go('creative', 'queue') },
       { n: past.length, text: `past or undated ${plural(past.length, 'job')} still open`, go: () => ctx.go('dash', 'past') },

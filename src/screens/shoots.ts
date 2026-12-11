@@ -3,13 +3,15 @@
 // to edit; owner rates crew on past shoots. Everyone: gear (who has what).
 // With ?shoot=<id> in the address bar this tab shows that shoot's page instead (shoot.ts).
 import { h } from '../lib/dom';
-import { listTickets, releaseTicket, setTicketStatus, today, type Ticket } from '../lib/data';
+import { listTickets, releaseTicket, setTicketStatus, type Ticket } from '../lib/data';
 import { listPeople } from '../lib/admin';
 import { RSVPS, addShot, removeShot, reviews, rsvps, saveReview, setRsvp, shotChecks, shotList, tickShot, type Review, type ShotItem } from '../lib/crew';
 import { gearSection } from './gear';
 import { shootPageScreen } from './shoot';
 import { openShoot, shootParam } from '../lib/shootlink';
 import type { Ctx } from '../modules/types';
+import { clockLine } from './clock';
+import { centralToday, myClock } from '../lib/pay';
 import { when } from './tickets';
 
 type Refresh = (msg?: string) => void;
@@ -20,16 +22,19 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   const crew = me.role === 'crew';
   const shoots = (await listTickets()).filter((t) => t.part === 'shoot' && !t.is_test && (crew ? t.person_id === me.id : true));
-  const upcoming = shoots.filter((t) => t.status !== 'done' && (!t.day || t.day >= today()));
+  // Central date (shoot days are Dallas dates): after 6 PM the UTC date is already tomorrow.
+  const upcoming = shoots.filter((t) => t.status !== 'done' && (!t.day || t.day >= centralToday()));
   const past = shoots.filter((t) => !upcoming.includes(t)).slice(-10).reverse();
 
   // Load the extras for the shoots on screen in one go.
   const ids = [...new Set(shoots.map((t) => t.shoot_id).filter((x): x is string => !!x))];
-  const [answers, items, checks, people, revs] = await Promise.all([
+  const [answers, items, checks, people, revs, clock] = await Promise.all([
     rsvps(ids), shotList(ids), shotChecks(ids),
     crew ? Promise.resolve([]) : listPeople(),
     me.role === 'owner' ? reviews() : Promise.resolve([] as Review[]),
+    crew ? myClock(me.id) : Promise.resolve(undefined),
   ]);
+  const t0 = centralToday();
   const nameOf = (id: string | null) => (id === me.id ? 'You' : people.find((p) => p.id === id)?.name ?? 'No one yet');
   const act = async (fn: () => Promise<string | null>, ok: string) => { const err = await fn(); refresh(err ?? ok); };
 
@@ -75,6 +80,8 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
     crew ? null : h('div', { class: 'meta muted' }, 'Crew: ' + nameOf(t.person_id)),
     t.note ? h('p', { class: 'muted' }, t.note) : null,
     live ? rsvpRow(t) : null,
+    // Clock in on the shoot's day (0022). The timer keeps running if the app is closed.
+    live && crew && t.day === t0 ? clockLine(t, clock, refresh) : null,
     live ? shotBox(t) : null,
     live && crew ? h('div', { class: 'actions mt10' },
       t.status === 'grabbed' ? h('button', { type: 'button', class: 'btn', onclick: (() => act(() => setTicketStatus(t.id, 'in_progress'), 'Marked started.')) as EventListener }, "I'm here") : null,

@@ -9,7 +9,7 @@
 // login, so keep this account for crew folders only.
 import { Storage } from 'npm:megajs@1.3.10';
 import { admin, logSync } from './db.ts';
-import { type Deps, type MegaAccount, type Result, runMegaFolders, type Todo } from './mega.ts';
+import { type Deps, type MegaAccount, type Rename, type Result, runMegaFolders, type Todo } from './mega.ts';
 
 const PER_RUN = 8;      // shoots per run (the function has about 150 s of wall time)
 const GAP_MS = 800;     // pause between shoots, to stay well under MEGA's request limits
@@ -29,7 +29,12 @@ export function liveDeps(): Deps {
     async claim(withDry: boolean): Promise<Todo[]> {
       const { data, error } = await db.rpc('mega_claim', { lim: PER_RUN, with_dry: withDry });
       if (error) throw error;
-      return (data ?? []) as Todo[];
+      const list = (data ?? []) as Todo[];
+      if (!list.length) return list;
+      // Client folder names (0036). Until 0036 has run, everything goes under "No client".
+      const { data: cl } = await db.rpc('mega_clients', { ids: list.map((t) => t.shoot_id) });
+      const by = new Map(((cl ?? []) as { shoot_id: string; client: string }[]).map((c) => [c.shoot_id, c.client]));
+      return list.map((t) => ({ ...t, client: by.get(t.shoot_id) ?? null }));
     },
     async save(r: Result): Promise<void> {
       const now = new Date().toISOString();
@@ -49,6 +54,18 @@ export function liveDeps(): Deps {
     },
     sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)),
     gap: GAP_MS,
+    // "Rename folder" from the app (0036): mega_rename() queues, this does it by handle.
+    async renames(): Promise<Rename[]> {
+      const { data, error } = await db.rpc('mega_renames');
+      if (error) throw error;
+      return (data ?? []) as Rename[];
+    },
+    async saveRename(shootId: string, folderName: string | null, err: string | null): Promise<void> {
+      const row: Record<string, unknown> = { rename_to: null, error: err };
+      if (folderName) row.folder_name = folderName;
+      const { error } = await db.from('shoot_storage').update(row).eq('shoot_id', shootId);
+      if (error) throw error;
+    },
   };
 }
 

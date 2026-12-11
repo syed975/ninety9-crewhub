@@ -249,13 +249,16 @@ The Quotes tab prices a lead from the brain's price book. Owner; partner only wh
 When a shoot is booked, the app makes its MEGA folders and links in one dedicated Ninety9 MEGA account:
 
 ```
-/Ninety9 Crew/<YYYY-MM-DD> <public title or client> - <job type>/
+/Ninety9 Crew/<Client>/<YYYY-MM-DD> <Shoot>/
     01 Raw   02 Selects   03 Edits   04 Final
 ```
+
+Client first (0036). Private clients (Thumbtack etc.) go under `Private clients` with the public title; a shoot with no client under `No client` (`mega_clients()`).
 
 - **Who makes them:** the `mega-folders` Edge Function (`_shared/mega.ts`, live side in `_shared/mega_live.ts`, megajs 1.3.10 pinned). Never the browser. The 5-minute sync has one step (`_shared/mega_step.ts` → `mega_kick()`) that starts it through pg_net when a shoot needs folders, so a slow MEGA login never holds up the Notion sync. Zuhayr's **Make folders now** on a shoot page calls `mega_queue()`, which queues the shoot and starts the function the same way.
 - **Which shoots:** status scheduled (Booked), a date in the next 60 days, no folder yet (`mega_todo()`); or queued by Zuhayr. Up to 8 shoots a run, a short pause between them, busy / rate-limit errors retried with back-off (1s, 2s, 4s). One shoot failing is marked `error` with the text and the rest go on; errors retry hourly, 5 times, or when queued again. Rows are locked while a run works on them (`mega_claim()`), so two runs never make the same folder.
 - **Idempotent:** the saved folder handle is reused first, then a folder with the same name; nothing is made twice. Two different shoots with the same name get `(2)`.
+- **Rename or move:** links follow the folder's node handle, so renaming or moving a shoot folder inside MEGA keeps the app's links working and no new folder is made. Zuhayr can also tap **Rename folder** on the shoot page: `mega_rename()` (owner only) queues the name, and the function renames it in MEGA by handle (service role). The app never talks to MEGA from the browser.
 - **Links:** an export link to the shoot folder (team view, `folder_url`) and one to `04 Final` (client delivery, `final_url`), both kept in `shoot_storage` with the node handles and the status (`queued`, `made`, `error`, `dry-run`).
 - **Who sees what:** owner and partner read `shoot_storage`. Crew on the shoot get `folder_url` only, through `shoot_folder()`, `my_footage_folders()` and `edit_folders()`; `final_url` only after Zuhayr ticks **Crew can see the client link** on the shoot page (`mega_share_final()`). Only the service role writes.
 - **In the app:** shoot page **Footage folder** (Open in MEGA, the subfolder names; owner/partner also see the status, error text and client link). Crew Home's **Upload footage** button opens the folder. Edits: **Use shoot folder** fills the review link; Approve is filled in with the client link, and approving with an empty link uses it on the server (`edit_review()`, same link rules as before).

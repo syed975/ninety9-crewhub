@@ -6,6 +6,9 @@
 //   edit_folders()        edit board: shoot folder (send for review) and final link (approve)
 //   mega_queue()          owner: "Make folders now"
 //   mega_share_final()    owner: show the 04 Final link to the crew on the shoot
+//   mega_rename()         owner: rename the shoot folder (queued; the function renames it in
+//                         MEGA by its handle, so the links keep working)
+// Layout (0036): /Ninety9 Crew/<Client>/<YYYY-MM-DD> <Shoot>/01 Raw ... 04 Final.
 import { supabase } from './supabase';
 
 export const SUBFOLDERS = ['01 Raw', '02 Selects', '03 Edits', '04 Final'];
@@ -18,7 +21,14 @@ export interface ShootFolder {
   // owner / partner only
   status?: StorageStatus | null; error?: string | null; made_at?: string | null;
   folder_name?: string | null; final_shared?: boolean;
+  /** A rename waiting for the function (0036). */
+  rename_to?: string | null;
 }
+
+/** "Ninety9 Crew / IANT / 2026-12-12 Jummah" from folder_name ("IANT/2026-12-12 Jummah"). */
+export const folderPath = (name: string) => ['Ninety9 Crew', ...name.split('/')].join(' / ');
+/** The shoot folder's own name (the last part), for the Rename box. */
+export const folderLeaf = (name: string) => name.split('/').pop() ?? name;
 
 /** Status words for the shoot page (owner / partner), plus the chip color. */
 export function storageStatus(s: StorageStatus | null | undefined): { text: string; tone: 'ok' | 'wn' | 'dg' | 'in' } {
@@ -36,6 +46,8 @@ const MSG: Record<string, string> = {
   NOT_BOOKED: 'Folders are made for booked shoots only.',
   NO_DATE: 'Give the shoot a date first.',
   NOT_FOUND: 'That shoot is gone. Pull down to refresh.',
+  NOT_MADE: 'The folder isn\'t made yet.',
+  EMPTY_NAME: 'Type a name.',
 };
 function fail(error: { message: string } | null): string | null {
   if (!error) return null;
@@ -55,6 +67,11 @@ export async function queueFolders(id: string): Promise<string | null> {
 
 export async function shareFinal(id: string, on: boolean): Promise<string | null> {
   return fail((await supabase.rpc('mega_share_final', { shoot: id, on_off: on })).error);
+}
+
+/** Owner: rename the shoot's MEGA folder. Done on the server within a few minutes. */
+export async function renameFolder(id: string, name: string): Promise<string | null> {
+  return fail((await supabase.rpc('mega_rename', { shoot: id, new_name: name })).error);
 }
 
 /** { shoot id: folder url } for the caller's shoots from 2 days ago to tomorrow. {} on failure. */

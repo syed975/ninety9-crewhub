@@ -132,3 +132,112 @@ begin
   end if;
 end;
 $$;
+
+-- ================================================================ MEGA: client first + Rename
+--
+--   * Layout (F18): /Ninety9 Crew/<Client>/<YYYY-MM-DD> <Shoot>/01 Raw ... 04 Final.
+--     mega_clients() gives the function each claimed shoot's client folder: the client's name,
+--     "Private clients" for private ones (crew see folder names in the shared folder), "No
+--     client" when there is none.
+--     shoot_storage.folder_name now holds "<Client>/<YYYY-MM-DD> <Shoot>".
+--   * Links follow the folder's handle, so a folder renamed or moved inside MEGA keeps working
+--     (the function reuses folder_handle every run; MEGA export links point at the node).
+--   * Rename folder (owner): mega_rename() queues the new name in shoot_storage.rename_to and
+--     pokes mega-folders through pg_net; the function renames by handle (service role) and
+--     clears it. Never from the browser. mega_renames() is the function's list (service role).
+--     mega_kick() also wakes the function when a rename is waiting.
+
+alter table public.shoot_storage add column if not exists rename_to text
+  check (rename_to is null or length(rename_to) between 1 and 120);
+
+-- Client folder name per shoot, for the function after mega_claim() (0035 is left as it is,
+-- so both migrations still run twice). Same privacy rule as mega_claim's label.
+create or replace function public.mega_clients(ids uuid[])
+returns table (shoot_id uuid, client text)
+language sql stable security definer set search_path = public as $$
+  select sh.id,
+         case when public.shoot_is_private(sh.id) then 'Private clients'
+              else coalesce(nullif(trim(c.name), ''), 'No client') end
+    from shoots sh
+    left join clients c on c.id = sh.client_id
+   where sh.id = any (ids);
+$$;
+revoke execute on function public.mega_clients(uuid[]) from public, anon, authenticated;
+grant execute on function public.mega_clients(uuid[]) to service_role;
+
+-- Renames waiting (made folders only).
+create or replace function public.mega_renames()
+returns table (shoot_id uuid, folder_handle text, rename_to text)
+language sql stable security definer set search_path = public as $$
+  select st.shoot_id, st.folder_handle, st.rename_to
+    from shoot_storage st
+   where st.rename_to is not null and st.folder_handle is not null and st.status = 'made'
+   order by st.updated_at
+   limit 25;
+$$;
+revoke execute on function public.mega_renames() from public, anon, authenticated;
+grant execute on function public.mega_renames() to service_role;
+
+-- Owner: rename a shoot's MEGA folder. Name is the last part only (the shoot folder).
+create or replace function public.mega_rename(shoot uuid, new_name text)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  nm text := left(btrim(regexp_replace(coalesce(new_name, ''), '[[:cntrl:]\\/:*?"<>|]+', '-', 'g'), ' .-'), 120);
+begin
+  if not public.is_owner() then raise exception 'OWNER_ONLY' using errcode = 'P0001'; end if;
+  if nm = '' then raise exception 'EMPTY_NAME' using errcode = 'P0001'; end if;
+  update shoot_storage set rename_to = nm, error = null
+   where shoot_id = shoot and status = 'made' and folder_handle is not null;
+  if not found then raise exception 'NOT_MADE' using errcode = 'P0001'; end if;
+  perform public.call_crewhub_function('mega-folders');
+end;
+$$;
+revoke execute on function public.mega_rename(uuid, text) from public, anon;
+grant execute on function public.mega_rename(uuid, text) to authenticated, service_role;
+
+-- Same as 0035, plus a waiting rename counts as work.
+create or replace function public.mega_kick()
+returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  n int;
+  last timestamptz := (select nullif(value, '')::timestamptz from app_config where key = 'mega_last_kick');
+  hourly boolean := last is null or last < now() - interval '1 hour';
+begin
+  select count(*) into n from public.mega_todo(hourly);
+  n := n + (select count(*) from shoot_storage where rename_to is not null and status = 'made');
+  if n > 0 then
+    insert into app_config (key, value, updated_at) values ('mega_last_kick', now()::text, now())
+    on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at;
+    perform public.call_crewhub_function('mega-folders');
+  end if;
+  return n;
+end;
+$$;
+revoke execute on function public.mega_kick() from public, anon, authenticated;
+grant execute on function public.mega_kick() to service_role;
+
+-- Same as 0035, plus rename_to for owner / partner ("Renaming to ...").
+create or replace function public.shoot_folder(shoot uuid)
+returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case
+    when public.my_person_id() is null then null
+    when public.is_lead() then
+      coalesce((select jsonb_build_object(
+                  'status', st.status, 'error', st.error, 'made_at', st.made_at, 'folder_name', st.folder_name,
+                  'folder_url', st.folder_url, 'final_url', st.final_url, 'final_shared', st.final_shared, 'lead', true,
+                  'rename_to', st.rename_to)
+                  from shoot_storage st where st.shoot_id = shoot),
+               jsonb_build_object('status', null, 'lead', true))
+    when public.holds_shoot(shoot) then
+      (select jsonb_build_object(
+                'folder_url', case when st.status = 'made' then st.folder_url end,
+                'final_url', case when st.status = 'made' and st.final_shared then st.final_url end,
+                'lead', false)
+         from shoot_storage st where st.shoot_id = shoot)
+  end;
+$$;
+revoke execute on function public.shoot_folder(uuid) from public, anon;
+grant execute on function public.shoot_folder(uuid) to authenticated, service_role;

@@ -3542,6 +3542,59 @@ begin
 end $$;
 reset role;
 
+-- 36b. MEGA client first + Rename folder (0036). Only Zuhayr renames, only a made folder;
+-- the function (service role) gets the rename and the client folder name. Crew and partner
+-- get no rename_to. Own rows by fixed id (shoot 5a35 has a made folder from section 35).
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000005b36', '00000000-0000-0000-0000-00000000c11e', 'RLS 36 client first', 'Video', public.central_today() + 3, 'scheduled'),
+  ('00000000-0000-0000-0000-000000005c36', '00000000-0000-0000-0000-00000000c12e', 'Lee – party photos (Thumbtack)', 'Photo', public.central_today() + 3, 'scheduled');
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005a35', 'x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect('select * from public.mega_renames()', 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.mega_clients(array['00000000-0000-0000-0000-000000005c36']::uuid[])$q$, 'permission denied');
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ? 'rename_to' then raise exception 'FAIL: crew gets rename_to'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005a35', 'x')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005b36', 'x')$q$, 'NOT_MADE');
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005a35', ' / ')$q$, 'EMPTY_NAME');
+  perform public.mega_rename('00000000-0000-0000-0000-000000005a35', '2026-12-12 Jummah: final/cut');
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'rename_to' <> '2026-12-12 Jummah- final-cut' then
+    raise exception 'FAIL: mega_rename name %', public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'rename_to'; end if;
+end $$;
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r record;
+begin
+  if not exists (select 1 from public.mega_renames() where shoot_id = '00000000-0000-0000-0000-000000005a35' and folder_handle = 'rlsH35a') then
+    raise exception 'FAIL: mega_renames misses the rename'; end if;
+  for r in select * from public.mega_clients(array['00000000-0000-0000-0000-000000005b36', '00000000-0000-0000-0000-000000005c36']::uuid[]) loop
+    if r.shoot_id = '00000000-0000-0000-0000-000000005b36' and r.client <> 'RLS Test Client' then raise exception 'FAIL: mega_clients %', r.client; end if;
+    if r.shoot_id = '00000000-0000-0000-0000-000000005c36' and r.client <> 'Private clients' then
+      raise exception 'FAIL: private client name in the folder: %', r.client; end if;
+  end loop;
+end $$;
+reset role;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

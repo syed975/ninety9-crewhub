@@ -28,6 +28,7 @@ for (const d of dirs.slice(0, 8)) {
       if (e.type === 'before') acts.set(e.callId, e);
       else if (e.type === 'after') {
         const b = acts.get(e.callId);
+        acts.delete(e.callId);
         if (!b) continue;
         const what = [b.class, b.method].filter(Boolean).join('.') || b.apiName;
         const sel = b.params?.selector ?? b.params?.expression ?? b.params?.url ?? '';
@@ -41,6 +42,8 @@ for (const d of dirs.slice(0, 8)) {
         if (status >= 400 || status === 0 || ms > 3000) out.push(`        ${s.request?.method ?? ''} ${path(s.request?.url ?? '')} ${status} ${ms}ms`);
       }
     }
+    // Still running when the test ended (what a timeout was waiting on).
+    for (const b of acts.values()) out.push(`${at(b.startTime)} NEVER FINISHED ${[b.class, b.method].filter(Boolean).join('.') || b.apiName} ${String(b.params?.selector ?? '').slice(0, 110)}`);
     if (out.length) console.log(`--- ${n}\n` + out.slice(-60).join('\n'));
   }
 }

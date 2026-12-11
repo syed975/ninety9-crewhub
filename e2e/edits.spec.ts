@@ -13,9 +13,19 @@ async function editsList(page: Page, phone: boolean) {
 }
 const card = (page: Page, name: string) => page.getByRole('article', { name, exact: true });
 
+/** Open a card's action fold once the screen has settled. A refused action redraws the whole
+ *  screen (its message comes as a toast), which closes the fold; clicking the summary while the
+ *  old copy is still up would close it instead of opening it. */
+async function openFold(page: Page, name: string, summary: string, field: string) {
+  await ready(page);
+  const c = card(page, name);
+  if (!(await c.getByLabel(field).isVisible())) await fold(c, summary).click();
+  await expect(c.getByLabel(field)).toBeVisible();
+}
+
 async function send(page: Page, name: string, link: string) {
   const c = card(page, name);
-  await fold(c, 'Send for review').click();
+  await openFold(page, name, 'Send for review', 'Review link for ' + name);
   await c.getByLabel('Review link for ' + name).fill(link);
   await c.getByRole('button', { name: 'Send', exact: true }).click();
 }
@@ -60,9 +70,10 @@ test('edit review: link and note required, changes reach the editor, approve del
     await expect(title(owner)).toHaveText('Home');
     await editsList(owner, phone);
     const oc = card(owner, name);
-    await fold(oc, 'Request changes').click();
+    await openFold(owner, name, 'Request changes', 'Changes for ' + name);
     await oc.getByRole('button', { name: 'Send changes' }).click();
     await expect(toast(owner)).toContainText('Say what needs to change.');
+    await openFold(owner, name, 'Request changes', 'Changes for ' + name); // the refusal redrew the screen
     await oc.getByLabel('Changes for ' + name).fill('Tighten the intro to 5 seconds.');
     await oc.getByRole('button', { name: 'Send changes' }).click();
     await answer(owner, 'Send changes'); // asks once
@@ -78,7 +89,7 @@ test('edit review: link and note required, changes reach the editor, approve del
     await expect(card(crew, name)).toContainText('v2'); // second round
     await goTab(owner, 'Home', phone);
     await editsList(owner, phone);
-    await fold(card(owner, name), 'Approve').click();
+    await openFold(owner, name, 'Approve', 'Delivery link for ' + name);
     await card(owner, name).getByLabel('Delivery link for ' + name).fill('https://mega.nz/file/e2e-final');
     await card(owner, name).getByRole('button', { name: 'Approve and deliver' }).click();
     await answer(owner, 'Approve and deliver'); // asks once

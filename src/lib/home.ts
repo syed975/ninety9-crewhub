@@ -7,6 +7,7 @@
 // (set_home_layout(), own row only). The newer of the two wins.
 import { supabase } from './supabase';
 import { peek, remember } from './offline';
+import { listTasks, type Task } from './tasks';
 
 export interface Layout { order: string[]; hidden: string[]; at?: string }
 
@@ -59,6 +60,9 @@ export interface HomeData {
   frame?: HFrame | null;
   /** MEGA folder links for the person's own shoots around today (0035): { shoot id: url }. */
   folders?: Record<string, string>;
+  /** Crew tasks (0036) this person can see: their own, or the team's for Zuhayr / Huzaifa.
+   *  Open ones plus done in the last 7 days. Missing on an old saved copy. */
+  tasks?: Task[];
 }
 
 /** home_frame() (0033). booked $ comes for the owner only; crew never get queue or delivery. */
@@ -89,13 +93,14 @@ export const homeIsFresh = (personId: string, ms = 5000) => !!mem && mem.pid ===
 /** Pull to refresh: the next Home draw asks the server even if the copy is a second old. */
 export function expireHome(): void { if (mem) mem.got = 0; }
 
-/** Ask the server (three calls side by side: the cards, the frame and the MEGA folder links). Returns null when offline
- *  or the cards failed; the saved copy stays. A failed frame call only leaves d.frame null. */
+/** Ask the server (four calls side by side: the cards, the frame, the MEGA folder links and the
+ *  tasks). Returns null when offline or the cards failed; the saved copy stays. A failed frame
+ *  or tasks call only leaves that part empty. */
 export async function fetchHome(personId: string): Promise<HomeData | null> {
-  const [main, fr, fo] = await Promise.all([supabase.rpc('home_dashboard'), supabase.rpc('home_frame'), supabase.rpc('my_footage_folders')]);
+  const [main, fr, fo, tk] = await Promise.all([supabase.rpc('home_dashboard'), supabase.rpc('home_frame'), supabase.rpc('my_footage_folders'), listTasks()]);
   const { data, error } = main;
   if (error || !data) return null;
-  const d = { ...(data as HomeData), frame: fr.error ? null : (fr.data as HFrame | null), folders: fo.error ? {} : ((fo.data as Record<string, string>) ?? {}) };
+  const d = { ...(data as HomeData), frame: fr.error ? null : (fr.data as HFrame | null), folders: fo.error ? {} : ((fo.data as Record<string, string>) ?? {}), tasks: tk ?? [] };
   mem = { pid: personId, data: d, got: Date.now() };
   await remember(key(personId), d, null);
   return d;

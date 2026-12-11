@@ -6,6 +6,9 @@
 //   My gear   gear checked out to me, with the due-back date.
 // Owner and partner also get "All tickets" (open and taken) with assign controls: Zuhayr
 // assigns directly (assign_ticket(), not blocked by a clash but it warns), Huzaifa offers.
+// Tasks (0036): "My tasks" sits on top of Open for whoever has one; All tickets starts with
+// the team's tasks and the New task sheet (tasks.ts). Both are #sec-tasks, so a task
+// notification (?tab=jobs&section=tasks) scrolls to them.
 // Owner only: Booking intake and Quotes (their own screens, shown here as segments).
 // Only the open segment's data is loaded. Counts come from hub_counts() (one call).
 import { h } from '../lib/dom';
@@ -17,7 +20,7 @@ import { openShoot } from '../lib/shootlink';
 import { assignTicket, hubCounts, type HubCounts } from '../lib/hubs';
 import { editStatus, statusTone, ticketStatus } from '../lib/status';
 import type { Ctx } from '../modules/types';
-import { openTicketsView, partLabel, when } from './tickets';
+import { byClient, NO_CLIENT, openTicketsView, partLabel, when } from './tickets';
 import { openEditCard } from './edits';
 import { bookingScreen } from './booking';
 import { quoteScreen } from './quote';
@@ -25,9 +28,14 @@ import { shortDate } from './fmt';
 import { emptyState, segScroller } from './ui';
 import { undoable } from '../lib/undo';
 import { ask } from '../lib/ask';
+import { listTasks } from '../lib/tasks';
+import { myTasks, teamTasks } from './tasks';
 
 type Seg = 'open' | 'offers' | 'edits' | 'gear' | 'all' | 'booking' | 'quotes';
 let seg: Seg = 'open'; // kept while the app is open
+
+/** Open Jobs on a segment (Home's task rows open the team list or my tasks). */
+export function jobsAt(s: Seg): void { seg = s; }
 
 export async function jobsScreen(ctx: Ctx): Promise<HTMLElement> {
   const role = ctx.me.role;
@@ -63,10 +71,12 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
   const toShoot = (id: string) => openShoot(ctx, id, 'jobs');
   switch (s) {
     case 'open': {
-      const view = openTicketsView(await listTickets(), (m) => ctx.refresh(m), toShoot);
+      const [tickets, tasks] = await Promise.all([listTickets(), listTasks()]);
+      const mine = myTasks(ctx, tasks ?? []);
+      let view = openTicketsView(tickets, (m) => ctx.refresh(m), toShoot, me.role !== 'crew');
       // Nothing open: say what to do next (keep your week set so Zuhayr can offer you shoots).
-      if (view.querySelector('.empty')) return emptyState('No open jobs right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
-      return view;
+      if (view.querySelector('.empty')) view = emptyState('No open jobs right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
+      return mine ? h('div', {}, mine, h('h3', {}, 'Open jobs'), view) : view;
     }
 
     case 'offers': {
@@ -142,12 +152,14 @@ async function segment(s: Seg, ctx: Ctx, counts: HubCounts | null): Promise<HTML
 // Every current ticket, open first, then taken. Zuhayr: Assign (direct) or Offer. Huzaifa: Offer.
 async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElement> {
   const owner = ctx.me.role === 'owner';
-  const [tickets, people] = await Promise.all([listTickets(), crewList()]);
+  const [tickets, people, tasks] = await Promise.all([listTickets(), crewList(), listTasks()]);
   const crew = people.filter((p) => p.active && p.role !== 'owner');
+  // Tasks first (late ones on top), then every ticket grouped by client.
+  const taskBlock = teamTasks(ctx, tasks, crew);
   const nameOf = (id: string | null) => people.find((p) => p.id === id)?.name ?? 'Someone';
   const live = tickets.filter((t) => !t.is_test && t.is_current !== false && ['open', 'grabbed', 'in_progress'].includes(t.status))
     .sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || (a.day ?? a.due ?? '9999').localeCompare(b.day ?? b.due ?? '9999'));
-  if (!live.length) return emptyState('No open or taken tickets right now.', ['Open schedule', () => ctx.go('schedule')]);
+  if (!live.length) return h('div', {}, taskBlock, emptyState('No open or taken tickets right now.', ['Open schedule', () => ctx.go('schedule')]));
 
   const row = (t: Ticket) => {
     const msg = h('p', { class: 'msg' });
@@ -178,5 +190,10 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
     }) as EventListener }, 'Offer');
     return h('div', { class: 'job' }, head, meta, h('div', { class: 'actions mt8' }, pick, owner ? assign : null, offer), msg);
   };
-  return h('div', { class: 'list' }, ...live.map(row));
+  // Group by client (A to Z, "No client" last), dates inside each group.
+  const groups = new Map<string, Ticket[]>();
+  for (const t of live) { const c = t.clients?.name || NO_CLIENT; groups.set(c, [...(groups.get(c) ?? []), t]); }
+  const order = [...groups.keys()].map((client) => ({ client })).sort(byClient);
+  return h('div', {}, taskBlock, h('h3', {}, 'Tickets'),
+    h('div', { class: 'list' }, ...order.flatMap(({ client }) => [h('h3', { class: 'client-h' }, client), ...groups.get(client)!.map(row)])));
 }

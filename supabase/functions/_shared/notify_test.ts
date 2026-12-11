@@ -19,3 +19,9 @@ Deno.test('hours never go to Slack', () => {
 Deno.test('shoot offers (0020) get a Slack DM', () => {
   assertEquals(SLACK_HERE.includes('offer'), true);
 });
+
+Deno.test('crew tasks (0036) get a Slack DM and open Jobs', async () => {
+  const { SLACK_HERE, pushUrl } = await import('./notify_text.ts');
+  if (!SLACK_HERE.includes('task')) throw new Error('task not in SLACK_HERE');
+  if (pushUrl('n1', '?tab=jobs&section=tasks') !== '/?tab=jobs&section=tasks&n=n1') throw new Error('push url');
+});

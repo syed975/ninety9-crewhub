@@ -16,6 +16,7 @@ export const SHOOT_PROPS = {
   client: 'Client',     // relation to Clients (we read client NAMES only)
   notes: 'Notes',       // text (not copied to crew: Notion notes can hold prices)
   editing: 'Editing',   // optional checkbox: overrides the "has editing" guess from Type
+  editor: 'Editor',     // text: who edits it. A name here = the edit part is crewed (no open edit part)
   crewhub: 'CrewHub',   // text (added 12/10): CrewHub writes its status line here
 } as const;
 
@@ -40,6 +41,8 @@ export type ShootFacts = {
   crewNames: string[];
   clientNotionIds: string[];
   editing: boolean;
+  editOnly: boolean;        // Type "Edit only": an edit part, no shoot part
+  editorNames: string[];    // Notion Editor, as typed
   cancelled: boolean;
   done: boolean;
   tentative: boolean;       // Stage Tentative: quoted, not confirmed. Owner/partner only, no crew tickets.
@@ -83,6 +86,8 @@ export function shootFacts(page: NotionPage, P = SHOOT_PROPS): ShootFacts {
     crewNames: names(p[P.crew]),
     clientNotionIds: relationIds(p[P.client]),
     editing,
+    editOnly: /^edit/i.test(type ?? ''),
+    editorNames: plain(p[P.editor]).split(/[,&+\/]| and /i).map((x) => x.trim()).filter(Boolean),
     cancelled: Boolean(page.archived || page.in_trash) || /cancel|lost/i.test(stage),
     done: /done|deliver|complete|wrapped/i.test(stage),
     tentative: /tentative|quoted/i.test(stage),
@@ -145,11 +150,18 @@ export function matchCrew(crewNames: string[], people: PersonLite[]): PersonLite
  *  - Notion wins for facts (date, time, place, title); the app wins for grabs and status:
  *    we never take a ticket away from someone who grabbed it in the app.
  *  - cancelled in Notion → cancel every ticket that isn't done.
- *  - Tentative in Notion (quoted, not confirmed) → no crew tickets. Open tickets left from an
- *    earlier Scheduled stage are cancelled; tickets someone already holds are kept (the
- *    database hides them from crew while the shoot is Tentative, see 0009).
+ *  - Tentative in Notion (quoted, not confirmed) with NO crew named → open tickets like a
+ *    booked shoot (Essentials, 12/11), so Zuhayr sees every quote as a job in All tickets.
+ *    Crew never see them: RLS hides tickets on Tentative shoots (0009), grabs are blocked,
+ *    and #tickets only posts Scheduled shoots (shouldPost).
+ *  - Tentative with crew named in Notion → no crew tickets (crew_ids holds the pencil). Open
+ *    tickets left from before are cancelled; tickets someone already holds are kept.
+ *  - Editor named in Notion → the edit part is crewed: no open edit part.
+ *  - Type "Edit only" → an edit part, no shoot part.
+ *  - With today (YYYY-MM-DD Central): no NEW open tickets for a shoot dated before today, so a
+ *    full re-sync doesn't open old work. Tickets that exist are kept in step as always.
  */
-export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: PersonLite[]): TicketPlan {
+export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: PersonLite[], today?: string): TicketPlan {
   const plan: TicketPlan = { create: [], update: [], cancel: [], assignedPeople: [] };
   const live = existing.filter((t) => t.status !== 'cancelled');
 
@@ -157,7 +169,7 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
     plan.cancel = live.filter((t) => t.status !== 'done').map((t) => t.id);
     return plan;
   }
-  if (f.tentative) {
+  if (f.tentative && f.crewNames.length) {
     plan.cancel = live.filter((t) => t.status === 'open' && !t.person_id).map((t) => t.id);
     return plan;
   }
@@ -166,7 +178,7 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
   const editTitle = `${f.title} – edit`;
 
   // Shoot parts
-  const crew = matchCrew(f.crewNames, people);
+  const crew = f.tentative || f.editOnly ? [] : matchCrew(f.crewNames, people);
   const shootParts = live.filter((t) => t.part === 'shoot');
   const openShoot = shootParts.filter((t) => t.status === 'open' && !t.person_id);
   if (crew.length) {
@@ -186,13 +198,17 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
     // Crew named in Notion but not (yet) a CrewHub person, e.g. before they sign in:
     // the shoot is crewed. No open shoot part; close one left from before.
     plan.cancel.push(...openShoot.map((t) => t.id));
+  } else if (f.editOnly) {
+    plan.cancel.push(...openShoot.map((t) => t.id)); // no shoot to crew
   } else if (!shootParts.length) {
     plan.create.push({ part: 'shoot', ...facts, due: null, est_hours: f.hours, status: 'open', person_id: null });
   }
 
   // Edit part
   const editParts = live.filter((t) => t.part === 'edit' || t.part === 'design');
-  if (f.editing && !editParts.length) {
+  if (f.editorNames.length) {
+    plan.cancel.push(...editParts.filter((t) => t.status === 'open' && !t.person_id).map((t) => t.id));
+  } else if ((f.editing || f.editOnly) && !editParts.length) {
     plan.create.push({ part: 'edit', ...facts, title: editTitle, kind: f.kind ? `${f.kind} editing` : 'Editing', due: null, est_hours: 0, status: 'open', person_id: null });
   }
 
@@ -215,6 +231,7 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
       else plan.update.push({ id: t.id, fields });
     }
   }
+  if (today && f.day && f.day < today) plan.create = plan.create.filter((d) => d.status !== 'open');
   return plan;
 }
 
@@ -283,4 +300,29 @@ export function seriesKey(title: string, day: string | null): string | null {
   const d = new Date(day + 'T12:00:00Z');
   d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); // back to Monday
   return `${name}|${d.toISOString().slice(0, 10)}`;
+}
+
+// ---------------------------------------------------------------- client when the relation is empty
+
+// Job words at the end of a title that aren't part of the client's name.
+const JOB_WORDS = /\s+(event|events|shoot|session|photos?|photography|video|videos|production|proposal|wedding|portraits?|headshots?|maternity|family|party|promo|reel|highlight|interviews?|coverage|quote)$/i;
+
+/**
+ * Client for a Shoot page whose Client relation is empty (12/11: every upcoming page has it
+ * empty). Read from the title, the way the team names pages:
+ *   "Shaine – video production (Thumbtack SH)" → Shaine
+ *   "Elevation event (Thu)"                   → Elevation
+ *   "Justin L. proposal photos (Thumbtack)"    → Justin L.
+ * key is stored in clients.notion_id ("title:<name>") so the same name maps to one client
+ * row on every run and never clashes with a real Notion page id. null when nothing is left.
+ */
+export function clientFromTitle(title: string): { key: string; name: string } | null {
+  const dash = title.split(/\s[–—-]\s/);
+  let name = (dash.length > 1 ? dash[0] : title.replace(/\s*\(.*$/, '')).trim();
+  if (dash.length === 1) {
+    for (let i = 0; i < 4 && JOB_WORDS.test(name); i++) name = name.replace(JOB_WORDS, '').trim();
+  }
+  name = name.replace(/[,:;]+$/, '').trim();
+  if (!name || /^untitled/i.test(name)) return null;
+  return { key: 'title:' + name.toLowerCase().replace(/\s+/g, ' '), name };
 }

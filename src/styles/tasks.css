@@ -1,0 +1,13 @@
+/* Crew tasks (0036): My tasks on Jobs, the team list and the New task sheet. Theme tokens only. */
+.tasks { margin-bottom: 18px; }
+.tasks .row-line h3 { margin: 0; }
+.task .row-line b { flex: 1; min-width: 0; }
+.task.is-done b { color: var(--text2); text-decoration: line-through; }
+.task-note { margin: 6px 0 0; white-space: pre-wrap; }
+.task-sheet .sheet-body { padding: 6px 16px calc(18px + env(safe-area-inset-bottom)); }
+.task-sheet .btn { width: 100%; }
+.tfield { display: flex; flex-direction: column; gap: 6px; }
+.tfield input, .tfield select, .tfield textarea { width: 100%; font-size: 16px; min-height: 44px; }
+@media (min-width: 900px) {
+  .task-sheet { max-width: 480px; margin: auto; border: 1px solid var(--control-border); border-radius: var(--r-card); }
+}

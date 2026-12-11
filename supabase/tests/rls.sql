@@ -3459,6 +3459,89 @@ begin
 end $$;
 reset role;
 
+-- 36. Crew tasks (0036). Crew read only their own tasks and can't write the table; they tick
+-- Done / undo through set_task_done() on their own task only. Partner adds tasks for crew (not
+-- for Zuhayr). The assignee gets a 'task' notification; the giver gets one when it's done.
+-- Own rows by fixed id.
+reset role;
+insert into public.crew_tasks (id, title, person_id, due, created_by) values
+  ('00000000-0000-0000-0000-0000000036a1', 'RLS 36 pick up gear', '00000000-0000-0000-0000-0000000000c1', public.central_today() + 1, '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000000036b1', 'RLS 36 cut a reel', '00000000-0000-0000-0000-0000000000c2', public.central_today() - 1, '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000000036c0', 'RLS 36 owner note', '00000000-0000-0000-0000-0000000000a1', null, '00000000-0000-0000-0000-0000000000a1');
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+                  and kind = 'task' and ref = 'task:00000000-0000-0000-0000-0000000036a1') then
+    raise exception 'FAIL: new task does not notify the assignee'; end if;
+end $$;
+
+-- Crew A: own task only; no inserts or direct updates; Done + undo on own; not on B's.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.crew_tasks where id in ('00000000-0000-0000-0000-0000000036b1', '00000000-0000-0000-0000-0000000036c0')) then
+    raise exception 'FAIL: crew reads someone else''s task'; end if;
+  if not exists (select 1 from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') then
+    raise exception 'FAIL: crew does not read their own task'; end if;
+  perform pg_temp.rls_expect($q$insert into public.crew_tasks (title, person_id) values ('x', '00000000-0000-0000-0000-0000000000c1')$q$, 'row-level security');
+  update public.crew_tasks set title = 'changed' where id = '00000000-0000-0000-0000-0000000036a1';
+  if (select title from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') <> 'RLS 36 pick up gear' then
+    raise exception 'FAIL: crew changed a task directly'; end if;
+  perform pg_temp.rls_expect($q$select public.set_task_done('00000000-0000-0000-0000-0000000036b1', true)$q$, 'NOT_YOURS');
+  if public.set_task_done('00000000-0000-0000-0000-0000000036a1', true) <> 'done' then raise exception 'FAIL: set_task_done'; end if;
+  if (select status from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') <> 'done' then raise exception 'FAIL: task not done'; end if;
+  perform public.set_task_done('00000000-0000-0000-0000-0000000036a1', false);
+  if (select done_at from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') is not null then raise exception 'FAIL: undo keeps done_at'; end if;
+  perform public.set_task_done('00000000-0000-0000-0000-0000000036a1', true);
+end $$;
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1'
+                  and kind = 'task' and ref = 'taskdone:00000000-0000-0000-0000-0000000036a1') then
+    raise exception 'FAIL: Zuhayr is not told the task is done'; end if;
+end $$;
+
+-- Crew B: nothing of A's.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.crew_tasks where id in ('00000000-0000-0000-0000-0000000036a1', '00000000-0000-0000-0000-0000000036c0'))
+     or not exists (select 1 from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036b1') then
+    raise exception 'FAIL: crew B reads tasks that are not theirs'; end if;
+end $$;
+reset role;
+
+-- Partner: reads crew tasks, not Zuhayr's; adds one for crew B; can't add one for Zuhayr.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036c0') then raise exception 'FAIL: partner reads Zuhayr''s task'; end if;
+  if (select count(*) from public.crew_tasks where id in ('00000000-0000-0000-0000-0000000036a1', '00000000-0000-0000-0000-0000000036b1')) <> 2 then
+    raise exception 'FAIL: partner does not read crew tasks'; end if;
+  insert into public.crew_tasks (id, title, person_id, created_by) values
+    ('00000000-0000-0000-0000-0000000036d1', 'RLS 36 partner task', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000b1');
+  perform pg_temp.rls_expect($q$insert into public.crew_tasks (title, person_id, created_by) values ('x', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b1')$q$, 'row-level security');
+  perform pg_temp.rls_expect($q$insert into public.crew_tasks (title, person_id, created_by) values ('x', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000a1')$q$, 'row-level security');
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.crew_tasks', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.set_task_done('00000000-0000-0000-0000-0000000036a1', true)$q$, 'permission denied');
+end $$;
+reset role;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

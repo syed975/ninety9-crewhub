@@ -2171,6 +2171,133 @@ begin
   end;
 end $$;
 
+
+-- 27. Global search (0027): search_all() runs with the caller's own permissions (security
+-- invoker) and adds the public-title rule. Crew never get other people's pay, private client
+-- names, quotes, booking intake or office rows; partner without money gets no quotes.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, place, status) values
+  ('00000000-0000-0000-0000-0000000005b7', '00000000-0000-0000-0000-00000000c12e', 'Zedprivate – headshots', 'Photo',
+   public.central_today() + 6, '9 Secret St', 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, status) values
+  ('00000000-0000-0000-0000-000000000fb7', '00000000-0000-0000-0000-00000000ab07', '00000000-0000-0000-0000-0000000005b7',
+   '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Photo', 'Zedprivate – headshots', public.central_today() + 6, 'open');
+insert into public.edits (id, person_id, project, client_name) values
+  ('00000000-0000-0000-0000-0000000ed027', '00000000-0000-0000-0000-0000000000c1', 'Zedprivate – reel edit', 'Private Person');
+insert into public.notifications (id, person_id, kind, title, link) values
+  ('00000000-0000-0000-0000-00000000aa27', '00000000-0000-0000-0000-0000000000c1', 'board', 'RLS search note A', '?tab=hub&section=board'),
+  ('00000000-0000-0000-0000-00000000bb27', '00000000-0000-0000-0000-0000000000c2', 'board', 'RLS search note B', null);
+update public.brain_snapshot set data = data
+  || jsonb_build_object('decisions', coalesce(case when jsonb_typeof(data->'decisions') = 'array' then data->'decisions' end, '[]')
+       || '[{"key":"rls-search","rank":1,"text":"RLS search decision","dollars":777,"options":[],"answer_in_chat":false}]'::jsonb)
+ where id = 1;
+create temp table _search (who text, grp text, ref text, title text, sub text, tab text, section text, shoot_id uuid, person_id uuid) on commit drop;
+grant all on _search to authenticated;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Crew A
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('zedprivate', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('headshots', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('reel', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('Test Crew', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('Private Person', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('Secret', 20);
+do $$
+begin
+  if exists (select 1 from _search where who = 'crew' and grp in ('quotes', 'booking', 'office')) then
+    raise exception 'FAIL: crew search returns quotes, booking intake or office rows'; end if;
+  if exists (select 1 from _search where who = 'crew'
+              and concat_ws(' ', title, sub) ~* '(zedprivate|private person|secret st|rls quote lead|rls intake client|rls search decision|rls search note b)') then
+    raise exception 'FAIL: crew search leaks a private client name, place or someone else''s row'; end if;
+  if exists (select 1 from _search where who = 'crew' and grp = 'people' and concat_ws(' ', title, sub) ~ '(25|30)') then
+    raise exception 'FAIL: crew search shows pay on a team card'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'shoots' and shoot_id = '00000000-0000-0000-0000-0000000005b7' and title = 'Headshots') then
+    raise exception 'FAIL: crew search misses a private shoot by its public title'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'jobs' and shoot_id = '00000000-0000-0000-0000-0000000005b7') then
+    raise exception 'FAIL: crew search misses an open job'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'edits' and ref = '00000000-0000-0000-0000-0000000ed027' and tab = 'edits') then
+    raise exception 'FAIL: crew search misses their own edit'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'resources' and ref = '00000000-0000-0000-0000-00000000e501') then
+    raise exception 'FAIL: crew search misses a resource'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'inbox' and ref = '00000000-0000-0000-0000-00000000aa27'
+                  and tab = 'hub' and section = 'board') then
+    raise exception 'FAIL: crew search misses their own notification or its link'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'people' and person_id = '00000000-0000-0000-0000-0000000000c2') then
+    raise exception 'FAIL: crew search misses a teammate''s card'; end if;
+  if exists (select 1 from _search where who = 'crew' and grp = 'edits' and ref <> '00000000-0000-0000-0000-0000000ed027'
+              and title = 'B edit') then
+    raise exception 'FAIL: crew search returns someone else''s edit'; end if;
+  if exists (select 1 from public.search_all('a', 8)) then raise exception 'FAIL: one-letter search returns rows'; end if;
+end $$;
+
+-- Partner, money off: booking intake yes, quotes and office no.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+insert into _search select 'partner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS', 20);
+insert into _search select 'partner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS quote', 20);
+do $$
+begin
+  if exists (select 1 from _search where who = 'partner' and grp in ('quotes', 'office')) then
+    raise exception 'FAIL: partner without partner_money gets quotes (or office) in search'; end if;
+  if not exists (select 1 from _search where who = 'partner' and grp = 'booking' and ref = 'rls-test-intake') then
+    raise exception 'FAIL: partner search misses booking intake'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+insert into _search select 'partner$', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS quote', 20);
+do $$
+begin
+  if not exists (select 1 from _search where who = 'partner$' and grp = 'quotes' and ref = '00000000-0000-0000-0000-00000000a024') then
+    raise exception 'FAIL: partner with partner_money cannot find a quote'; end if;
+  if exists (select 1 from _search where who = 'partner$' and concat_ws(' ', title, sub) ~ '995') then
+    raise exception 'FAIL: search returns a quote price'; end if;
+end $$;
+
+-- Owner: everything, with real titles, still no prices or decision dollars.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+insert into _search select 'owner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS search decision', 20);
+insert into _search select 'owner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('zedprivate', 20);
+insert into _search select 'owner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS quote lead', 20);
+do $$
+begin
+  if not exists (select 1 from _search where who = 'owner' and grp = 'office' and ref = 'decision:rls-search' and section = 'decisions') then
+    raise exception 'FAIL: owner search misses an office decision'; end if;
+  if not exists (select 1 from _search where who = 'owner' and grp = 'shoots' and title = 'Zedprivate – headshots') then
+    raise exception 'FAIL: owner search misses a shoot by its real title'; end if;
+  if not exists (select 1 from _search where who = 'owner' and grp = 'quotes') then
+    raise exception 'FAIL: owner search misses a quote'; end if;
+  if exists (select 1 from _search where who = 'owner' and concat_ws(' ', title, sub) ~ '(995|777)') then
+    raise exception 'FAIL: search returns a price or decision dollars'; end if;
+end $$;
+
+-- No linked person (service role) gets nothing; anon can't call it.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if exists (select 1 from public.search_all('RLS', 20)) then raise exception 'FAIL: search_all returns rows with no signed-in person'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.search_all('RLS', 8);
+    raise exception 'FAIL: anon can call search_all';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

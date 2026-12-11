@@ -65,7 +65,7 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
   root.append(boardEl);
 
   // Open tickets (grab here, same as before).
-  root.append(h('div', { class: 'section' }, h('h2', {}, 'Open tickets'), openTicketsView(tickets, (m) => refresh(m), toShoot)));
+  root.append(h('div', { class: 'section', id: 'sec-jobs' }, h('h2', {}, 'Open tickets'), openTicketsView(tickets, (m) => refresh(m), toShoot)));
 
   // Confirmed shoots, next 14 days.
   root.append(h('div', { class: 'section' }, h('h2', {}, 'Confirmed shoots, next 14 days'),

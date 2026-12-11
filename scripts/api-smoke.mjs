@@ -54,6 +54,8 @@ const READ_ONLY_RPCS = {
   team_cards: {},
   team_person_shoots: { pid: '00000000-0000-0000-0000-000000000000', days: 30 },
   onboarding_progress: {},
+  // 0027 global search: security invoker; returns nothing without a signed-in person
+  search_all: { q: 'test', lim: 8 },
 };
 
 // ---------- scanner ----------

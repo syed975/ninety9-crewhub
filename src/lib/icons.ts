@@ -26,6 +26,7 @@ const PATHS: Record<string, string> = {
   booking: 'M8 4h8v3H8zM6 5H4v16h16V5h-2M8 12h8M8 16h5',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   chevron: 'M9 6l6 6-6 6',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   other: 'M5 5h14v14H5z',
 };
 

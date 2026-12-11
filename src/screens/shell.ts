@@ -21,6 +21,7 @@ import { HOME, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
 import { markRead, unreadCount } from '../lib/notify';
 import { jobs } from './tickets';
 import { clearShootLink } from '../lib/shootlink';
+import { searchButton } from './search';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -123,6 +124,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     h('div', { class: 'top-right' },
       syncText,
       me.role === 'owner' ? h('button', { type: 'button', class: 'sync-btn', 'aria-label': 'Sync status', onclick: (() => ctx.go('dash', 'sync')) as EventListener }, syncDot) : syncDot,
+      searchButton(ctx), // global search (0027), also Cmd/Ctrl+K
       bell,
       h('button', { type: 'button', class: 'avatar', 'aria-label': 'Me', onclick: (() => ctx.go('me')) as EventListener }, initial)));
   const side = h('nav', { class: 'side', 'aria-label': 'Sections' });

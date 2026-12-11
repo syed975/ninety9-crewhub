@@ -24,16 +24,12 @@ import { dateTime, shortDate } from './fmt';
 import { needsYou, plural } from './needs';
 import { editStatus } from '../lib/status';
 import { editFolders } from '../lib/mega';
+import { todayCentral } from '../lib/when';
 
 // View and phone step survive redraws (live updates) for this session.
 let view: 'board' | 'list' = (localStorage.getItem('crewhub-edits-view') as 'board' | 'list') || 'board';
 let step: Step | null = null;
 
-/** Today on this phone, YYYY-MM-DD (due dates are plain dates). */
-function localToday(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 
 // Jobs > My edits opens one edit's card here (0032): its step tab, scrolled to the card.
 let focus: string | null = null;
@@ -54,7 +50,7 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
   const open = rows.filter((e) => e.status !== 'Delivered').map((e) => e.id);
   const [history, folders] = await Promise.all([reviewsFor(rows.map((e) => e.id)), editFolders(open)]);
   const folderOf = (id: string) => folders.find((f) => f.edit_id === id);
-  const t0 = localToday();
+  const t0 = todayCentral(); // due dates are Central days (F22: was the phone's own clock)
   const act = async (fn: () => Promise<string | null>, ok: string) => ctx.refresh((await fn()) ?? ok);
   const byStep = (s: Step) => rows.filter((e) => e.status === s);
   const waiting = byStep('In review').filter((e) => e.person_id !== me.id || me.role === 'owner');
@@ -118,12 +114,12 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
 
   const reviewForms = (e: BoardEdit, v: Versions) => {
     const ver = v.current ? `v${v.current} of ` : '';
-    const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'Delivery link (MEGA, Drive or Frame.io)', 'aria-label': 'Delivery link for ' + e.title, value: e.delivery_link ?? folderOf(e.id)?.final_url ?? '' }) as HTMLInputElement;
+    const link = h('input', { type: 'url', inputmode: 'url', placeholder: 'Delivery link (MEGA, Drive or Frame.io)', 'aria-label': 'Delivery link for ' + e.title, value: e.delivery_link ?? e.review_link ?? folderOf(e.id)?.final_url ?? '' }) as HTMLInputElement;
     const note = h('textarea', { rows: '3', placeholder: 'What needs to change', 'aria-label': 'Changes for ' + e.title }) as HTMLTextAreaElement;
     return h('div', { class: 'eb-review' },
       h('details', { class: 'eb-act' }, h('summary', { class: 'btn small primary' }, 'Approve'),
         h('div', { class: 'stack mt8' }, link,
-          !e.delivery_link && folderOf(e.id)?.final_url ? h('p', { class: 'meta muted' }, "Filled in with the job's Delivery folder.") : null,
+          !e.delivery_link && (e.review_link || folderOf(e.id)?.final_url) ? h('p', { class: 'meta muted' }, 'Filled in with the delivered link. Nothing goes to the client.') : null,
           h('button', { type: 'button', class: 'btn primary', onclick: (async () => {
             if (!(await ask(`Approve ${ver}${e.title}?`, 'Approve and deliver', 'It is marked Delivered and the editor is told.'))) return;
             await act(() => approveEdit(e.id, link.value), `${e.title}: v${v.current || 1} approved`);

@@ -1,24 +1,38 @@
 // Upload steps, the Raw and Delivery links, Done uploading, Delivered and Move to client: the
-// same few lines on every ticket card and the shoot page (0036, folder sorter 0037).
+// same few lines on every ticket card and the shoot page (0036, folder sorter 0037, F22 0040).
 import { h } from '../lib/dom';
-import { doneUploading, inInbox, markDelivered, moveFolder } from '../lib/mega';
-import { undoable } from '../lib/undo';
-import { at } from '../lib/when';
+import { doneUploading, inInbox, lastRunAt, markDelivered, moveFolder, OFFLINE } from '../lib/mega';
+import { makingText, SLOT_NAME, SLOTS, stepsFor, type Slot } from '../lib/delivery';
+import { ask } from '../lib/ask';
+import { toast, undoable } from '../lib/undo';
+import { ago, at } from '../lib/when';
 import type { Ctx } from '../modules/types';
 import '../styles/upload.css';
+import '../styles/delivery.css';
 
-// shoot = footage to Raw; edit = finished work to the ticket's Delivery folder; first = MEGA invite.
-export type Part = 'shoot' | 'edit' | 'first';
-export const STEPS: Record<Part, string[]> = {
-  shoot: ["Footage → Raw (flat, don't rename)"],
-  edit: ['Finished work → <Delivery>, then tap Delivered.'],
-  first: ['First time: accept the MEGA invite to Ninety9 Crew, then open the folder in the MEGA app.'],
-};
+// Steps per deliverable (F22, delivery.ts): Raw for footage, or the ticket's own Delivery
+// folder. 4 short lines, plus a fold for the first time on MEGA.
+export const FIRST = 'Accept the MEGA invite to Ninety9 Crew (check your email), then install the MEGA app. Uploads need the invite; the links alone only view.';
 
-/** The steps for these parts, as a short list. deliver = the ticket's Delivery folder
- *  ("Delivery/Photos" ...). */
-export function uploadSteps(parts: Part[], deliver = 'Delivery'): HTMLElement {
-  return h('ul', { class: 'up-steps' }, ...parts.flatMap((p) => STEPS[p].map((s) => h('li', {}, s.replace('<Delivery>', deliver)))));
+/** The steps for footage (raw) or a Delivery folder (a slot, null = Delivery itself). */
+export function uploadSteps(kind: Slot | 'raw' | null): HTMLElement {
+  return h('div', { class: 'up-how-box' },
+    h('ol', { class: 'up-steps' }, ...stepsFor(kind).map((s) => h('li', {}, s))),
+    h('details', { class: 'up-how' }, h('summary', {}, 'First time on MEGA?'), h('p', { class: 'meta muted' }, FIRST)));
+}
+
+/** Open jobs, before grabbing: where the files go, one line per part. */
+export function uploadSummary(shoot: boolean, edit: boolean): HTMLElement {
+  return h('ul', { class: 'up-steps' },
+    shoot ? h('li', {}, "Footage goes in Raw (flat, don't rename), then Done uploading.") : null,
+    edit ? h('li', {}, 'Finished work goes in its Delivery folder, then Delivered.') : null);
+}
+
+/** The folder isn't made yet: a plain line with the MEGA worker's last run, never a dead link. */
+export function folderMaking(): HTMLElement {
+  const p = h('p', { class: 'meta muted up-making' }, makingText(null));
+  void lastRunAt().then((t) => { p.textContent = makingText(t ? ago(t) : null); });
+  return p;
 }
 
 /** "Open Raw" and "Open Delivery/Photos" for one ticket. Nothing until the folder is made. */
@@ -27,18 +41,36 @@ export function megaLinks(raw: string | null | undefined, delivery: { url: strin
   return a.length ? h('span', { class: 'up-links' }, ...a) : null;
 }
 
-/** Edit / design tickets: Delivered (undoable for 5 s). Tells Zuhayr with the Delivery link and
- *  fills the edit's review link (mark_delivered(), 0037). Shows "Delivered <time>" once done. */
-export function deliveredBtn(ctx: Ctx, deliveredAt: string | null | undefined, ticket: string): HTMLElement {
+/** "What are you delivering?" when the job title doesn't say (slot null). Kept on this phone
+ *  per ticket; the pick goes to mark_delivered so Zuhayr gets that exact subfolder (0040). */
+export function savedPick(ticket: string): Slot | null {
+  const v = localStorage.getItem('crewhub-pick-' + ticket);
+  return SLOTS.includes(v as Slot) ? (v as Slot) : null;
+}
+export function slotPicker(ticket: string, onPick: () => void): HTMLElement {
+  const cur = savedPick(ticket);
+  return h('div', { class: 'up-pick', role: 'group', 'aria-label': 'What are you delivering?' },
+    h('span', { class: 'meta muted' }, 'What are you delivering?'),
+    ...SLOTS.map((s) => h('button', { type: 'button', class: 'chip tap' + (s === cur ? ' on' : ''), 'aria-pressed': String(s === cur),
+      onclick: (() => { localStorage.setItem('crewhub-pick-' + ticket, s); onPick(); }) as EventListener }, SLOT_NAME[s])));
+}
+
+/** Edit / design tickets: Delivered. Asks once ("Everything is in <folder>?"), then 5 s Undo.
+ *  Tells Zuhayr with the Delivery link and fills the edit's review link (mark_delivered(),
+ *  0037/0040). After "Needs changes" it is back as "Deliver v2". */
+export function deliveredBtn(ctx: Ctx, deliveredAt: string | null | undefined, ticket: string, o: { label: string; pick: Slot | null; version: number }): HTMLElement {
   if (deliveredAt) return h('span', { class: 'chip ok' }, 'Delivered ' + at(deliveredAt, true));
-  const b = h('button', { type: 'button', class: 'btn small primary' }, 'Delivered') as HTMLButtonElement;
+  const name = o.version > 1 ? `Deliver v${o.version}` : 'Delivered';
+  const b = h('button', { type: 'button', class: 'btn small primary' }, name) as HTMLButtonElement;
   const done = h('span', { class: 'chip ok', hidden: true }, 'Delivered');
-  b.onclick = () => {
+  b.onclick = async () => {
+    if (!navigator.onLine) { toast(OFFLINE); return; }
+    if (!(await ask(`Everything is in ${o.label}?`, o.version > 1 ? `Yes, deliver v${o.version}` : 'Yes, delivered', 'Zuhayr gets the link. Nothing goes to the client.'))) return;
     b.disabled = true;
-    undoable('Marked delivered. Zuhayr gets the link.', {
+    undoable(o.version > 1 ? `v${o.version} delivered. Zuhayr gets the link.` : 'Marked delivered. Zuhayr gets the link.', {
       apply: () => { b.hidden = true; done.hidden = false; },
       revert: () => { b.hidden = false; b.disabled = false; done.hidden = true; },
-      commit: async () => (await markDelivered(ticket))[0],
+      commit: async () => (await markDelivered(ticket, o.pick))[0],
       after: (err) => { if (!err) ctx.refresh(); },
     });
   };

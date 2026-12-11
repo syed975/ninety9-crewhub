@@ -2490,7 +2490,8 @@ do $$
 begin
   if not exists (select 1 from public.notifications where kind = 'edit' and ref = 'review:00000000-0000-0000-0000-0000000ed28a') then
     raise exception 'FAIL: Zuhayr was not told an edit is ready for review'; end if;
-  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, null)$q$, 'BAD_LINK');
+  -- Since 0040 an empty link uses the delivered (review) link, so check a bad link instead.
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'http://example.com/x')$q$, 'BAD_LINK');
   perform public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'https://mega.nz/folder/rls');
   if not exists (select 1 from public.edits where id = '00000000-0000-0000-0000-0000000ed28a' and status = 'Delivered' and mega_link = 'https://mega.nz/folder/rls') then
     raise exception 'FAIL: Approve did not deliver the edit with its link'; end if;
@@ -3450,15 +3451,16 @@ begin
 end $$;
 reset role;
 
--- Approve with no link: the shoot's 04 Final link is used; with no folder, BAD_LINK as before.
+-- Approve with no link: since 0040 the link the editor sent (review_link) is used first; the
+-- shoot's Delivery / 04 Final link only when there is none.
 set local role authenticated;
 select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
 do $$
 begin
   perform public.edit_review('00000000-0000-0000-0000-0000000ed35a', 'approved', null, null);
-  if (select mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed35a') is distinct from 'https://mega.nz/folder/rls35final#k2' then
-    raise exception 'FAIL: approve did not prefill the final link'; end if;
+  if (select mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed35a') is distinct from 'https://mega.nz/folder/rls35review' then
+    raise exception 'FAIL: approve did not use the delivered link'; end if;
 end $$;
 reset role;
 
@@ -3725,7 +3727,7 @@ begin
   if (select status || ' ' || review_link from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In review https://mega.nz/folder/rls37short#k' then
     raise exception 'FAIL: Delivered did not fill the edit'; end if;
   if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'delivered'
-                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a' and body like '%rls37short%') then raise exception 'FAIL: Zuhayr not told with the link'; end if;
+                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a:1' and body like '%rls37short%') then raise exception 'FAIL: Zuhayr not told with the link'; end if;
 end $$;
 
 -- Partner: can't set kind or read mega_runs.
@@ -3957,6 +3959,96 @@ begin
   perform pg_temp.rls_expect($q$select public.cc_agent_command('Deal Desk', 'command', 'x')$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.cc_sales_agent_save(null, 'X', 'sales', null, '{}')$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.cc_sales_finalize('rls-lead-39', public.central_today() + 7, '14:00', 2, 'x', 'Video', '{}', 800, 400, null)$q$, 'permission denied');
+end $$;
+reset role;
+
+-- ---------------------------------------------------------------- 0040 delivery flow
+-- 40. Delivery flow (0040). Crew read when MEGA last ran (time only; mega_runs stays owner-only).
+-- mark_delivered: own tickets only, a bad pick is refused, delivering twice does nothing. Needs
+-- changes clears delivered_at; delivering again is v2 and tells Zuhayr; crew can't approve;
+-- approve with no link uses the delivered link. Fixed ids from section 37.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare l text;
+begin
+  if public.mega_last_run_at() is null then raise exception 'FAIL: crew gets no MEGA last run time'; end if;
+  if exists (select 1 from public.mega_runs) then raise exception 'FAIL: crew reads mega_runs (40)'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36b', null)$q$, 'NOT_YOURS');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36a', 'banana')$q$, 'BAD_PICK');
+  l := public.mark_delivered('00000000-0000-0000-0000-00000000f36a');
+  if l is distinct from 'https://mega.nz/folder/rls37short#k' then raise exception 'FAIL: delivered twice link %', l; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed37a' and decision = 'sent') <> 1 then
+    raise exception 'FAIL: delivering twice made a second version'; end if;
+end $$;
+
+-- Owner: Needs changes, with a note.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'changes', ' ')$q$, 'NOTE_NEEDED');
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'changes', 'Tighter open');
+end $$;
+reset role;
+do $$
+begin
+  if (select delivered_at from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') is not null then
+    raise exception 'FAIL: Needs changes kept delivered_at'; end if;
+  if (select status || ' ' || changes_requested from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In progress true' then
+    raise exception 'FAIL: Needs changes did not reopen the edit'; end if;
+end $$;
+
+-- Crew A: can't approve; delivers v2.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare l text;
+begin
+  l := public.mark_delivered('00000000-0000-0000-0000-00000000f36a', 'short');
+  if l is distinct from 'https://mega.nz/folder/rls37short#k' then raise exception 'FAIL: v2 link %', l; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'approved')$q$, 'NOT_LEAD');
+end $$;
+reset role;
+do $$
+begin
+  if (select status from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In review' then raise exception 'FAIL: v2 not in review'; end if;
+  if (select delivered_at from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') is null then raise exception 'FAIL: v2 delivered_at'; end if;
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'delivered'
+                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a:2' and title like 'Delivered v2:%' and link = '?tab=deliv') then
+    raise exception 'FAIL: Zuhayr not told about v2'; end if;
+end $$;
+
+-- Owner: approve with no link uses the delivered link; the ticket is done.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed37a', 'approved');
+end $$;
+reset role;
+do $$
+begin
+  if (select status || ' ' || mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'Delivered https://mega.nz/folder/rls37short#k' then
+    raise exception 'FAIL: approve did not use the delivered link'; end if;
+  if (select status from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') <> 'done' then raise exception 'FAIL: approve left the ticket open'; end if;
+end $$;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select public.mega_last_run_at()', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36a', null)$q$, 'permission denied');
 end $$;
 reset role;
 

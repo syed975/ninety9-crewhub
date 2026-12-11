@@ -1138,6 +1138,124 @@ begin
   end;
 end $$;
 
+-- 12. Quotes (0024): price_book, quotes, quote_bookings hold client prices.
+-- Owner all; partner only with partner_money (reads, saves own quotes, adds PENDING drafts);
+-- crew and anon nothing; price_book is written only by service_role / the mirror workflow.
+reset role;
+insert into public.price_book (id, book, brain_sha) values (1, '{"status":"TEST"}', 'rls-test')
+  on conflict (id) do nothing;
+insert into public.quotes (id, created_by, lead, price, client_text) values
+  ('00000000-0000-0000-0000-00000000a024', '00000000-0000-0000-0000-0000000000a1', 'RLS quote lead', 995, 'RLS client text');
+insert into public.quote_bookings (id, quote_id, created_by, title, price) values
+  ('00000000-0000-0000-0000-00000000b024', '00000000-0000-0000-0000-00000000a024', '00000000-0000-0000-0000-0000000000a1', 'RLS draft', 995);
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.price_book) then raise exception 'FAIL: crew reads the price book'; end if;
+  if exists (select 1 from public.quotes) then raise exception 'FAIL: crew reads quotes'; end if;
+  if exists (select 1 from public.quote_bookings) then raise exception 'FAIL: crew reads quote bookings'; end if;
+  begin
+    insert into public.quotes (lead, price) values ('crew quote', 1);
+    raise exception 'FAIL: crew saved a quote';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.quote_bookings (title) values ('crew draft');
+    raise exception 'FAIL: crew added a shoot draft';
+  exception when insufficient_privilege then null;
+  end;
+  update public.quote_bookings set status = 'confirmed' where id = '00000000-0000-0000-0000-00000000b024';
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.price_book) then raise exception 'FAIL: partner reads the price book with partner_money off'; end if;
+  if exists (select 1 from public.quotes) then raise exception 'FAIL: partner reads quotes with partner_money off'; end if;
+  if exists (select 1 from public.quote_bookings) then raise exception 'FAIL: partner reads quote bookings with partner_money off'; end if;
+  begin
+    insert into public.quotes (lead, price) values ('partner quote, money off', 1);
+    raise exception 'FAIL: partner saved a quote with partner_money off';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+do $$
+begin
+  if (select count(*) from public.price_book) <> 1 then raise exception 'FAIL: partner cannot read the price book with partner_money on'; end if;
+  if not exists (select 1 from public.quotes where id = '00000000-0000-0000-0000-00000000a024') then raise exception 'FAIL: partner cannot read quotes with partner_money on'; end if;
+  insert into public.quotes (id, lead, price) values ('00000000-0000-0000-0000-00000000a025', 'RLS partner quote', 445);
+  insert into public.quote_bookings (id, quote_id, title) values
+    ('00000000-0000-0000-0000-00000000b025', '00000000-0000-0000-0000-00000000a025', 'RLS partner draft');
+  begin
+    insert into public.quote_bookings (title, status) values ('partner confirmed draft', 'confirmed');
+    raise exception 'FAIL: partner added an already-confirmed draft';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.quotes (lead, created_by) values ('as owner', '00000000-0000-0000-0000-0000000000a1');
+    raise exception 'FAIL: partner saved a quote as someone else';
+  exception when insufficient_privilege then null;
+  end;
+  update public.quote_bookings set status = 'confirmed' where id = '00000000-0000-0000-0000-00000000b024';
+  update public.quotes set price = 1 where id = '00000000-0000-0000-0000-00000000a024';
+  delete from public.quotes where id = '00000000-0000-0000-0000-00000000a024';
+  begin
+    update public.price_book set book = '{}' where id = 1;
+    raise exception 'FAIL: partner changed the price book';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select status from public.quote_bookings where id = '00000000-0000-0000-0000-00000000b024') <> 'pending' then
+    raise exception 'FAIL: crew or partner confirmed a shoot draft'; end if;
+  if (select price from public.quotes where id = '00000000-0000-0000-0000-00000000a024') <> 995 then
+    raise exception 'FAIL: partner changed or deleted a quote'; end if;
+  if (select created_by from public.quotes where id = '00000000-0000-0000-0000-00000000a025') is distinct from '00000000-0000-0000-0000-0000000000b1' then
+    raise exception 'FAIL: partner quote not saved as the partner'; end if;
+  if (select count(*) from public.price_book) <> 1 then raise exception 'FAIL: owner cannot read the price book'; end if;
+  update public.quote_bookings set status = 'confirmed', decided_at = now(), decided_by = public.my_person_id()
+   where id = '00000000-0000-0000-0000-00000000b025';
+  if (select status from public.quote_bookings where id = '00000000-0000-0000-0000-00000000b025') <> 'confirmed' then
+    raise exception 'FAIL: owner cannot confirm a shoot draft'; end if;
+  if not exists (select 1 from public.audit_log where table_name = 'quote_bookings' and row_id = '00000000-0000-0000-0000-00000000b025' and action = 'UPDATE') then
+    raise exception 'FAIL: shoot draft decision not audited'; end if;
+  begin
+    update public.price_book set book = '{}' where id = 1;
+    raise exception 'FAIL: the app can write the price book (only the mirror may)';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.price_book limit 1;
+    raise exception 'FAIL: anon can query price_book';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.quotes limit 1;
+    raise exception 'FAIL: anon can query quotes';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.quote_bookings limit 1;
+    raise exception 'FAIL: anon can query quote_bookings';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

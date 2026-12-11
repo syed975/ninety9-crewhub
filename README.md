@@ -82,6 +82,7 @@ Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply
 | `functions` | push to `main` touching `supabase/functions` | deploy Edge Functions to staging, then prod (`supabase/config.toml` sets which skip JWT) | `SUPABASE_ACCESS_TOKEN` |
 | `backup` | nightly 3:17 AM Central | dump prod (schema + data) to `syed975/ninety9-crewhub-backups`, keep 30 | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `BRAIN_TOKEN` |
 | `brain-digest` | nightly 10:37 PM Central | counts (tickets, inactive crew, sync errors) to the brain's `Logs/crewhub/<date>.md`. No pay, no prices | `SUPABASE_ACCESS_TOKEN`, `BRAIN_TOKEN` |
+| `price-book` | nightly 11:07 PM Central, by hand, or `repository_dispatch` `price-book` | copies the brain's `Pricing/price-book.json` into `price_book` (staging until released; then set repo variable `PRICE_BOOK_TARGET=both`) | `BRAIN_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
 | `health` | daily 8:23 AM Central | calls the `health` function; fails the job if not ok | none |
 
 Secrets are set in GitHub → Settings → Secrets → Actions (names only shown here). Every workflow can also be run by hand from the Actions tab (Run workflow).
@@ -197,3 +198,11 @@ and its registry line: `invoices: { label: 'Invoices', roles: ['owner'], sort: 3
 **Toggles are UI only.** Switching a module on, or giving a role access to it in Settings, only changes which tabs show. It never changes what data anyone can read: money and private tables are protected by row-level security on the tables themselves, whatever the toggles say. If the `modules` table is empty or can't be read, the app uses the defaults in `src/modules/index.ts`.
 
 Stubs already in the table, switched off: `sales` (owner), `quote` (owner + partner; will read `Pricing/price-book.json` from the brain, never a copy), `booking` (Booking Intake), `brain` (read-only brain views).
+
+## Quotes (0024)
+
+The Quotes tab prices a lead from the brain's price book. Owner; partner only while `partner_money` is on; crew never.
+- **Prices come from the brain only.** `price-book.yml` mirrors `Pricing/price-book.json` into `price_book` (one row). Nobody edits prices in the app.
+- **Engine:** `src/lib/quote.ts` is a port of the brain's `.tools/scripts/systems/quote.py`. If quote.py changes, change quote.ts the same way and run `python3 scripts/quote-cases.py <brain clone>` to refresh `tests/quote/` (cases come from quote.py's own output). `deno test --node-modules-dir=none tests/` checks they match to the cent (CI runs it).
+- **Screen:** paste the lead's message and/or fill the fields → options with line items, Zuhayr-only cost/profit, OK / Needs Zuhayr → client text to copy → Save quote (`quotes`) → Create shoot draft (`quote_bookings`, pending until Zuhayr confirms). Nothing is sent to a client and nothing is written to Notion.
+

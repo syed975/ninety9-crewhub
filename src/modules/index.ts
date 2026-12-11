@@ -31,6 +31,7 @@ import { quoteScreen } from '../screens/quote';
 import { settingsScreen } from '../screens/settings';
 import { shootsScreen } from '../screens/shoots';
 import { scheduleScreen } from '../screens/schedule';
+import { searchScreen } from '../screens/search';
 import { stubScreen } from '../screens/stub';
 import { teamScreen } from '../screens/team';
 
@@ -59,6 +60,8 @@ export const MODULES: Record<string, ModuleDef> = {
   payroll:  { label: 'Payroll', roles: LEADS, sort: 85, group: 'Admin', noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payrollScreen(c) },
   log:      { label: 'Log', roles: ['owner'], sort: 90, group: 'Admin', load: (c) => auditScreen(c.me) },
   settings: { label: 'Settings', roles: ['owner'], sort: 95, group: 'Admin', noLiveRedraw: true, load: (c) => settingsScreen(c) },
+  // Search (no table row needed): finds only what this person can already see. No money.
+  search:   { label: 'Search', roles: ALL, sort: 97, group: 'You', load: (c) => searchScreen(c) },
   inbox:    { label: 'Inbox', roles: ALL, sort: 98, group: 'You', load: (c) => inboxScreen(c) },
   me:       { label: 'Me', roles: ALL, sort: 100, group: 'You', load: (c) => meScreen(c.me, c.refresh, c.editSetup, c.openInstall) },
 

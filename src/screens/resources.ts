@@ -18,6 +18,11 @@ let editing = false;
 let query = '';
 let cat: Category | 'All' = 'All';
 
+/** Open a resource by its id next time the Resources tab draws (Search uses this). */
+export function openResource(id: string): void {
+  openId = id; openHubKey = null; editing = false;
+}
+
 /** Open a resource by its Hub key (e.g. 'rules') next time the Resources tab draws. */
 export function openResourceByHubKey(key: string): void {
   openHubKey = key; openId = null; editing = false;

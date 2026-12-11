@@ -1,0 +1,54 @@
+/* Global search (src/screens/search.ts). Only existing theme variables, so it follows the app theme.
+   Phone: full screen. Laptop (>=900px): a centered box near the top. */
+.search-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--text); cursor: pointer; border-radius: 50%; }
+.search-btn .ico { width: 22px; height: 22px; }
+
+dialog.search {
+  margin: 0; width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; padding: 0; border: 0;
+  background: var(--bg); color: var(--text); display: flex; flex-direction: column; overscroll-behavior: contain;
+}
+dialog.search:not([open]) { display: none; }
+dialog.search::backdrop { background: var(--scrim); }
+
+.search-head {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  padding: calc(env(safe-area-inset-top) + 8px) 8px 8px 12px; border-bottom: 1px solid var(--border);
+}
+.search-field { position: relative; flex: 1; min-width: 0; }
+.search-field > .ico { position: absolute; left: 12px; top: 50%; width: 20px; height: 20px; transform: translateY(-50%); color: var(--text2); pointer-events: none; }
+.search-input { padding-left: 40px; font-size: 16px; min-height: 44px; }
+.search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.search-close { min-height: 44px; padding: 0 10px; border: 0; background: none; color: var(--text2); font: 500 15px var(--font-body); cursor: pointer; border-radius: var(--r-control); }
+.search-close:hover { color: var(--text); }
+
+.search-list { flex: 1; overflow-y: auto; padding: 4px 8px calc(16px + env(safe-area-inset-bottom)); }
+.search-group h2 { font: 600 13px var(--font-display); color: var(--text2); margin: 14px 8px 4px; text-transform: none; letter-spacing: .02em; }
+.search-group-head { display: flex; align-items: center; justify-content: space-between; }
+.search-clear { min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--text2); font: 500 13px var(--font-body); cursor: pointer; }
+
+.search-item { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px; border-radius: var(--r-control); cursor: pointer; }
+.search-item[aria-selected="true"] { background: var(--surface); }
+.search-ico { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: var(--r-control); border: 1px solid var(--border); color: var(--text2); }
+.search-ico .ico { width: 20px; height: 20px; }
+.search-item[aria-selected="true"] .search-ico { color: var(--accent-text); }
+.search-text { flex: 1; min-width: 0; display: grid; }
+.search-text b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-sub { color: var(--text2); font-size: 13px; font-family: var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-go { width: 18px; height: 18px; color: var(--text2); }
+.search-note { color: var(--text2); font-size: 14px; padding: 16px 8px; }
+.search-note p { margin: 0 0 10px; }
+.search-list .skel { padding: 12px 0; }
+.search-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (min-width: 900px) {
+  dialog.search {
+    margin: 12vh auto auto; width: min(640px, calc(100% - 48px)); height: auto; max-height: 70vh;
+    border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface);
+  }
+  .search-head { padding: 10px 10px 10px 12px; }
+  .search-item[aria-selected="true"] { background: var(--bg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.search[open] { animation: search-in 0.15s ease-out; }
+  @keyframes search-in { from { transform: translateY(8px); } to { opacity: 1; transform: none; } }
+}

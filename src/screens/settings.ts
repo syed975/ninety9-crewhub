@@ -12,13 +12,15 @@ import { money as usd } from './fmt';
 import { moduleRows, saveModule, setPartnerMoney, setSlackInvite, type ModuleRow } from '../lib/hub';
 import { MODULES } from '../modules';
 import type { Ctx } from '../modules/types';
+import { teamAppearanceSection } from './appearance';
 
 const ROLES: [Role, string][] = [['owner', 'Zuhayr'], ['partner', 'Partner'], ['crew', 'Crew']];
+const SLOT_NAMES: Record<string, string> = { owner: 'Zuhayr', partner: 'Partner', crew: 'Crew', editor: 'Editors' };
 
 export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Settings are Zuhayr\'s.');
-  const [rows, s, dflt] = await Promise.all([moduleRows(), settings(), defaultRate()]);
+  const [rows, s, dflt, look] = await Promise.all([moduleRows(), settings(), defaultRate(), teamAppearanceSection(refresh)]);
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
 
   // Registry entries with no row yet (e.g. a module whose migration hasn't run) show as "not in the table".
@@ -43,9 +45,13 @@ export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
     const sort = h('input', { type: 'number', value: String(r.sort), 'aria-label': 'Order of ' + r.label, class: 'num' }) as HTMLInputElement;
     sort.onchange = () => act(() => saveModule(r.key, { sort: Number(sort.value) || 0 }), `${r.label}: order saved.`);
     const note = typeof r.config?.note === 'string' ? r.config.note : null;
+    // Bottom bar slots per role (config.primary, 0019). Shown here; changed in the modules table.
+    const slots = r.config?.primary && typeof r.config.primary === 'object'
+      ? Object.entries(r.config.primary as Record<string, number>).map(([k, v]) => `${SLOT_NAMES[k] ?? k} ${v}`).join(', ') : '';
     return h('div', { class: 'job' + (r.enabled ? '' : ' off') },
       h('div', { class: 'row-line' }, h('label', { class: 'cbx' }, on, h('b', {}, r.label)), sort),
       h('div', { class: 'meta muted' }, built ? r.key + (note ? ' · ' + note : '') : r.key + ' · no screen in this version of the app'),
+      slots ? h('div', { class: 'meta muted' }, 'Bottom bar slot: ' + slots) : null,
       h('div', { class: 'actions mt8' }, ...who));
   };
 
@@ -76,8 +82,9 @@ export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
       h('label', { class: 'cbx' }, money, 'Let Huzaifa see pay (read only)'),
       h('p', { class: 'muted mt10' }, 'Default rate for new crew. When you approve a crew name claim and they have no rate, they get this one from that day. Leave empty to set rates by hand on Pay.'),
       h('div', { class: 'actions' }, rate, saveRate)),
+    look,
     h('div', { class: 'section' }, h('h3', {}, 'Tabs'),
-      h('p', { class: 'muted' }, 'Turn tabs on or off and pick who sees each one. Lower numbers come first. This only changes the tabs: who can read pay and private info is set in the database and stays the same.'),
+      h('p', { class: 'muted' }, 'Turn tabs on or off and pick who sees each one. Lower numbers come first. On phones the first four for each role sit in the bottom bar and the rest go under More. This only changes the tabs: who can read pay and private info is set in the database and stays the same.'),
       rows === null ? h('p', { class: 'empty' }, 'Could not load the tab list. Showing the default tabs.') : null,
       h('div', { class: 'list' }, ...known.map(line)),
       missing.length ? h('p', { class: 'meta muted mt8' }, 'Using defaults (no row in the modules table yet): ' + missing.join(', ')) : null),

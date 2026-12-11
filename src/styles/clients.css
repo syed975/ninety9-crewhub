@@ -1,0 +1,4 @@
+/* Clients (0037): client kind + MEGA last run. Slate tokens only. */
+.clients .ck-run { display: flex; flex-direction: column; gap: 4px; }
+.clients .ck-msg { font-family: var(--font-mono); font-size: var(--text-footnote); overflow-wrap: break-word; }
+.clients .ck-pick select { width: 100%; min-height: var(--touch-min); font-size: 16px; }

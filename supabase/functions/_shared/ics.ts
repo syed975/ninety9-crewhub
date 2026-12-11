@@ -66,7 +66,7 @@ const VTIMEZONE = [
 export function buildIcs(personName: string, items: CalItem[]): string {
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ninety9 Studios//CrewHub//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    `X-WR-CALNAME:${esc(`CrewHub · ${personName}`)}`, 'X-WR-TIMEZONE:America/Chicago', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
+    `X-WR-CALNAME:${esc(`Slate · ${personName}`)}`, 'X-WR-TIMEZONE:America/Chicago', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
     ...VTIMEZONE,
   ];
   for (const it of items) {

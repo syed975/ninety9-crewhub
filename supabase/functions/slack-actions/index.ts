@@ -12,6 +12,7 @@
 // to type on Me → Link Slack (0012: new_slack_link_code / link_slack).
 import { admin, json } from '../_shared/db.ts';
 import { linkPrompt, slack, takenBlocks, verifySlack } from '../_shared/slack.ts';
+import { slackAllowed } from '../_shared/notify.ts';
 
 const first = (name: string) => name.split(' ')[0];
 
@@ -55,7 +56,7 @@ Deno.serve(async (req) => {
   const person = await personFor(payload.user.id);
   if (!person) {
     const { data: code, error } = await admin().rpc('new_slack_link_code', { slack_user: payload.user.id });
-    if (error || !code) await ephemeral(payload.response_url, "Your Slack isn't linked to CrewHub yet. Ask Zuhayr.");
+    if (error || !code) await ephemeral(payload.response_url, "Your Slack isn't linked to Slate yet. Ask Zuhayr.");
     else { const msg = linkPrompt(code as string); await ephemeral(payload.response_url, msg.text, msg.blocks); }
     return new Response('', { status: 200 });
   }
@@ -76,7 +77,10 @@ Deno.serve(async (req) => {
   const lites = (parts ?? []).map((p: any) => ({ ...p, client: p.clients?.name ?? null, person: p.people?.name ? first(p.people.name) : null }));
   const msg = takenBlocks(lites);
   await slack('chat.update', { channel: payload.channel?.id ?? payload.container?.channel_id, ts: payload.message?.ts ?? payload.container?.message_ts, text: `Grabbed by ${first(person.name)}`, blocks: msg.blocks });
-  await slack('chat.postMessage', { channel: payload.user.id, text: `It's yours: ${t!.title}${withEdit ? ' (shoot + edit)' : ''}. Details are on your CrewHub page` });
+  // The in-app "It's yours" comes from the tickets trigger (0021). The DM only if they kept Slack on for grabs.
+  if (await slackAllowed(person.id, 'grab')) {
+    await slack('chat.postMessage', { channel: payload.user.id, text: `It's yours: ${t!.title}${withEdit ? ' (shoot + edit)' : ''}. Details are on your Slate page` });
+  }
 
   // The sweep shouldn't announce this grab a second time.
   await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('group_id', t!.group_id).eq('person_id', person.id).is('grab_announced_at', null);

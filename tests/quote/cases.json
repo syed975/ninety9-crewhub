@@ -1,0 +1,1404 @@
+{
+ "brain_sha": "25e2bb95479b66554b7dc8aea25986cffb609695",
+ "generated": "2026-12-10",
+ "cases": [
+  {
+   "name": "event text: corporate party with budget",
+   "text": "need photo and video for a corporate holiday party, 4 hours, Dallas, ~120 guests, budget 900",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "quote + upsells",
+    "assumed": [],
+    "ask_client": [
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "Fits your budget",
+      "price": 795,
+      "per": "",
+      "includes": "2.5 hrs photo + video coverage, edited photos + event video",
+      "cost": 218,
+      "profit": 578,
+      "margin": 0.73,
+      "recommended": true,
+      "notes": [
+       "sized to the client's budget"
+      ],
+      "verdict": "OK",
+      "fits_budget": true
+     },
+     {
+      "name": "Photo + video",
+      "price": 1295,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video",
+      "cost": 330,
+      "profit": 965,
+      "margin": 0.75,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1595,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video, highlight recap video",
+      "cost": 450,
+      "profit": 1145,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     },
+     {
+      "name": "Full team",
+      "price": 2295,
+      "per": "",
+      "includes": "5 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video, extra hour",
+      "cost": 705,
+      "profit": 1590,
+      "margin": 0.69,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     }
+    ],
+    "client_text": "1. Fits your budget (most popular): $795. 2.5 hrs photo + video coverage, edited photos + event video.\n2. Photo + video: $1,295. 4 hrs photo + video coverage, edited photos + event video.\n3. Photo + video + recap: $1,595. 4 hrs photo + video coverage, edited photos + event video, highlight recap video.\n4. Full team: $2,295. 5 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video, extra hour."
+   }
+  },
+  {
+   "name": "event photo only, specific",
+   "text": "",
+   "fields": {
+    "type": "event",
+    "service": "photo",
+    "hours": 3
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "quote + upsells",
+    "assumed": [],
+    "ask_client": [
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "Photo coverage",
+      "price": 445,
+      "per": "",
+      "includes": "3 hrs photo coverage, edited photos",
+      "cost": 165,
+      "profit": 280,
+      "margin": 0.63,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video",
+      "price": 945,
+      "per": "",
+      "includes": "3 hrs photo + video coverage, edited photos + event video",
+      "cost": 255,
+      "profit": 690,
+      "margin": 0.73,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1595,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour",
+      "cost": 450,
+      "profit": 1145,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Photo coverage (most popular): $445. 3 hrs photo coverage, edited photos.\n2. Photo + video: $945. 3 hrs photo + video coverage, edited photos + event video.\n3. Photo + video + recap: $1,595. 4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour."
+   }
+  },
+  {
+   "name": "event video, far, drone, rush",
+   "text": "",
+   "fields": {
+    "type": "event",
+    "service": "video",
+    "hours": 5,
+    "miles": 45,
+    "drone": 2,
+    "rush": true
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "quote + upsells",
+    "assumed": [],
+    "ask_client": [
+     "What's the date and start time?"
+    ],
+    "options": [
+     {
+      "name": "Video coverage",
+      "price": 1545,
+      "per": "",
+      "includes": "5 hrs video coverage, edited event video, 48h rush delivery, drone (2 sites), travel",
+      "cost": 375,
+      "profit": 1170,
+      "margin": 0.76,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Video + highlight recap",
+      "price": 1845,
+      "per": "",
+      "includes": "5 hrs video coverage, edited event video, highlight recap video, 48h rush delivery, drone (2 sites), travel",
+      "cost": 495,
+      "profit": 1350,
+      "margin": 0.73,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 2495,
+      "per": "",
+      "includes": "5 hrs photo + video coverage, edited photos + event video, highlight recap video, 48h rush delivery, drone (2 sites), travel",
+      "cost": 570,
+      "profit": 1925,
+      "margin": 0.77,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Video coverage (most popular): $1,545. 5 hrs video coverage, edited event video, 48h rush delivery, drone (2 sites), travel.\n2. Video + highlight recap: $1,845. 5 hrs video coverage, edited event video, highlight recap video, 48h rush delivery, drone (2 sites), travel.\n3. Photo + video + recap: $2,495. 5 hrs photo + video coverage, edited photos + event video, highlight recap video, 48h rush delivery, drone (2 sites), travel."
+   }
+  },
+  {
+   "name": "event both, 2 shooters, lead fee",
+   "text": "",
+   "fields": {
+    "type": "event",
+    "service": "both",
+    "hours": 4,
+    "shooters": 2,
+    "fee": 40
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "quote + upsells",
+    "assumed": [],
+    "ask_client": [
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "Photo + video",
+      "price": 1595,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video, 2 shooters",
+      "cost": 520,
+      "profit": 1075,
+      "margin": 0.67,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1895,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video",
+      "cost": 640,
+      "profit": 1255,
+      "margin": 0.66,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Full team",
+      "price": 2295,
+      "per": "",
+      "includes": "5 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video, extra hour",
+      "cost": 745,
+      "profit": 1550,
+      "margin": 0.68,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Photo + video (most popular): $1,595. 4 hrs photo + video coverage, edited photos + event video, 2 shooters.\n2. Photo + video + recap: $1,895. 4 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video.\n3. Full team: $2,295. 5 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video, extra hour."
+   }
+  },
+  {
+   "name": "event low budget (under 250)",
+   "text": "birthday party photographer under $200",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "options",
+    "assumed": [
+     "3 hours of coverage",
+     "nothing fits the $200 budget; the lowest option is marked"
+    ],
+    "ask_client": [
+     "How many hours do you need us there?",
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "2-hour photo package",
+      "price": 300,
+      "per": "",
+      "includes": "2 hrs photo coverage, edited photos",
+      "cost": 120,
+      "profit": 180,
+      "margin": 0.6,
+      "recommended": true,
+      "notes": [
+       "approved low-budget exception"
+      ],
+      "verdict": "OK",
+      "fits_budget": false
+     },
+     {
+      "name": "Photo + video",
+      "price": 945,
+      "per": "",
+      "includes": "3 hrs photo + video coverage, edited photos + event video",
+      "cost": 255,
+      "profit": 690,
+      "margin": 0.73,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1595,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour",
+      "cost": 450,
+      "profit": 1145,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     }
+    ],
+    "client_text": "1. 2-hour photo package (most popular): $300. 2 hrs photo coverage, edited photos.\n2. Photo + video: $945. 3 hrs photo + video coverage, edited photos + event video.\n3. Photo + video + recap: $1,595. 4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour."
+   }
+  },
+  {
+   "name": "event budget too small for menu",
+   "text": "",
+   "fields": {
+    "type": "event",
+    "service": "both",
+    "hours": 5,
+    "budget": 600
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "quote + upsells",
+    "assumed": [],
+    "ask_client": [
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "Fits your budget",
+      "price": 445,
+      "per": "",
+      "includes": "1.5 hrs photo + video coverage, edited photos + event video",
+      "cost": 142,
+      "profit": 302,
+      "margin": 0.68,
+      "recommended": true,
+      "notes": [
+       "sized to the client's budget"
+      ],
+      "verdict": "OK",
+      "fits_budget": true
+     },
+     {
+      "name": "Photo + video",
+      "price": 1595,
+      "per": "",
+      "includes": "5 hrs photo + video coverage, edited photos + event video",
+      "cost": 405,
+      "profit": 1190,
+      "margin": 0.75,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1895,
+      "per": "",
+      "includes": "5 hrs photo + video coverage, edited photos + event video, highlight recap video",
+      "cost": 525,
+      "profit": 1370,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     },
+     {
+      "name": "Full team",
+      "price": 2695,
+      "per": "",
+      "includes": "6 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video, extra hour",
+      "cost": 810,
+      "profit": 1885,
+      "margin": 0.7,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK",
+      "fits_budget": false
+     }
+    ],
+    "client_text": "1. Fits your budget (most popular): $445. 1.5 hrs photo + video coverage, edited photos + event video.\n2. Photo + video: $1,595. 5 hrs photo + video coverage, edited photos + event video.\n3. Photo + video + recap: $1,895. 5 hrs photo + video coverage, edited photos + event video, highlight recap video.\n4. Full team: $2,695. 6 hrs photo + video coverage, edited photos + event video, 2 shooters, highlight recap video, extra hour."
+   }
+  },
+  {
+   "name": "event returning client",
+   "text": "",
+   "fields": {
+    "type": "event",
+    "service": "photo",
+    "hours": 2,
+    "returning": true
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "quote + upsells",
+    "assumed": [],
+    "ask_client": [
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "Photo coverage",
+      "price": 395,
+      "per": "",
+      "includes": "2 hrs photo coverage, edited photos",
+      "cost": 120,
+      "profit": 275,
+      "margin": 0.7,
+      "recommended": true,
+      "notes": [
+       "raised to the profit floor (was $300)"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video",
+      "price": 545,
+      "per": "",
+      "includes": "2 hrs photo + video coverage, edited photos + event video",
+      "cost": 180,
+      "profit": 365,
+      "margin": 0.67,
+      "recommended": false,
+      "notes": [
+       "returning client 10% off"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1095,
+      "per": "",
+      "includes": "3 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour",
+      "cost": 375,
+      "profit": 720,
+      "margin": 0.66,
+      "recommended": false,
+      "notes": [
+       "returning client 10% off"
+      ],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Photo coverage (most popular): $395. 2 hrs photo coverage, edited photos.\n2. Photo + video: $545. 2 hrs photo + video coverage, edited photos + event video.\n3. Photo + video + recap: $1,095. 3 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour."
+   }
+  },
+  {
+   "name": "event prints",
+   "text": "",
+   "fields": {
+    "type": "event",
+    "service": "photo",
+    "hours": 3,
+    "prints_cost": 80
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "quote + upsells",
+    "assumed": [],
+    "ask_client": [
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "Photo coverage",
+      "price": 545,
+      "per": "",
+      "includes": "3 hrs photo coverage, edited photos, prints / album",
+      "cost": 245,
+      "profit": 300,
+      "margin": 0.55,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video",
+      "price": 1095,
+      "per": "",
+      "includes": "3 hrs photo + video coverage, edited photos + event video, prints / album",
+      "cost": 335,
+      "profit": 760,
+      "margin": 0.69,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1695,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour, prints / album",
+      "cost": 530,
+      "profit": 1165,
+      "margin": 0.69,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Photo coverage (most popular): $545. 3 hrs photo coverage, edited photos, prints / album.\n2. Photo + video: $1,095. 3 hrs photo + video coverage, edited photos + event video, prints / album.\n3. Photo + video + recap: $1,695. 4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour, prints / album."
+   }
+  },
+  {
+   "name": "wedding peak, 180 guests, both",
+   "text": "",
+   "fields": {
+    "type": "wedding",
+    "guests": 180,
+    "date": "2027-04-17",
+    "service": "both"
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "wedding",
+    "mode": "options",
+    "assumed": [
+     "6 hours of coverage"
+    ],
+    "ask_client": [
+     "How many hours (getting ready through send-off)?"
+    ],
+    "options": [
+     {
+      "name": "Essential",
+      "price": 895,
+      "per": "",
+      "includes": "6 hrs photo, 1 shooter, edited photos",
+      "cost": 360,
+      "profit": 535,
+      "margin": 0.6,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Classic",
+      "price": 2245,
+      "per": "",
+      "includes": "6 hrs photo + video, 1 shooter, edited photos + event video, highlight film",
+      "cost": 630,
+      "profit": 1615,
+      "margin": 0.72,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Signature",
+      "price": 3545,
+      "per": "",
+      "includes": "8 hrs photo + video, 2 shooters, edited photos + event video, highlight film, sneak peek in 48h",
+      "cost": 990,
+      "profit": 2555,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [],
+      "verdict": "NEEDS ZUHAYR"
+     }
+    ],
+    "client_text": "1. Essential: $895. 6 hrs photo, 1 shooter, edited photos.\n2. Classic (most popular): $2,245. 6 hrs photo + video, 1 shooter, edited photos + event video, highlight film.\n3. Signature: $3,545. 8 hrs photo + video, 2 shooters, edited photos + event video, highlight film, sneak peek in 48h."
+   }
+  },
+  {
+   "name": "wedding off-peak, 8 hours, far",
+   "text": "",
+   "fields": {
+    "type": "wedding",
+    "guests": 90,
+    "date": "2027-02-06",
+    "hours": 8,
+    "miles": 40
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "wedding",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [],
+    "options": [
+     {
+      "name": "Essential",
+      "price": 1245,
+      "per": "",
+      "includes": "8 hrs photo, 1 shooter, edited photos, travel",
+      "cost": 435,
+      "profit": 810,
+      "margin": 0.65,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Classic",
+      "price": 3545,
+      "per": "",
+      "includes": "8 hrs photo + video, 2 shooters, edited photos + event video, highlight film, travel",
+      "cost": 990,
+      "profit": 2555,
+      "margin": 0.72,
+      "recommended": true,
+      "notes": [],
+      "verdict": "NEEDS ZUHAYR"
+     },
+     {
+      "name": "Signature",
+      "price": 4395,
+      "per": "",
+      "includes": "10 hrs photo + video, 2 shooters, edited photos + event video, highlight film, sneak peek in 48h, travel",
+      "cost": 1140,
+      "profit": 3255,
+      "margin": 0.74,
+      "recommended": false,
+      "notes": [],
+      "verdict": "NEEDS ZUHAYR"
+     }
+    ],
+    "client_text": "1. Essential: $1,245. 8 hrs photo, 1 shooter, edited photos, travel.\n2. Classic (most popular): $3,545. 8 hrs photo + video, 2 shooters, edited photos + event video, highlight film, travel.\n3. Signature: $4,395. 10 hrs photo + video, 2 shooters, edited photos + event video, highlight film, sneak peek in 48h, travel."
+   }
+  },
+  {
+   "name": "wedding text, nikah",
+   "text": "nikah and walima video 2027-10-09 250 guests",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "wedding",
+    "mode": "options",
+    "assumed": [
+     "6 hours of coverage"
+    ],
+    "ask_client": [
+     "How many hours (getting ready through send-off)?"
+    ],
+    "options": [
+     {
+      "name": "Essential",
+      "price": 1195,
+      "per": "",
+      "includes": "6 hrs video, 1 shooter, edited event video",
+      "cost": 360,
+      "profit": 835,
+      "margin": 0.7,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Classic",
+      "price": 2245,
+      "per": "",
+      "includes": "6 hrs photo + video, 1 shooter, edited photos + event video, highlight film",
+      "cost": 630,
+      "profit": 1615,
+      "margin": 0.72,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Signature",
+      "price": 3545,
+      "per": "",
+      "includes": "8 hrs photo + video, 2 shooters, edited photos + event video, highlight film, sneak peek in 48h",
+      "cost": 990,
+      "profit": 2555,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [],
+      "verdict": "NEEDS ZUHAYR"
+     }
+    ],
+    "client_text": "1. Essential: $1,195. 6 hrs video, 1 shooter, edited event video.\n2. Classic (most popular): $2,245. 6 hrs photo + video, 1 shooter, edited photos + event video, highlight film.\n3. Signature: $3,545. 8 hrs photo + video, 2 shooters, edited photos + event video, highlight film, sneak peek in 48h."
+   }
+  },
+  {
+   "name": "edit short x2 advanced rush",
+   "text": "",
+   "fields": {
+    "type": "edit",
+    "item": "short",
+    "count": 2,
+    "complexity": "advanced",
+    "rush": true
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "edit",
+    "mode": "quote",
+    "assumed": [],
+    "ask_client": [],
+    "options": [
+     {
+      "name": "Edit",
+      "price": 1545,
+      "per": "",
+      "includes": "2 x Video 1–3 min, advanced edit, 48h rush delivery",
+      "cost": 480,
+      "profit": 1065,
+      "margin": 0.69,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "Edit: $1,545. Includes 2 x Video 1–3 min, advanced edit, 48h rush delivery."
+   }
+  },
+  {
+   "name": "edit text: 8 reels",
+   "text": "can you edit 8 reels from our footage",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "edit",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [
+     "Simple cuts and captions, color and sound clean-up, or motion graphics?"
+    ],
+    "options": [
+     {
+      "name": "Basic",
+      "price": 995,
+      "per": "",
+      "includes": "8 x Reel under 60 sec, basic edit, 15% volume discount",
+      "cost": 360,
+      "profit": 635,
+      "margin": 0.64,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Standard",
+      "price": 1495,
+      "per": "",
+      "includes": "8 x Reel under 60 sec, standard edit, 15% volume discount",
+      "cost": 540,
+      "profit": 955,
+      "margin": 0.64,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Advanced",
+      "price": 1995,
+      "per": "",
+      "includes": "8 x Reel under 60 sec, advanced edit, 15% volume discount",
+      "cost": 720,
+      "profit": 1275,
+      "margin": 0.64,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Basic: $995. 8 x Reel under 60 sec, basic edit, 15% volume discount.\n2. Standard (most popular): $1,495. 8 x Reel under 60 sec, standard edit, 15% volume discount.\n3. Advanced: $1,995. 8 x Reel under 60 sec, advanced edit, 15% volume discount."
+   }
+  },
+  {
+   "name": "edit long 14 min with photos",
+   "text": "",
+   "fields": {
+    "type": "edit",
+    "item": "long",
+    "minutes": 14,
+    "complexity": "standard",
+    "photos": 20
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "edit",
+    "mode": "quote",
+    "assumed": [],
+    "ask_client": [],
+    "options": [
+     {
+      "name": "Edit",
+      "price": 1795,
+      "per": "",
+      "includes": "1 x Video 14 min, standard edit, 20 edited photos",
+      "cost": 597,
+      "profit": 1198,
+      "margin": 0.67,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "Edit: $1,795. Includes 1 x Video 14 min, standard edit, 20 edited photos."
+   }
+  },
+  {
+   "name": "real estate 4 listings",
+   "text": "realtor here, need photos for 4 listings a month",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "real_estate",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [
+     "What's the address and when does the listing go live?"
+    ],
+    "options": [
+     {
+      "name": "Real estate: photos",
+      "price": 395,
+      "per": "",
+      "includes": "25–35 edited HDR photos, 48h delivery",
+      "cost": 120,
+      "profit": 275,
+      "margin": 0.7,
+      "recommended": false,
+      "notes": [
+       "no volume discount on this tier (already at the profit floor)"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Real estate: photos + walkthrough reel",
+      "price": 595,
+      "per": "",
+      "includes": "25–35 HDR photos + 60-sec walkthrough reel",
+      "cost": 195,
+      "profit": 400,
+      "margin": 0.67,
+      "recommended": true,
+      "notes": [
+       "4 listings/month: $495 each"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Real estate: photos + reel + drone",
+      "price": 795,
+      "per": "",
+      "includes": "photos + walkthrough reel + drone exteriors (1 site)",
+      "cost": 225,
+      "profit": 570,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [
+       "4 listings/month: $695 each"
+      ],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Real estate: photos: $395. 25–35 edited HDR photos, 48h delivery.\n2. Real estate: photos + walkthrough reel (most popular): $595. 25–35 HDR photos + 60-sec walkthrough reel.\n3. Real estate: photos + reel + drone: $795. Photos + walkthrough reel + drone exteriors (1 site)."
+   }
+  },
+  {
+   "name": "real estate 7 listings far",
+   "text": "",
+   "fields": {
+    "type": "real_estate",
+    "listings": 7,
+    "miles": 35
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "real_estate",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [
+     "What's the address and when does the listing go live?"
+    ],
+    "options": [
+     {
+      "name": "Real estate: photos",
+      "price": 445,
+      "per": "",
+      "includes": "25–35 edited HDR photos, 48h delivery, travel",
+      "cost": 135,
+      "profit": 310,
+      "margin": 0.7,
+      "recommended": false,
+      "notes": [
+       "7 listings/month: $395 each"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Real estate: photos + walkthrough reel",
+      "price": 645,
+      "per": "",
+      "includes": "25–35 HDR photos + 60-sec walkthrough reel, travel",
+      "cost": 210,
+      "profit": 435,
+      "margin": 0.67,
+      "recommended": true,
+      "notes": [
+       "7 listings/month: $545 each"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Real estate: photos + reel + drone",
+      "price": 845,
+      "per": "",
+      "includes": "photos + walkthrough reel + drone exteriors (1 site), travel",
+      "cost": 240,
+      "profit": 605,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [
+       "7 listings/month: $695 each"
+      ],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Real estate: photos: $445. 25–35 edited HDR photos, 48h delivery, travel.\n2. Real estate: photos + walkthrough reel (most popular): $645. 25–35 HDR photos + 60-sec walkthrough reel, travel.\n3. Real estate: photos + reel + drone: $845. Photos + walkthrough reel + drone exteriors (1 site), travel."
+   }
+  },
+  {
+   "name": "provider (dental)",
+   "text": "dental clinic in Frisco wants an intro video",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "provider",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [],
+    "options": [
+     {
+      "name": "Provider intro video",
+      "price": 595,
+      "per": "",
+      "includes": "2-hr shoot, 1 intro video 60–90 sec, 2 reels",
+      "cost": 330,
+      "profit": 265,
+      "margin": 0.45,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Provider Package (one-time)",
+      "price": 1250,
+      "per": "",
+      "includes": "3-hr on-site shoot, 1 intro video 60–90 sec, 4 reels, 15 edited photos, 2 revision rounds",
+      "cost": 510,
+      "profit": 740,
+      "margin": 0.59,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Essential plan",
+      "price": 1200,
+      "per": "/mo",
+      "includes": "2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar",
+      "cost": 690,
+      "profit": 510,
+      "margin": 0.42,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1140/mo"
+      ],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Provider intro video: $595. 2-hr shoot, 1 intro video 60–90 sec, 2 reels.\n2. Provider Package (one-time) (most popular): $1,250. 3-hr on-site shoot, 1 intro video 60–90 sec, 4 reels, 15 edited photos, 2 revision rounds.\n3. Essential plan: $1,200/mo. 2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar."
+   }
+  },
+  {
+   "name": "lawyer returning",
+   "text": "",
+   "fields": {
+    "type": "lawyer",
+    "returning": true
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "lawyer",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [],
+    "options": [
+     {
+      "name": "Attorney bio video",
+      "price": 595,
+      "per": "",
+      "includes": "2-hr shoot, 1 bio video 60–90 sec, 2 reels, 5 headshots",
+      "cost": 345,
+      "profit": 250,
+      "margin": 0.42,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Know Your Rights Starter (one-time)",
+      "price": 1350.0,
+      "per": "",
+      "includes": "4-hr shoot, 8 legal-tip reels (30–60 sec), 1 attorney bio video 60–90 sec, 10 headshots",
+      "cost": 660,
+      "profit": 690,
+      "margin": 0.51,
+      "recommended": true,
+      "notes": [
+       "returning client 10% off"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Law firm monthly",
+      "price": 1300,
+      "per": "/mo",
+      "includes": "1 shoot (3 hrs)/mo, 6 legal-tip reels/mo",
+      "cost": 390,
+      "profit": 910,
+      "margin": 0.7,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1235/mo"
+      ],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Attorney bio video: $595. 2-hr shoot, 1 bio video 60–90 sec, 2 reels, 5 headshots.\n2. Know Your Rights Starter (one-time) (most popular): $1,350.0. 4-hr shoot, 8 legal-tip reels (30–60 sec), 1 attorney bio video 60–90 sec, 10 headshots.\n3. Law firm monthly: $1,300/mo. 1 shoot (3 hrs)/mo, 6 legal-tip reels/mo."
+   }
+  },
+  {
+   "name": "restaurant rush",
+   "text": "new restaurant opening, need content asap",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "restaurant",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [],
+    "options": [
+     {
+      "name": "Restaurant launch shoot (one-time)",
+      "price": 945,
+      "per": "",
+      "includes": "2-hr shoot, 4 reels, 15 food/space photos, 48h rush delivery",
+      "cost": 300,
+      "profit": 645,
+      "margin": 0.68,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Restaurant monthly (no contract)",
+      "price": 900,
+      "per": "/mo",
+      "includes": "1–2 shoots/mo, 8 reels",
+      "cost": 480,
+      "profit": 420,
+      "margin": 0.47,
+      "recommended": true,
+      "notes": [
+       "3-month commitment: $855/mo"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Growth plan",
+      "price": 1900,
+      "per": "/mo",
+      "includes": "2 shoots (3 hrs each)/mo, 12 reels, 1 video 1–3 min, 40 photos, posting on 2 platforms + monthly Google Business posts",
+      "cost": 1050,
+      "profit": 850,
+      "margin": 0.45,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1805/mo"
+      ],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Restaurant launch shoot (one-time): $945. 2-hr shoot, 4 reels, 15 food/space photos, 48h rush delivery.\n2. Restaurant monthly (no contract) (most popular): $900/mo. 1–2 shoots/mo, 8 reels.\n3. Growth plan: $1,900/mo. 2 shoots (3 hrs each)/mo, 12 reels, 1 video 1–3 min, 40 photos, posting on 2 platforms + monthly Google Business posts."
+   }
+  },
+  {
+   "name": "plan budget 800",
+   "text": "",
+   "fields": {
+    "type": "plan",
+    "budget": 800
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "plan",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [
+     "Which platforms matter most (Instagram, TikTok, Google)?"
+    ],
+    "options": [
+     {
+      "name": "Starter plan",
+      "price": 600,
+      "per": "/mo",
+      "includes": "1 shoot (2 hrs)/mo, 5 reels, 15 photos",
+      "cost": 315,
+      "profit": 285,
+      "margin": 0.47,
+      "recommended": true,
+      "notes": [
+       "3-month commitment: $570/mo"
+      ],
+      "verdict": "OK",
+      "fits_budget": true
+     },
+     {
+      "name": "Essential plan",
+      "price": 1200,
+      "per": "/mo",
+      "includes": "2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar",
+      "cost": 690,
+      "profit": 510,
+      "margin": 0.42,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1140/mo"
+      ],
+      "verdict": "OK",
+      "fits_budget": false
+     },
+     {
+      "name": "Growth plan",
+      "price": 1900,
+      "per": "/mo",
+      "includes": "2 shoots (3 hrs each)/mo, 12 reels, 1 video 1–3 min, 40 photos, posting on 2 platforms + monthly Google Business posts",
+      "cost": 1050,
+      "profit": 850,
+      "margin": 0.45,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1805/mo"
+      ],
+      "verdict": "OK",
+      "fits_budget": false
+     }
+    ],
+    "client_text": "1. Starter plan (most popular): $600/mo. 1 shoot (2 hrs)/mo, 5 reels, 15 photos.\n2. Essential plan: $1,200/mo. 2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar.\n3. Growth plan: $1,900/mo. 2 shoots (3 hrs each)/mo, 12 reels, 1 video 1–3 min, 40 photos, posting on 2 platforms + monthly Google Business posts."
+   }
+  },
+  {
+   "name": "plan budget 3500",
+   "text": "",
+   "fields": {
+    "type": "plan",
+    "budget": 3500
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "plan",
+    "mode": "options",
+    "assumed": [],
+    "ask_client": [
+     "Which platforms matter most (Instagram, TikTok, Google)?"
+    ],
+    "options": [
+     {
+      "name": "Starter plan",
+      "price": 600,
+      "per": "/mo",
+      "includes": "1 shoot (2 hrs)/mo, 5 reels, 15 photos",
+      "cost": 315,
+      "profit": 285,
+      "margin": 0.47,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $570/mo"
+      ],
+      "verdict": "OK",
+      "fits_budget": true
+     },
+     {
+      "name": "Essential plan",
+      "price": 1200,
+      "per": "/mo",
+      "includes": "2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar",
+      "cost": 690,
+      "profit": 510,
+      "margin": 0.42,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1140/mo"
+      ],
+      "verdict": "OK",
+      "fits_budget": true
+     },
+     {
+      "name": "Growth plan",
+      "price": 1900,
+      "per": "/mo",
+      "includes": "2 shoots (3 hrs each)/mo, 12 reels, 1 video 1–3 min, 40 photos, posting on 2 platforms + monthly Google Business posts",
+      "cost": 1050,
+      "profit": 850,
+      "margin": 0.45,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1805/mo"
+      ],
+      "verdict": "OK",
+      "fits_budget": true
+     },
+     {
+      "name": "Full Team plan",
+      "price": 3500,
+      "per": "/mo",
+      "includes": "weekly shoots (3 hrs), 20 reels, 2 videos 1–3 min, photos, posting, Google Business, light website/SEO updates, monthly report",
+      "cost": 2040,
+      "profit": 1460,
+      "margin": 0.42,
+      "recommended": true,
+      "notes": [
+       "3-month commitment: $3325/mo"
+      ],
+      "verdict": "NEEDS ZUHAYR",
+      "fits_budget": true
+     }
+    ],
+    "client_text": "1. Starter plan: $600/mo. 1 shoot (2 hrs)/mo, 5 reels, 15 photos.\n2. Essential plan: $1,200/mo. 2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar.\n3. Growth plan: $1,900/mo. 2 shoots (3 hrs each)/mo, 12 reels, 1 video 1–3 min, 40 photos, posting on 2 platforms + monthly Google Business posts.\n4. Full Team plan (most popular): $3,500/mo. Weekly shoots (3 hrs), 20 reels, 2 videos 1–3 min, photos, posting, Google Business, light website/SEO updates, monthly report."
+   }
+  },
+  {
+   "name": "unclear type",
+   "text": "hi, what are your prices?",
+   "fields": {},
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "unknown",
+    "mode": "options",
+    "assumed": [
+     "type of job unclear: showing event coverage and monthly plans",
+     "3 hours of coverage"
+    ],
+    "ask_client": [
+     "Is this a one-time shoot or ongoing monthly content?",
+     "How many hours do you need us there?",
+     "Photos, video, or both?",
+     "What's the date and start time?"
+    ],
+    "options": [
+     {
+      "name": "Photo coverage",
+      "price": 445,
+      "per": "",
+      "includes": "3 hrs photo coverage, edited photos",
+      "cost": 165,
+      "profit": 280,
+      "margin": 0.63,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video",
+      "price": 945,
+      "per": "",
+      "includes": "3 hrs photo + video coverage, edited photos + event video",
+      "cost": 255,
+      "profit": 690,
+      "margin": 0.73,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Starter plan",
+      "price": 600,
+      "per": "/mo",
+      "includes": "1 shoot (2 hrs)/mo, 5 reels, 15 photos",
+      "cost": 315,
+      "profit": 285,
+      "margin": 0.47,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $570/mo"
+      ],
+      "verdict": "OK"
+     },
+     {
+      "name": "Essential plan",
+      "price": 1200,
+      "per": "/mo",
+      "includes": "2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar",
+      "cost": 690,
+      "profit": 510,
+      "margin": 0.42,
+      "recommended": false,
+      "notes": [
+       "3-month commitment: $1140/mo"
+      ],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Photo coverage: $445. 3 hrs photo coverage, edited photos.\n2. Photo + video (most popular): $945. 3 hrs photo + video coverage, edited photos + event video.\n3. Starter plan: $600/mo. 1 shoot (2 hrs)/mo, 5 reels, 15 photos.\n4. Essential plan: $1,200/mo. 2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar."
+   }
+  },
+  {
+   "name": "bad number",
+   "text": "",
+   "fields": {
+    "type": "event",
+    "hours": "lots"
+   },
+   "today": "2026-12-10",
+   "expected": {
+    "status": "APPROVED",
+    "type": "event",
+    "mode": "options",
+    "assumed": [
+     "3 hours of coverage",
+     "ignored unreadable values: hours=lots"
+    ],
+    "ask_client": [
+     "How many hours do you need us there?",
+     "Photos, video, or both?",
+     "What's the date and start time?",
+     "Where is it (city)?"
+    ],
+    "options": [
+     {
+      "name": "Photo coverage",
+      "price": 445,
+      "per": "",
+      "includes": "3 hrs photo coverage, edited photos",
+      "cost": 165,
+      "profit": 280,
+      "margin": 0.63,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video",
+      "price": 945,
+      "per": "",
+      "includes": "3 hrs photo + video coverage, edited photos + event video",
+      "cost": 255,
+      "profit": 690,
+      "margin": 0.73,
+      "recommended": true,
+      "notes": [],
+      "verdict": "OK"
+     },
+     {
+      "name": "Photo + video + recap",
+      "price": 1595,
+      "per": "",
+      "includes": "4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour",
+      "cost": 450,
+      "profit": 1145,
+      "margin": 0.72,
+      "recommended": false,
+      "notes": [],
+      "verdict": "OK"
+     }
+    ],
+    "client_text": "1. Photo coverage: $445. 3 hrs photo coverage, edited photos.\n2. Photo + video (most popular): $945. 3 hrs photo + video coverage, edited photos + event video.\n3. Photo + video + recap: $1,595. 4 hrs photo + video coverage, edited photos + event video, highlight recap video, extra hour."
+   }
+  }
+ ]
+}

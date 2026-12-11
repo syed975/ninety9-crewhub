@@ -1,17 +1,30 @@
 // The Notion ⇄ CrewHub sync, shared by notion-sync (every 5 min) and notion-webhook (instant).
 //
 //   Notion Shoots  → shoots + tickets (master booking rule; Notion wins for facts)
+//   Notion Leads   → leads_mirror (read-only, owner only; leads.ts, 0034)
 //   CrewHub Inbox  → tickets / requests, then the inbox row is marked Done or Rejected
 //   CrewHub        → Notion Shoots "CrewHub" text (who has what, status, hours; never dollars)
 //   CrewHub        → Slack (#tickets posts with Grab buttons, #shoots, #edits, DMs)
 //   Name claims    → Zuhayr (Slack DM + push), approvals → the claimant (push); claim_alerts.ts
+//   Shoot offers   → expired offers marked (offers.ts); the offer itself is a notify() row (0020)
+//   Gear           → overdue gear alerts to Zuhayr, once per item per day (gear.ts, 0028)
+//   MEGA           → starts mega-folders when a booked shoot needs its folders (mega_step.ts, 0035)
+//   Field          → "Still clocked in?" to crew, 8 PM not-confirmed call times to Zuhayr (field.ts, 0031)
 //
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
+import { clientKinds } from './client_kind_step.ts';
 import { admin, logSync } from './db.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
-import { crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { clientFromTitle, crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
+import { syncBookingIntake } from './booking.ts';
+import { syncLeads } from './leads.ts';
+import { notify, resetPrefs, sendNotifications, slackAllowed, type Kind } from './notify.ts';
+import { expireOffers } from './offers.ts';
+import { overdueGear } from './gear.ts';
+import { fieldNudges } from './field.ts';
+import { megaFolders } from './mega_step.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -26,22 +39,64 @@ export async function loadPeople(): Promise<Person[]> {
   return data as Person[];
 }
 
-async function dmPerson(people: Person[], personId: string | null, text: string): Promise<void> {
+/** Slack DM to a person. With a kind, only if they haven't turned Slack off for it on Me (0021). */
+async function dmPerson(people: Person[], personId: string | null, text: string, kind?: Kind): Promise<void> {
   const p = people.find((x) => x.id === personId);
-  if (p?.slack_id) await dm(p.slack_id, text);
+  if (!p?.slack_id) return;
+  if (kind && !(await slackAllowed(p.id, kind))) return;
+  await dm(p.slack_id, text);
 }
 
-/** Client NAME from Notion (we only ever read the title; prices are never read or stored). */
-async function clientId(notionIds: string[]): Promise<string | null> {
-  const nid = notionIds[0];
-  if (!nid) return null;
+/** Shoot news: Slack DM (as before) + an in-app notification (0021) with the same words. */
+async function shootNews(people: Person[], personId: string | null, title: string, detail: string, dmText: string, ref: string): Promise<void> {
+  if (!personId) return;
+  await notify(personId, 'shoot', title, detail, '?tab=shoots', ref);
+  await dmPerson(people, personId, dmText, 'shoot');
+}
+
+/**
+ * Client NAME for a Shoot page (we only ever read the title; prices are never read or stored).
+ * 1. the Client relation; 2. if it's empty (or that page can't be read), the name in the Shoot
+ * title (clientFromTitle, stored with notion_id "title:<name>" so it's one row per name).
+ */
+async function clientId(notionIds: string[], shootTitle: string): Promise<string | null> {
   const db = admin();
-  const { data } = await db.from('clients').select('id').eq('notion_id', nid).maybeSingle();
-  if (data) return data.id;
-  const page = await getPage(nid);
-  const { data: ins, error } = await db.from('clients').upsert({ notion_id: nid, name: titleOf(page) || 'Client' }, { onConflict: 'notion_id' }).select('id').single();
+  const nid = notionIds[0];
+  if (nid) {
+    const { data } = await db.from('clients').select('id').eq('notion_id', nid).maybeSingle();
+    if (data) return data.id;
+    try {
+      const page = await getPage(nid);
+      const { data: ins, error } = await db.from('clients').upsert({ notion_id: nid, name: titleOf(page) || 'Client' }, { onConflict: 'notion_id' }).select('id').single();
+      if (error) throw error;
+      return ins.id;
+    } catch (e) {
+      await logSync('notion', false, `client ${nid}: ${(e as Error).message}; using the shoot title`);
+    }
+  }
+  const c = clientFromTitle(shootTitle);
+  if (!c) return null;
+  const { data: hit } = await db.from('clients').select('id').eq('notion_id', c.key).maybeSingle();
+  if (hit) return hit.id;
+  const { data: ins, error } = await db.from('clients').upsert({ notion_id: c.key, name: c.name }, { onConflict: 'notion_id' }).select('id').single();
   if (error) throw error;
   return ins.id;
+}
+
+/**
+ * Created once: if the webhook and the 5-minute job synced the same page at the same moment,
+ * both may have made the open parts. Keep the oldest open part of each kind made in the last
+ * 2 minutes and cancel the twins (never posted, nobody holds them). Older open parts are left
+ * alone: two open shoot parts can be real (two crew gave theirs back).
+ */
+async function dropTwins(shootId: string): Promise<void> {
+  const db = admin();
+  const since = new Date(Date.now() - 120e3).toISOString();
+  const { data } = await db.from('tickets').select('id, part, created_at').eq('shoot_id', shootId).eq('status', 'open')
+    .is('person_id', null).is('posted_at', null).gte('created_at', since).order('created_at').order('id');
+  const seen = new Set<string>();
+  const twins = (data ?? []).filter((t) => (seen.has(t.part) ? true : (seen.add(t.part), false))).map((t) => t.id);
+  if (twins.length) await db.from('tickets').update({ status: 'cancelled' }).in('id', twins);
 }
 
 // ---------------------------------------------------------------- one Shoot page
@@ -52,9 +107,12 @@ async function clientId(notionIds: string[]): Promise<string | null> {
  */
 export async function syncShootPage(page: NotionPage, people: Person[], quiet = false): Promise<string> {
   const db = admin();
-  const tell = (pid: string | null, text: string) => quiet ? Promise.resolve() : dmPerson(people, pid, text);
   const f = shootFacts(page);
-  const client_id = await clientId(f.clientNotionIds);
+  // "<title> · <day> <time> · <place>" for DMs and notifications.
+  const facts = `${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`;
+  const tell = (pid: string | null, title: string, detail: string, text: string) =>
+    quiet ? Promise.resolve() : shootNews(people, pid, title, detail, text, 'shoot:' + f.notionId);
+  const client_id = await clientId(f.clientNotionIds, f.title);
   // Marketplace bookings (Thumbtack etc.) are private clients: crew see the job type only.
   if (client_id && PRIVATE_SOURCE.test(f.title)) await db.from('clients').update({ private: true }).eq('id', client_id);
 
@@ -74,7 +132,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     .eq('shoot_id', shoot.id);
   if (tErr) throw tErr;
 
-  const plan = planTickets(f, existing as ExistingTicket[], people);
+  const plan = planTickets(f, existing as ExistingTicket[], people, centralToday());
   const group_id = existing?.[0]?.group_id ?? crypto.randomUUID();
 
   if (plan.create.length) {
@@ -86,6 +144,12 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     }));
     const { error } = await db.from('tickets').insert(rows);
     if (error) throw error;
+    await dropTwins(shoot.id);
+  }
+  // Tickets made before the shoot had a client (or before the title fallback) get it now.
+  if (client_id) {
+    const { error } = await db.from('tickets').update({ client_id }).eq('shoot_id', shoot.id).or(`client_id.is.null,client_id.neq.${client_id}`);
+    if (error) throw error;
   }
   for (const u of plan.update) {
     const { error } = await db.from('tickets').update(u.fields).eq('id', u.id);
@@ -93,7 +157,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     // Date/time/place changed on a ticket someone holds → tell them.
     const t = existing!.find((x) => x.id === u.id);
     if (t?.person_id && ['day', 'start_time', 'place'].some((k) => k in u.fields)) {
-      await tell(t.person_id, `Shoot changed: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`);
+      await tell(t.person_id, 'Shoot changed', facts, `Shoot changed: ${facts}`);
     }
   }
   if (plan.cancel.length) {
@@ -101,11 +165,12 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     if (error) throw error;
     for (const id of plan.cancel) {
       const t = existing!.find((x) => x.id === id);
-      if (t?.person_id) await tell(t.person_id, `Cancelled: ${f.title}${f.day ? ' · ' + f.day : ''}. Nothing to do on this one`);
+      const what = `${f.title}${f.day ? ' · ' + f.day : ''}`;
+      if (t?.person_id) await tell(t.person_id, 'Cancelled', what, `Cancelled: ${what}. Nothing to do on this one`);
     }
   }
   for (const pid of plan.assignedPeople) {
-    await tell(pid, `You're on: ${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}. It's on your CrewHub page`);
+    await tell(pid, "You're on", facts, `You're on: ${facts}. It's on your Slate page`);
   }
 
   // "Booked" line in #shoots once a confirmed shoot has crew (no prices). Tentative stays quiet.
@@ -147,16 +212,16 @@ export async function processInbox(people: Person[]): Promise<number> {
           if (error) throw error;
           note = `Open ${part} ticket posted`;
         } else {
-          status = 'Rejected'; note = 'Add the Shoot link so CrewHub knows which job to change';
+          status = 'Rejected'; note = 'Add the Shoot link so Slate knows which job to change';
         }
       } else if (type === 'Cancel ticket') {
         if (!shootId) { status = 'Rejected'; note = 'Add the Shoot link to cancel its tickets'; }
         else {
           const { data: s } = await db.from('shoots').select('id').eq('notion_id', shootId.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')).maybeSingle();
-          if (!s) { status = 'Rejected'; note = 'No CrewHub tickets for that shoot'; }
+          if (!s) { status = 'Rejected'; note = 'No Slate tickets for that shoot'; }
           else {
             const { data: ts } = await db.from('tickets').update({ status: 'cancelled' }).eq('shoot_id', s.id).not('status', 'in', '(done,cancelled)').select('person_id, title');
-            for (const t of ts ?? []) if (t.person_id) await dmPerson(people, t.person_id, `Cancelled: ${t.title}. Nothing to do on this one`);
+            for (const t of ts ?? []) if (t.person_id) await shootNews(people, t.person_id, 'Cancelled', t.title, `Cancelled: ${t.title}. Nothing to do on this one`, 'shoot:' + s.id);
             note = `Cancelled ${ts?.length ?? 0} ticket(s)`;
           }
         }
@@ -259,7 +324,8 @@ export async function slackSweep(people: Person[]): Promise<string> {
     }
     const who = people.find((p) => p.id === t.person_id);
     if (who) {
-      await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your CrewHub page`);
+      // The in-app "It's yours" comes from the tickets trigger (0021); Slack only if allowed.
+      await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your Slate page`, 'grab');
       if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${publicTitle(t.title, false)}`);
     }
     await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('id', t.id);
@@ -383,6 +449,21 @@ export async function slackStragglersOnce(): Promise<string> {
   return `stragglers: removed ${removed}`;
 }
 
+/**
+ * One quiet full re-sync of every Shoot page, once per version (F18, 12/11): gives existing
+ * shoots their client from the title and opens tickets for uncrewed Tentative shoots.
+ * Quiet = no "you're on" DMs. Bump the version to run it again.
+ */
+const RESYNC_VERSION = '2026-12-11-f18';
+export async function resyncOnce(): Promise<string> {
+  const db = admin();
+  const { data: done } = await db.from('app_config').select('value').eq('key', 'notion_resync_version').maybeSingle();
+  if (done?.value === RESYNC_VERSION) return 'resync: already done';
+  await db.from('sync_state').update({ last_synced: null }).eq('source', 'notion');
+  await db.from('app_config').upsert({ key: 'notion_resync_version', value: RESYNC_VERSION, updated_at: new Date().toISOString() });
+  return 'resync: full re-sync this run';
+}
+
 // ---------------------------------------------------------------- full run
 
 /** Everything the 5-minute job does. Each step logs on its own so one failure doesn't stop the rest. */
@@ -390,10 +471,18 @@ export async function runSync(): Promise<Record<string, string>> {
   const db = admin();
   const out: Record<string, string> = {};
   const people = await loadPeople();
+  resetPrefs();
 
   // First, because it's quick: tell Zuhayr about new name claims (backup for the instant trigger).
   try { out.claims = await claimAlerts(); }
   catch (e) { out.claims = `error: ${(e as Error).message}`; await logSync('claims', false, out.claims); }
+
+  // Shoot offers (0020): mark offers past the shoot start expired (alerts go through notify()).
+  try { out.offers = await expireOffers(); }
+  catch (e) { out.offers = `error: ${(e as Error).message}`; await logSync('offers', false, out.offers); }
+
+  try { out.resync = await resyncOnce(); }
+  catch (e) { out.resync = `error: ${(e as Error).message}`; await logSync('notion', false, out.resync); }
 
   try {
     const { data: st } = await db.from('sync_state').select('last_synced').eq('source', 'notion').maybeSingle();
@@ -409,6 +498,18 @@ export async function runSync(): Promise<Record<string, string>> {
     await logSync('notion', true, out.shoots, true);
   } catch (e) { out.shoots = `error: ${(e as Error).message}`; await logSync('notion', false, out.shoots); }
 
+  // Booking Intake mirror (0025): read-only, owner + partner list in the app.
+  try { out.intake = await syncBookingIntake(); await logSync('booking_intake', true, out.intake, true); }
+  catch (e) { out.intake = `error: ${(e as Error).message}`; await logSync('booking_intake', false, out.intake); }
+
+  // Leads mirror (0034): read-only, owner-only Command Sales cards.
+  try { out.leads = await syncLeads(); await logSync('notion_leads', true, out.leads, true); }
+  catch (e) { out.leads = `error: ${(e as Error).message}`; await logSync('notion_leads', false, out.leads); }
+
+  // Client kind (0037): retainer / marketplace from the lead Source, for the MEGA layout.
+  try { out.kinds = await clientKinds(); }
+  catch (e) { out.kinds = `error: ${(e as Error).message}`; await logSync('client_kind', false, out.kinds); }
+
   try { out.inbox = `${await processInbox(people)} request(s)`; await logSync('inbox', true, out.inbox, true); }
   catch (e) { out.inbox = `error: ${(e as Error).message}`; await logSync('inbox', false, out.inbox); }
 
@@ -423,6 +524,22 @@ export async function runSync(): Promise<Record<string, string>> {
 
   try { out.tidy = await slackTidy(); }
   catch (e) { out.tidy = `error: ${(e as Error).message}`; await logSync('slack', false, out.tidy); }
+
+  // Overdue gear (0028): one alert to Zuhayr per item per day. Before notify so it goes out this run.
+  try { out.gear = await overdueGear(); }
+  catch (e) { out.gear = `error: ${(e as Error).message}`; await logSync('gear', false, out.gear); }
+
+  // Field nudges (0031): "Still clocked in?" and the 8 PM not-confirmed alert. Before notify too.
+  try { out.field = await fieldNudges(); }
+  catch (e) { out.field = `error: ${(e as Error).message}`; await logSync('field', false, out.field); }
+
+  // MEGA folders (0035, 0037): dispatches the GitHub Actions sorter (via mega-folders) when there is work.
+  try { out.mega = await megaFolders(); }
+  catch (e) { out.mega = `error: ${(e as Error).message}`; await logSync('mega', false, out.mega); }
+
+  // Backup for the instant notify-send call (0021): anything not sent yet goes now.
+  try { out.notify = await sendNotifications(); }
+  catch (e) { out.notify = `error: ${(e as Error).message}`; await logSync('notify', false, out.notify); }
 
   try { out.slack = await slackSweep(people); await logSync('slack', true, out.slack, true); }
   catch (e) { out.slack = `error: ${(e as Error).message}`; await logSync('slack', false, out.slack); }
@@ -443,7 +560,7 @@ export async function opsHealthPost(checks: Record<string, string>): Promise<voi
   const problems = Object.entries(checks).filter(([, v]) => v !== 'ok' && v !== 'set').map(([k, v]) => `${k}: ${v}`);
   const syncLines = (state ?? []).map((s) => `${s.source}: ${s.last_synced ? new Date(s.last_synced).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'never'}${s.last_error ? ` (error: ${s.last_error.slice(0, 120)})` : ''}`);
   const text = [
-    `CrewHub daily check: ${problems.length ? 'needs a look' : 'all good'}`,
+    `Slate daily check: ${problems.length ? 'needs a look' : 'all good'}`,
     ...problems,
     `Open tickets: ${open ?? 0}`,
     `Approved, unpaid: $${owedTotal.toFixed(2)}`,

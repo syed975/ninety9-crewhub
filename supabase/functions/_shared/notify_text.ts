@@ -1,0 +1,22 @@
+// Notification text helpers (no database, no network) so they can be unit tested.
+import { APP_URL } from './slack.ts';
+
+export type Kind = 'claim' | 'grab' | 'shoot' | 'reply' | 'hours' | 'edit' | 'board' | 'offer' | 'pay' | 'onboarding' | 'gear' | 'clock' | 'task' | 'upload' | 'delivered';
+
+/**
+ * Kinds whose Slack DM is sent from here. grab and shoot already have their own DMs
+ * (sync.ts, slack-actions), which check slackAllowed(). hours and pay (0022) never go to Slack (pay
+ * status stays in the app), board stays in the app + push, claim is before Slack exists.
+ */
+export const SLACK_HERE: Kind[] = ['reply', 'edit', 'offer', 'task']; // offer: 0020 shoot offers; task: 0036 crew tasks
+
+/** The app address a notification opens: "/?tab=hub&section=board&n=<id>" (n marks it read). */
+export function pushUrl(id: string, link: string | null): string {
+  return link ? `/${link}&n=${id}` : `/?n=${id}`;
+}
+
+/** Slack text for a notification: title, body and a link into the app. */
+export function slackText(title: string, body: string | null, link: string | null): string {
+  return `${title}${body ? ': ' + body : ''}. ${APP_URL}/${link ?? ''}`;
+}
+

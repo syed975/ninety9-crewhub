@@ -2,6 +2,7 @@
 import { h } from '../lib/dom';
 import type { Person } from '../lib/auth';
 import { myAvailability, saveAvailability, today } from '../lib/data';
+import { dayLong } from '../lib/when';
 
 const HOURS = Array.from({ length: 15 }, (_, i) => i + 8); // 8..22
 const label = (x: number) => (x % 12 || 12) + (x < 12 ? 'a' : 'p');
@@ -20,7 +21,7 @@ export async function availabilityScreen(me: Person, refresh: (msg?: string) => 
     ...days.map((day) => {
       const slots = { ...(saved[day] ?? {}) };
       return h('tr', {},
-        h('th', { class: 'tl' }, new Date(day + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' })),
+        h('th', { class: 'tl' }, dayLong(day)),
         ...HOURS.map((x) => {
           const k = String(x);
           const b = h('button', { type: 'button', class: slots[k] ?? '', 'aria-label': `${day} ${label(x)} ${slots[k] || 'not set'}` }) as HTMLButtonElement;

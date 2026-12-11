@@ -1,0 +1,232 @@
+{
+ "brain_sha": "25e2bb95479b66554b7dc8aea25986cffb609695",
+ "book": {
+  "_status": "APPROVED by Zuhayr 12/10 2:31 AM (v2, second shooter $75/hr). Chats quote from the engine when it says OK.",
+  "status": "APPROVED",
+  "costs": {
+   "crew_per_hour": 30,
+   "editor_per_hour": 30,
+   "travel_hours": 1.0,
+   "travel_hours_far": 1.5,
+   "far_miles": 30,
+   "wedding_edit_cost": 150
+  },
+  "rules": {
+   "min_profit_one_off": 250,
+   "min_profit_monthly": 250,
+   "min_margin_monthly": 0.35,
+   "min_hours": 1,
+   "round_to": 25,
+   "review_above": 3000,
+   "charm": true,
+   "stretch_over_budget": 0.15
+  },
+  "event_rates": {
+   "photo": 150,
+   "video": 200,
+   "both": 325
+  },
+  "event_edit_hours_per_shoot_hour": {
+   "photo": 0.5,
+   "video": 1.0,
+   "both": 1.5
+  },
+  "addons": {
+   "recap": 350,
+   "recap_edit_hours": 4,
+   "travel_far": 50,
+   "second_shooter_per_hour": 75,
+   "rush_48h": 150,
+   "drone_first_site": 250,
+   "drone_extra_site": 125,
+   "drone_cap": 500,
+   "prints_handling": 50,
+   "extra_reel_from_footage": 150,
+   "extra_reel_with_filming": 225,
+   "extra_reel_edit_hours": 1.5,
+   "extra_reel_film_hours": 0.5,
+   "sneak_peek_48h": 95,
+   "extra_hour_note": "extra hour = the service's hourly rate"
+  },
+  "low_budget_package": {
+   "price": 300,
+   "hours": 2,
+   "note": "Approved exception for 'under $250' leads (profit about $170); Zuhayr 12/10"
+  },
+  "wedding": {
+   "target_profit": 300,
+   "bump_150_guests": 100,
+   "bump_peak_date": 100,
+   "bump_photo_and_video": 150,
+   "peak_note": "peak = Apr–Jun, Sep–Nov, and Dec 15–Jan 1"
+  },
+  "edit_only": {
+   "reel": {
+    "price": 150,
+    "edit_hours": 1.5,
+    "label": "Reel under 60 sec"
+   },
+   "short": {
+    "price": 350,
+    "edit_hours": 4,
+    "label": "Video 1–3 min"
+   },
+   "long": {
+    "price": 850,
+    "edit_hours": 9,
+    "label": "Video 5–10 min"
+   },
+   "per_extra_minute_over_10": 75,
+   "photo_per_image": 5,
+   "complexity": {
+    "basic": 1.0,
+    "standard": 1.5,
+    "advanced": 2.0
+   },
+   "complexity_note": "basic = cuts, music, captions · standard = + color, sound clean-up, b-roll · advanced = + motion graphics, heavy effects, multi-cam"
+  },
+  "packages": {
+   "real_estate_photos": {
+    "price": 395,
+    "label": "Real estate: photos",
+    "includes": "25–35 edited HDR photos, 48h delivery",
+    "shoot_hours": 1.5,
+    "edit_hours": 1.5
+   },
+   "real_estate_photo_reel": {
+    "price": 595,
+    "label": "Real estate: photos + walkthrough reel",
+    "includes": "25–35 HDR photos + 60-sec walkthrough reel",
+    "shoot_hours": 2,
+    "edit_hours": 3.5
+   },
+   "real_estate_full": {
+    "price": 795,
+    "label": "Real estate: photos + reel + drone",
+    "includes": "photos + walkthrough reel + drone exteriors (1 site)",
+    "shoot_hours": 2.5,
+    "edit_hours": 4
+   },
+   "provider": {
+    "price": 1250,
+    "label": "Provider Package (one-time)",
+    "includes": "3-hr on-site shoot, 1 intro video 60–90 sec, 4 reels, 15 edited photos, 2 revision rounds",
+    "shoot_hours": 3,
+    "edit_hours": 13
+   },
+   "lawyer_starter": {
+    "price": 1500,
+    "label": "Know Your Rights Starter (one-time)",
+    "includes": "4-hr shoot, 8 legal-tip reels (30–60 sec), 1 attorney bio video 60–90 sec, 10 headshots",
+    "shoot_hours": 4,
+    "edit_hours": 17
+   },
+   "lawyer_monthly": {
+    "price": 1300,
+    "monthly": true,
+    "label": "Law firm monthly",
+    "includes": "1 shoot (3 hrs)/mo, 6 legal-tip reels/mo",
+    "shoot_hours": 3,
+    "edit_hours": 9
+   },
+   "restaurant_monthly": {
+    "price": 900,
+    "monthly": true,
+    "label": "Restaurant monthly (no contract)",
+    "includes": "1–2 shoots/mo, 8 reels",
+    "shoot_hours": 3,
+    "edit_hours": 12
+   },
+   "plan_starter": {
+    "price": 600,
+    "monthly": true,
+    "label": "Starter plan",
+    "includes": "1 shoot (2 hrs)/mo, 5 reels, 15 photos",
+    "shoot_hours": 2,
+    "edit_hours": 7.5
+   },
+   "plan_essential": {
+    "price": 1200,
+    "monthly": true,
+    "label": "Essential plan",
+    "includes": "2 shoots (2 hrs each)/mo, 10 reels, 30 photos, captions + posting calendar",
+    "shoot_hours": 4,
+    "shoots": 2,
+    "edit_hours": 17
+   },
+   "plan_growth": {
+    "price": 1900,
+    "monthly": true,
+    "label": "Growth plan",
+    "includes": "2 shoots (3 hrs each)/mo, 12 reels, 1 video 1–3 min, 40 photos, posting on 2 platforms + monthly Google Business posts",
+    "shoot_hours": 6,
+    "shoots": 2,
+    "edit_hours": 27
+   },
+   "plan_full_team": {
+    "price": 3500,
+    "monthly": true,
+    "label": "Full Team plan",
+    "includes": "weekly shoots (3 hrs), 20 reels, 2 videos 1–3 min, photos, posting, Google Business, light website/SEO updates, monthly report",
+    "shoot_hours": 12,
+    "shoots": 4,
+    "edit_hours": 52
+   },
+   "provider_intro": {
+    "price": 595,
+    "label": "Provider intro video",
+    "includes": "2-hr shoot, 1 intro video 60–90 sec, 2 reels",
+    "shoot_hours": 2,
+    "edit_hours": 8
+   },
+   "lawyer_bio": {
+    "price": 595,
+    "label": "Attorney bio video",
+    "includes": "2-hr shoot, 1 bio video 60–90 sec, 2 reels, 5 headshots",
+    "shoot_hours": 2,
+    "edit_hours": 8.5
+   },
+   "restaurant_launch": {
+    "price": 795,
+    "label": "Restaurant launch shoot (one-time)",
+    "includes": "2-hr shoot, 4 reels, 15 food/space photos",
+    "shoot_hours": 2,
+    "edit_hours": 7
+   }
+  },
+  "never": "Never change an existing client's agreed price (ICF, IQA, Gyro, Matheny, any thread already quoted). New quotes only.",
+  "discounts": {
+   "bundle_recap_with_package": 55,
+   "returning_client_one_off": 0.1,
+   "edit_volume": [
+    [
+     4,
+     0.1
+    ],
+    [
+     8,
+     0.15
+    ]
+   ],
+   "real_estate_listings_per_month": [
+    [
+     3,
+     0.1
+    ],
+    [
+     6,
+     0.15
+    ]
+   ],
+   "monthly_3_month_commit": 0.05,
+   "note": "Every discount stops at the profit floor; the calculator never discounts below it."
+  },
+  "defaults": {
+   "event_hours": 3,
+   "wedding_hours": 6,
+   "event_service": "photo",
+   "edit_item": "reel",
+   "edit_complexity": "standard"
+  }
+ }
+}

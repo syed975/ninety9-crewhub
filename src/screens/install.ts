@@ -1,7 +1,7 @@
 // First-run guide: add CrewHub to the Home Screen, then turn on notifications.
 // Shown once after the first sign-in on a device (remembered in localStorage), and
 // reachable any time from Me → "Install and notifications".
-import { h } from '../lib/dom';
+import { h, brandMark } from '../lib/dom';
 import type { Person } from '../lib/auth';
 import { installed, platform, pushState, turnOnPush } from '../lib/push';
 
@@ -20,17 +20,17 @@ const STEPS: Record<ReturnType<typeof platform>, string[]> = {
     'Open crewhub.ninety9studios.com in Safari.',
     'Tap the Share button (the square with the arrow) at the bottom.',
     'Scroll down and tap Add to Home Screen, then Add.',
-    'Open CrewHub from your Home Screen and sign in once more.',
+    'Open Slate from your Home Screen and sign in once more.',
   ],
   android: [
     'Open crewhub.ninety9studios.com in Chrome.',
     'Tap the three dots at the top right.',
     'Tap Add to Home screen (or Install app), then Install.',
-    'Open CrewHub from your Home Screen.',
+    'Open Slate from your Home Screen.',
   ],
   desktop: [
     'In Chrome or Edge, click the install icon at the right end of the address bar.',
-    'Click Install. CrewHub opens in its own window.',
+    'Click Install. Slate opens in its own window.',
   ],
 };
 
@@ -52,12 +52,12 @@ export function installScreen(me: Person, done: () => void): HTMLElement {
   if (state === 'on') pushBtn.setAttribute('disabled', '');
 
   const iosNote = p === 'ios' && !installed()
-    ? h('p', { class: 'muted' }, 'On iPhone, notifications only work after CrewHub is on your Home Screen (iOS 16.4 or newer).')
+    ? h('p', { class: 'muted' }, 'On iPhone, notifications only work after Slate is on your Home Screen (iOS 16.4 or newer).')
     : null;
 
   return h('section', { class: 'card install' },
-    h('div', { class: 'brand' }, h('span', { class: 'mark' }, '99'), h('span', {}, 'CrewHub')),
-    h('h1', {}, installed() ? 'Turn on notifications' : 'Put CrewHub on your Home Screen'),
+    h('div', { class: 'brand' }, brandMark(), h('span', {}, 'Slate')),
+    h('h1', {}, installed() ? 'Turn on notifications' : 'Put Slate on your Home Screen'),
     installed() ? null : h('ol', { class: 'steps' }, ...STEPS[p].map((s) => h('li', {}, s))),
     iosNote,
     state === 'unsupported' && !(p === 'ios' && !installed()) ? null : pushBtn,

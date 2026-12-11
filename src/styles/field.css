@@ -1,0 +1,42 @@
+/* Field polish (0031): Got it on the call time, the ask-once sheet, offline "saved" notes,
+   edit version chips, and the 44px tap-target fixes on phones. Colors and fonts come from
+   the theme tokens (src/styles/theme). */
+
+/* Ask once: a bottom sheet like More (dialog.sheet), with a question and two buttons. */
+.ask .sheet-body { padding: 6px 16px calc(18px + env(safe-area-inset-bottom)); }
+.ask-q { margin: 14px 0 4px; color: var(--text); font: 700 20px/1.25 var(--font-display); }
+.ask .btn { width: 100%; }
+@media (min-width: 900px) {
+  .ask { max-width: 440px; margin: auto; border: 1px solid var(--control-border); border-radius: var(--r-card); }
+}
+
+/* Saved on this phone, waiting for signal. */
+.queued { color: var(--text2); }
+.queued::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border: 1px solid var(--accent); border-radius: 50%; vertical-align: middle; }
+
+/* Call time: Got it, and "Confirmed: A · Not yet: B" for Zuhayr and Huzaifa. */
+#sec-call .btn.big { width: 100%; }
+.call-changed { color: var(--danger)); }
+.confirm-line { margin: 10px 0 0; font-family: var(--font-body); }
+.confirm-line .ok { color: var(--text); }
+.confirm-line .not { color: var(--accent-text); }
+
+/* Edit versions: "v2", "v2 approved"; the approved row in History. */
+.eb-ver { font-family: var(--font-mono); }
+.eb-v { font-family: var(--font-mono); color: var(--accent-text); font-weight: 400; }
+.eb-hist li.approved { color: var(--text); }
+
+/* Tap targets: every button and link on the bottom bar, shoot page, edit board, Gear and
+   Hours is at least 44px tall on a phone. Only heights and padding change. */
+@media (max-width: 899px), (pointer: coarse) {
+  .tabbar .nav-item { min-height: 54px; }
+  :is(.shoot, .eb, .gx, #sec-clock, #sec-week, #sec-log, #sec-month, #sec-statements, .clock-line)
+    :is(.btn, .btn.small, a.btn, summary.btn, .tabs button, button.chip, select) { min-height: 44px; }
+  :is(.shoot, .eb, .gx, #sec-week) .linkbtn { min-height: 44px; padding: 0 8px; display: inline-flex; align-items: center; }
+  :is(.shoot, .eb, .gx) .fold > summary, :is(.eb, .gx) details > summary { min-height: 44px; display: flex; align-items: center; }
+  :is(.shoot, .eb, .gx) a.btn { display: inline-flex; align-items: center; justify-content: center; }
+  :is(.eb-act, .gx-act) > summary.btn { display: inline-flex; align-items: center; justify-content: center; }
+  :is(.shoot, .eb, .gx) .links .link { min-height: 44px; }
+  .shoot .cbx { min-height: 44px; }
+  .week-nav .btn.small { min-height: 44px; }
+}

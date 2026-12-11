@@ -11,54 +11,87 @@
 // Add a module: scripts/new-module.sh <key> "<Label>" (see README "How to add a module").
 import type { Role } from '../lib/auth';
 import type { ModuleRow } from '../lib/hub';
-import type { Ctx, ModuleDef } from './types';
-import { auditScreen } from '../screens/audit';
-import { availabilityScreen } from '../screens/availability';
-import { commandScreen } from '../screens/dashboard';
-import { creativeScreen } from '../screens/creative';
-import { crewHubScreen } from '../screens/crewhub';
-import { deliveriesScreen } from '../screens/deliveries';
-import { editsScreen } from '../screens/edits';
-import { hoursScreen } from '../screens/hours';
-import { hubScreen } from '../screens/hub';
-import { meScreen } from '../screens/me';
-import { payScreen } from '../screens/pay';
-import { peopleScreen } from '../screens/people';
-import { settingsScreen } from '../screens/settings';
-import { shootsScreen } from '../screens/shoots';
-import { stubScreen } from '../screens/stub';
+import type { Ctx, ModuleDef, NavRole } from './types';
+import { homeScreen } from '../screens/homepage';
 
-export type { Ctx, ModuleDef } from './types';
+// Home is in the first download; every other screen is its own chunk (F14: keeps the first
+// load small on 4G). The shell preloads them all once Home is up (preloadAll), so switching
+// tabs doesn't wait and the service worker has them for offline.
+const S = {
+  audit: () => import('../screens/audit'), booking: () => import('../screens/booking'), office: () => import('../screens/office'),
+  avail: () => import('../screens/availability'), dash: () => import('../screens/dashboard'), creative: () => import('../screens/creative'),
+  crewhub: () => import('../screens/crewhub'), deliv: () => import('../screens/deliveries'), edits: () => import('../screens/edits'),
+  gear: () => import('../screens/gear'), hours: () => import('../screens/hours'), hub: () => import('../screens/hub'),
+  inbox: () => import('../screens/inbox'), me: () => import('../screens/me'), everything: () => import('../screens/everything'),
+  pay: () => import('../screens/pay'), payroll: () => import('../screens/payroll'), resources: () => import('../screens/resources'),
+  people: () => import('../screens/people'), quote: () => import('../screens/quote'), settings: () => import('../screens/settings'),
+  stub: () => import('../screens/stub'), team: () => import('../screens/team'), schedule: () => import('../screens/schedule'),
+  jobs: () => import('../screens/jobs'), teamhub: () => import('../screens/teamhub'), clients: () => import('../screens/clients'),
+};
+
+/** Load every screen's code in the background, the bar's tabs first. */
+export function preloadAll(first: string[] = []): void {
+  const keys = [...first.filter((k) => k in S), ...Object.keys(S).filter((k) => !first.includes(k))] as (keyof typeof S)[];
+  void keys.reduce((p, k) => p.then(() => S[k]().then(() => undefined, () => undefined)), Promise.resolve());
+}
+
+export type { Ctx, ModuleDef, NavRole } from './types';
 
 const ALL: Role[] = ['owner', 'partner', 'crew'];
 const LEADS: Role[] = ['owner', 'partner'];
 
 export const MODULES: Record<string, ModuleDef> = {
-  dash:     { label: 'Command', roles: ['owner'], sort: 5, load: (c) => commandScreen(c) },
-  creative: { label: 'Creative', roles: LEADS, sort: 6, load: (c) => creativeScreen(c) },
-  crewhub:  { label: 'Crew hub', roles: ['owner'], sort: 7, noLiveRedraw: true, load: (c) => crewHubScreen(c) },
-  hub:      { label: 'Hub', roles: ALL, sort: 10, load: (c) => hubScreen(c) },
-  shoots:   { label: 'Shoots', roles: ALL, sort: 20, load: (c) => shootsScreen(c.me, c.refresh) },
-  avail:    { label: 'Availability', roles: ALL, sort: 30, noLiveRedraw: true, load: (c) => availabilityScreen(c.me, c.refresh) },
-  edits:    { label: 'Edits', roles: ALL, sort: 40, load: (c) => editsScreen(c.me, c.refresh) },
-  deliv:    { label: 'Deliveries', roles: ALL, sort: 50, load: (c) => deliveriesScreen(c.me, c.refresh) },
-  hours:    { label: 'Hours', roles: ALL, sort: 60, load: (c) => hoursScreen(c.me, c.refresh) },
-  people:   { label: 'People', roles: ['owner'], sort: 70, noLiveRedraw: true, load: (c) => peopleScreen(c.me, c.refresh, c.openPerson) },
+  // Bottom bars (0032, Slate): 4 tabs, no More. Everything else is reachable from Me
+  // ("Everything else", grouped by hub) and from the laptop sidebar.
+  //   owner   Home · Schedule · Jobs · Team      partner Home · Schedule · Edits · Crew
+  //   crew    Home · Schedule · Jobs · Me        editor  Home · Edits · Jobs · Me
+  // Groups are the hubs: Shoots, Edits, Crew, Money, Office, You.
+  //
+  // Home (0030): everyone's own dashboard and the tab the app opens on. It updates itself
+  // (one call + Realtime), so the shell doesn't redraw it.
+  home:     { label: 'Home', roles: ALL, sort: 1, group: 'You', primary: { owner: 1, partner: 1, crew: 1, editor: 1 }, noLiveRedraw: true, load: (c) => homeScreen(c) },
+  // Schedule (0032): the shoot list plus the calendar views, and the shoot page. ?tab=shoots lands here.
+  schedule: { label: 'Schedule', roles: ALL, sort: 2, group: 'Shoots', primary: { owner: 2, partner: 2, crew: 2 }, load: async (c) => (await S.schedule()).scheduleScreen(c) },
+  // Jobs (0032): open jobs to grab, offers, my edits, my gear; leads also every ticket.
+  jobs:     { label: 'Jobs', roles: ALL, sort: 3, group: 'Shoots', primary: { owner: 3, crew: 3, editor: 3 }, load: async (c) => (await S.jobs()).jobsScreen(c) },
+  // The people hub (0032): Team for Zuhayr, Crew for Huzaifa.
+  teamhub:  { label: 'Team', labels: { partner: 'Crew' }, roles: LEADS, sort: 4, group: 'Crew', primary: { owner: 4, partner: 4 }, load: async (c) => (await S.teamhub()).teamHubScreen(c) },
+  // Command: the owner's full page (ticket form, past jobs, sync details). Home shows its cards.
+  dash:     { label: 'Command', roles: ['owner'], sort: 5, group: 'Office', primary: {}, load: async (c) => (await S.dash()).commandScreen(c) },
+  creative: { label: 'Creative', roles: LEADS, sort: 6, group: 'Edits', primary: {}, load: async (c) => (await S.creative()).creativeScreen(c) },
+  crewhub:  { label: 'Crew hub', roles: ['owner'], sort: 7, group: 'Crew', primary: {}, noLiveRedraw: true, load: async (c) => (await S.crewhub()).crewHubScreen(c) },
+  // Hub (0030): owner and partner (posts to the team). Crew get its content on Home; old ?tab=hub links land there.
+  hub:      { label: 'Hub', roles: LEADS, sort: 10, group: 'Crew', primary: {}, load: async (c) => (await S.hub()).hubScreen(c) },
+  avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Crew', noLiveRedraw: true, load: async (c) => (await S.avail()).availabilityScreen(c.me, c.refresh) },
+  edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Edits', primary: { partner: 3, editor: 2 }, load: async (c) => (await S.edits()).editsScreen(c) },
+  deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Shoots', primary: {}, load: async (c) => (await S.deliv()).deliveriesScreen(c.me, c.refresh) },
+  hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Crew', primary: {}, load: async (c) => (await S.hours()).hoursScreen(c.me, c.refresh) },
+  // The crew directory. Zuhayr and Huzaifa have the people hub in their bar, so for them it's "Crew list" (F14).
+  team:      { label: 'Team', labels: { owner: 'Crew list', partner: 'Crew list' }, roles: ALL, sort: 72, group: 'Crew', load: async (c) => (await S.team()).teamScreen(c) },
+  resources: { label: 'Resources', roles: ALL, sort: 74, group: 'Crew', noLiveRedraw: true, load: async (c) => (await S.resources()).resourcesScreen(c) },
+  people:   { label: 'People', roles: ['owner'], sort: 70, group: 'Crew', noLiveRedraw: true, load: async (c) => (await S.people()).peopleScreen(c.me, c.refresh, c.openPerson) },
   // Partner sees Pay (read only) only when Zuhayr turns partner_money on. RLS enforces it anyway.
-  pay:      { label: 'Pay', roles: LEADS, sort: 80, noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => payScreen(c.me, c.refresh) },
-  log:      { label: 'Log', roles: ['owner'], sort: 90, load: (c) => auditScreen(c.me) },
-  settings: { label: 'Settings', roles: ['owner'], sort: 95, noLiveRedraw: true, load: (c) => settingsScreen(c) },
-  me:       { label: 'Me', roles: ALL, sort: 100, load: (c) => meScreen(c.me, c.refresh, c.editSetup, c.openInstall) },
+  pay:      { label: 'Pay', roles: LEADS, sort: 80, group: 'Money', primary: {}, noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: async (c) => (await S.pay()).payScreen(c.me, c.refresh) },
+  // Payroll (0022): same rule as Pay. Pay periods and lines are owner-only in RLS (partner with partner_money).
+  payroll:  { label: 'Payroll', roles: LEADS, sort: 85, group: 'Money', noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: async (c) => (await S.payroll()).payrollScreen(c) },
+  log:      { label: 'Log', roles: ['owner'], sort: 90, group: 'Office', load: async (c) => (await S.audit()).auditScreen(c.me) },
+  settings: { label: 'Settings', roles: ['owner'], sort: 95, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.settings()).settingsScreen(c) },
+  inbox:    { label: 'Inbox', roles: ALL, sort: 98, group: 'You', load: async (c) => (await S.inbox()).inboxScreen(c) },
+  // Me: profile, hours, inbox, alerts, Appearance, then "Everything else" by hub (0032).
+  me:       { label: 'Me', roles: ALL, sort: 100, group: 'You', primary: { crew: 4, editor: 4 }, load: async (c) => { const [m, e] = await Promise.all([S.me(), S.everything()]); return e.withEverything(c, await m.meScreen(c.me, c.refresh, c.editSetup, c.openInstall)); } },
 
   // Future modules: off until built. Each is a placeholder screen for now.
-  sales:    { label: 'Sales', roles: ['owner'], sort: 200, off: true, load: (c) => stubScreen(c) },
-  quote:    { label: 'Quotes', roles: LEADS, sort: 210, off: true, load: (c) => stubScreen(c) },
-  booking:  { label: 'Booking intake', roles: ['owner'], sort: 220, off: true, load: (c) => stubScreen(c) },
-  brain:    { label: 'Brain', roles: ['owner'], sort: 230, off: true, load: (c) => stubScreen(c) },
+  sales:    { label: 'Sales', roles: ['owner'], sort: 200, group: 'Office', off: true, load: async (c) => (await S.stub()).stubScreen(c) },
+  // Client prices: partner only with partner_money (like Pay). RLS on price_book/quotes enforces it anyway.
+  quote:    { label: 'Quotes', roles: LEADS, sort: 210, group: 'Money', noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: async (c) => (await S.quote()).quoteScreen(c) },
+  booking:  { label: 'Booking intake', roles: LEADS, sort: 220, group: 'Shoots', load: async (c) => (await S.booking()).bookingScreen(c) },
+  office:   { label: 'Office', roles: ['owner'], sort: 8, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.office()).officeScreen(c) },
+  gear:     { label: 'Gear', roles: ALL, sort: 45, group: 'Shoots', load: async (c) => (await S.gear()).gearScreen(c) },
+  clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 
-export interface Tab { key: string; label: string; def: ModuleDef; row?: ModuleRow }
+export interface Tab { key: string; label: string; def: ModuleDef; row?: ModuleRow; group: string; primary: Partial<Record<NavRole, number>> }
 
 /**
  * The tabs this person sees: registry defaults, overridden by the modules table.
@@ -75,7 +108,37 @@ export function tabsFor(rows: ModuleRow[] | null, ctx: Ctx): Tab[] {
     const forced = key === 'settings' && role === 'owner';
     if (!forced && (!enabled || !roles.includes(role))) continue;
     if (def.visible && !def.visible({ ...ctx, row })) continue;
-    out.push({ key, label: row?.label || def.label, def, row, sort: row?.sort ?? def.sort });
+    const cfg = row?.config ?? {};
+    const group = typeof cfg.group === 'string' && cfg.group.trim() ? cfg.group : def.group ?? 'Other';
+    const primary = isSlots(cfg.primary) ? cfg.primary : def.primary ?? {};
+    const label = row?.label && row.label !== def.label ? row.label : def.labels?.[role] ?? def.label;
+    out.push({ key, label, def, row, group, primary, sort: row?.sort ?? def.sort });
   }
   return out.sort((a, b) => a.sort - b.sort);
 }
+
+// config.primary must look like {"owner": 1, "crew": 3}. Anything else is ignored (defaults win).
+function isSlots(v: unknown): v is Partial<Record<NavRole, number>> {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((n) => typeof n === 'number');
+}
+
+// Hub order in Me's "Everything else" and the sidebar (0032). Unknown groups go after these, A to Z.
+export const GROUPS = ['Shoots', 'Edits', 'Crew', 'Money', 'Office', 'Other', 'You'];
+
+export interface Nav { bar: Tab[]; more: { group: string; tabs: Tab[] }[] }
+
+/**
+ * Split the tabs into the bottom bar (4 tabs, no More since 0032) and the grouped rest
+ * (Me's "Everything else" and the laptop sidebar). Slots come from primary[role]; empty
+ * slots fill in tab order.
+ */
+export function navFor(tabs: Tab[], role: NavRole): Nav {
+  if (tabs.length <= 4) return { bar: tabs, more: [] };
+  const slot = (t: Tab) => t.primary[role];
+  const bar = tabs.filter((t) => slot(t) !== undefined).sort((a, b) => slot(a)! - slot(b)!).slice(0, 4);
+  for (const t of tabs) if (bar.length < 4 && !bar.includes(t)) bar.push(t);
+  const rest = tabs.filter((t) => !bar.includes(t));
+  const names = [...new Set(rest.map((t) => t.group))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  return { bar, more: names.map((group) => ({ group, tabs: rest.filter((t) => t.group === group) })) };
+}
+const rank = (g: string) => (GROUPS.includes(g) ? GROUPS.indexOf(g) : GROUPS.indexOf('Other') + 0.5);

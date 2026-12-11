@@ -13,7 +13,9 @@ import {
 } from '../lib/hub';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
+import { needsYou, plural } from './needs';
 import { when } from './tickets';
+import { editStatus, shootStatus } from '../lib/status';
 
 const STEPS = ['Not started', 'In progress', 'In review', 'Delivered'];
 const D_STEPS = ['Not started', 'Shooting', 'Editing', 'In review', 'Revisions', 'Delivered'];
@@ -32,26 +34,34 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
   const select = (opts: string[], cur: string, aria: string, onchange: (v: string) => void) => {
     const s = h('select', { class: 'small', 'aria-label': aria }, ...opts.map((o) => {
-      const el = h('option', { value: o }, o) as HTMLOptionElement; el.selected = o === cur; return el;
+      const el = h('option', { value: o }, editStatus(o)) as HTMLOptionElement; el.selected = o === cur; return el;
     })) as HTMLSelectElement;
     s.onchange = () => onchange(s.value);
     return s;
   };
 
-  // Edit queue: step, holder, due, revisions.
+  // Edit queue: step, holder, due, revisions. Approving and asking for changes happen on the
+  // edit board (Edits tab, 0028), so the history and the editor's notification stay in one place.
+  // The step picker here can't mark an edit Delivered (that needs the delivery link).
   const editRow = (e: QueueEdit) => {
     const due = h('input', { type: 'date', value: e.due ?? '', 'aria-label': 'Due for ' + e.project, class: 'small' }) as HTMLInputElement;
     due.onchange = () => act(() => updateQueueEdit(e.id, { due: due.value || null }), 'Due date saved.');
+    const late = !!e.due && e.due < t0;
     return h('div', { class: 'job' },
       h('div', { class: 'row-line' }, h('b', {}, e.project), h('span', { class: 'meta muted' }, e.people?.name ?? '')),
       h('div', { class: 'meta muted' }, [e.client_name, e.due ? 'Due ' + shortDate(e.due) : 'No due date', `${e.revisions} revision${e.revisions === 1 ? '' : 's'}`].filter(Boolean).join(' · ')),
+      late || e.changes_requested ? h('div', { class: 'actions mt8' },
+        late ? h('span', { class: 'chip late' }, 'Late') : null,
+        e.changes_requested ? h('span', { class: 'chip eb-flag' }, 'Changes requested') : null) : null,
       h('div', { class: 'actions mt8' },
-        select(STEPS, e.status, 'Step for ' + e.project, (v) => act(() => updateQueueEdit(e.id, { status: v }), `${e.project}: ${v}`)),
+        select(STEPS.filter((s) => s !== 'Delivered'), e.status, 'Step for ' + e.project, (v) => act(() => updateQueueEdit(e.id, { status: v }), `${e.project}: ${editStatus(v)}`)),
         due,
-        h('button', { type: 'button', class: 'btn small', onclick: (() => act(() => updateQueueEdit(e.id, { revisions: e.revisions + 1 }), 'Revision added.')) as EventListener }, '+ Revision')));
+        h('button', { type: 'button', class: e.status === 'In review' ? 'btn small primary' : 'btn small',
+          onclick: (() => ctx.go('edits', e.status === 'In review' ? 'review' : undefined)) as EventListener },
+          e.status === 'In review' ? 'Review' : 'Open board')));
   };
 
-  // Schedule: Confirmed = Scheduled in Notion, Quoted = Tentative.
+  // Schedule: Confirmed = Scheduled in Notion, Inquiry = Tentative (src/lib/status.ts).
   const crewOn = (shootId: string, crewIds: string[]) => {
     const held = tickets.filter((t) => t.shoot_id === shootId && t.part === 'shoot' && t.person_id).map((t) => name(t.person_id));
     return [...new Set([...held, ...crewIds.map(name)].filter(Boolean))].join(', ');
@@ -108,14 +118,17 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
   const openItems = items.filter((d) => d.step !== 'Delivered');
   const doneItems = items.filter((d) => d.step === 'Delivered').slice(0, 10);
 
+  // Needs you: edits due in 3 days (or late), deliverables back for revisions, open creative requests.
+  const soon = queue.filter((e) => e.due && e.due <= addDays(t0, 3));
+  const revisions = openItems.filter((d) => d.step === 'Revisions');
   return h('div', {},
-    h('h2', {}, 'Creative'),
-    h('div', { class: 'stats' },
-      h('div', { class: 'stat' }, h('b', {}, String(queue.length)), h('span', {}, 'edits in the queue')),
-      h('div', { class: 'stat' }, h('b', {}, String(openItems.length)), h('span', {}, 'deliverables open')),
-      h('div', { class: 'stat' }, h('b', {}, String(creativeNeeds.length)), h('span', {}, 'creative requests'))),
+    needsYou([
+      { n: soon.length, text: `${plural(soon.length, 'edit')} due in the next 3 days`, go: () => ctx.go('creative', 'queue') },
+      { n: revisions.length, text: `${plural(revisions.length, 'deliverable')} in revisions`, go: () => ctx.go('creative', 'deliverables') },
+      { n: creativeNeeds.length, text: `creative ${plural(creativeNeeds.length, 'request')} open`, go: () => ctx.go('creative', 'requests') },
+    ]),
 
-    h('div', { class: 'section' }, h('h3', {}, 'Edit queue'),
+    h('div', { class: 'section', id: 'sec-queue' }, h('h3', {}, `Edit queue (${queue.length})`),
       queue.length ? h('div', { class: 'list' }, ...queue.map(editRow)) : h('p', { class: 'empty' }, 'No edits in progress.')),
 
     h('div', { class: 'section' }, h('h3', {}, 'Crew workload, next 14 days (hours)'),
@@ -130,13 +143,13 @@ export async function creativeScreen(ctx: Ctx): Promise<HTMLElement> {
       shoots.length ? h('div', { class: 'list' }, ...shoots.map((s) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, s.title),
           h('div', { class: 'meta' }, [when({ day: s.day, due: null, start_time: s.start_time, end_time: null }), s.kind, s.place, crewOn(s.id, s.crew_ids)].filter(Boolean).join(' · '))),
-        h('span', { class: s.status === 'tentative' ? 'chip' : 'chip on' }, s.status === 'tentative' ? 'Quoted' : 'Confirmed'))))
+        h('span', { class: s.status === 'tentative' ? 'chip' : 'chip on' }, shootStatus(s.status, s.crew_ids.length > 0)))))
         : h('p', { class: 'empty' }, 'No shoots in the next 30 days.')),
 
-    h('div', { class: 'section' }, h('h3', {}, 'Creative requests'),
+    h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, 'Creative requests'),
       creativeNeeds.length ? h('div', { class: 'list' }, ...creativeNeeds.map(needRow)) : h('p', { class: 'empty' }, 'No open creative requests.')),
 
-    h('div', { class: 'section' }, h('h3', {}, 'Deliverables'),
+    h('div', { class: 'section', id: 'sec-deliverables' }, h('h3', {}, `Deliverables (${openItems.length} open)`),
       openItems.length ? h('div', { class: 'list' }, ...openItems.map(delivRow)) : h('p', { class: 'empty' }, 'Nothing open.'),
       addForm,
       doneItems.length ? h('div', { class: 'list mt10' }, h('h3', {}, 'Delivered'), ...doneItems.map(delivRow)) : null),

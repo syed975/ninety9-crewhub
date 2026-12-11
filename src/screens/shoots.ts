@@ -1,29 +1,45 @@
 // Shoots. Crew: your shoots with RSVP, the shot list to tick, start / wrapped / give back.
 // Owner and partner: every upcoming shoot with who holds it, their RSVP and the shot list
 // to edit; owner rates crew on past shoots. Everyone: gear (who has what).
+// With ?shoot=<id> in the address bar this tab shows that shoot's page instead (shoot.ts).
 import { h } from '../lib/dom';
-import type { Person } from '../lib/auth';
-import { listTickets, releaseTicket, setTicketStatus, today, type Ticket } from '../lib/data';
+import { listTickets, releaseTicket, setTicketStatus, type Ticket } from '../lib/data';
 import { listPeople } from '../lib/admin';
 import { RSVPS, addShot, removeShot, reviews, rsvps, saveReview, setRsvp, shotChecks, shotList, tickShot, type Review, type ShotItem } from '../lib/crew';
 import { gearSection } from './gear';
+import { shootPageScreen } from './shoot';
+import { openShoot, shootParam } from '../lib/shootlink';
+import type { Ctx } from '../modules/types';
+import { clockLine } from './clock';
+import { centralToday, myClock } from '../lib/pay';
 import { when } from './tickets';
+import { ticketStatus } from '../lib/status';
+import { emptyState } from './ui';
+import { ask } from '../lib/ask';
+import { savedSort, sortBy, sortMenu, type SortBy } from '../lib/sort';
+import '../styles/upload.css';
 
 type Refresh = (msg?: string) => void;
 
-export async function shootsScreen(me: Person, refresh: Refresh): Promise<HTMLElement> {
+export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
+  const open = shootParam();
+  if (open) return shootPageScreen(ctx, open);
+  const { me, refresh } = ctx;
   const crew = me.role === 'crew';
   const shoots = (await listTickets()).filter((t) => t.part === 'shoot' && !t.is_test && (crew ? t.person_id === me.id : true));
-  const upcoming = shoots.filter((t) => t.status !== 'done' && (!t.day || t.day >= today()));
+  // Central date (shoot days are Dallas dates): after 6 PM the UTC date is already tomorrow.
+  const upcoming = shoots.filter((t) => t.status !== 'done' && (!t.day || t.day >= centralToday()));
   const past = shoots.filter((t) => !upcoming.includes(t)).slice(-10).reverse();
 
   // Load the extras for the shoots on screen in one go.
   const ids = [...new Set(shoots.map((t) => t.shoot_id).filter((x): x is string => !!x))];
-  const [answers, items, checks, people, revs] = await Promise.all([
+  const [answers, items, checks, people, revs, clock] = await Promise.all([
     rsvps(ids), shotList(ids), shotChecks(ids),
     crew ? Promise.resolve([]) : listPeople(),
     me.role === 'owner' ? reviews() : Promise.resolve([] as Review[]),
+    crew ? myClock(me.id) : Promise.resolve(undefined),
   ]);
+  const t0 = centralToday();
   const nameOf = (id: string | null) => (id === me.id ? 'You' : people.find((p) => p.id === id)?.name ?? 'No one yet');
   const act = async (fn: () => Promise<string | null>, ok: string) => { const err = await fn(); refresh(err ?? ok); };
 
@@ -64,27 +80,37 @@ export async function shootsScreen(me: Person, refresh: Refresh): Promise<HTMLEl
   };
 
   const card = (t: Ticket, live: boolean) => h('div', { class: 'job' },
-    h('b', {}, t.title),
+    t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!)) as EventListener }, t.title) : h('b', {}, t.title),
     h('div', { class: 'meta muted' }, when(t) + (t.place ? ' · ' + t.place : '') + ` · ${t.clients?.name ?? 'No client'}`),
     crew ? null : h('div', { class: 'meta muted' }, 'Crew: ' + nameOf(t.person_id)),
     t.note ? h('p', { class: 'muted' }, t.note) : null,
     live ? rsvpRow(t) : null,
+    // Clock in on the shoot's day (0022). The timer keeps running if the app is closed.
+    live && crew && t.day === t0 ? clockLine(me.id, t, clock, refresh) : null,
     live ? shotBox(t) : null,
     live && crew ? h('div', { class: 'actions mt10' },
       t.status === 'grabbed' ? h('button', { type: 'button', class: 'btn', onclick: (() => act(() => setTicketStatus(t.id, 'in_progress'), 'Marked started.')) as EventListener }, "I'm here") : null,
-      h('button', { type: 'button', class: 'btn primary', onclick: (() => act(() => setTicketStatus(t.id, 'done'), 'Marked wrapped.')) as EventListener }, 'Wrapped'),
-      h('button', { type: 'button', class: 'btn', onclick: (() => { if (confirm('Give this shoot back so someone else can grab it?')) void act(() => releaseTicket(t.id), 'Given back.'); }) as EventListener }, 'Give back'),
+      h('button', { type: 'button', class: 'btn', onclick: (() => act(() => setTicketStatus(t.id, 'done'), 'Marked wrapped.')) as EventListener }, 'Wrapped'),
+      h('button', { type: 'button', class: 'btn', onclick: (async () => { if (await ask('Give this shoot back?', 'Give back', 'Someone else can grab it.')) void act(() => releaseTicket(t.id), 'Given back.'); }) as EventListener }, 'Give back'),
     ) : null,
     !live && me.role === 'owner' ? reviewForm(t, revs, nameOf, refresh) : null,
-    !live && me.role !== 'owner' ? h('span', { class: 'chip' }, t.status === 'done' ? 'Done' : 'Past') : null,
+    !live && me.role !== 'owner' ? h('span', { class: 'chip' }, t.status === 'done' ? ticketStatus(t.status) : 'Past') : null,
   );
 
+  // Owner / partner: sort by client, date, status or person, kept on this device (0036).
+  let by: SortBy = savedSort('schedule-list', 'date');
+  const listBox = h('div', { class: 'list' });
+  const draw = () => listBox.replaceChildren(...sortBy(upcoming, by, (t) => ({
+    client: t.clients?.name ?? 'No client', date: t.day, status: t.status, person: t.person_id ? nameOf(t.person_id) : '',
+  })).map((t) => card(t, true)));
+  draw();
   return h('div', {},
     h('div', { class: 'section' }, h('h2', {}, crew ? 'Your shoots' : 'Shoots'),
-      upcoming.length ? h('div', { class: 'list' }, ...upcoming.map((t) => card(t, true)))
-        : h('p', { class: 'empty' }, crew ? 'No shoots yet. Grab one from Hub.' : 'No upcoming shoots.')),
+      !crew && upcoming.length ? sortMenu('schedule-list', by, (b) => { by = b; draw(); }) : null,
+      upcoming.length ? listBox
+        : crew ? emptyState('No shoots booked.', ['Grab a job', () => ctx.go('jobs')]) : emptyState('No upcoming shoots.', ['Open jobs', () => ctx.go('jobs')])),
     h('div', { class: 'section' }, h('h3', {}, 'Past'),
-      past.length ? h('div', { class: 'list' }, ...past.map((t) => card(t, false))) : h('p', { class: 'empty' }, 'Nothing yet.')),
+      past.length ? h('div', { class: 'list' }, ...past.map((t) => card(t, false))) : h('p', { class: 'empty' }, 'No past shoots yet.')),
     await gearSection(me, refresh),
   );
 }

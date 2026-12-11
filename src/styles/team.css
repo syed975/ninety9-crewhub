@@ -1,0 +1,63 @@
+/* Team, Resources, onboarding (0023). Imported by those screens only. */
+
+/* Avatars: photo, or the initial on the person's color (an SVG, so no style attribute). */
+.av { flex: none; border-radius: 50%; object-fit: cover; background: var(--surface2); }
+.av-sm { width: 44px; height: 44px; }
+.av-lg { width: 72px; height: 72px; }
+.av-initial { fill: var(--bg); font: 700 18px var(--font-display); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips .chip { font-size: 12px; }
+button.chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+
+/* Team directory cards. */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.tcard {
+  display: flex; gap: 12px; align-items: flex-start; width: 100%; min-height: 72px; padding: 14px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.tcard:hover { border-color: var(--control-border); }
+.tcard-body { display: grid; gap: 4px; min-width: 0; }
+.tcard-name { display: flex; gap: 8px; align-items: baseline; }
+.tcard-name b { font-weight: 600; }
+.tcard .chips { margin-top: 4px; }
+
+/* Person page card. */
+.pcard-top { display: flex; gap: 14px; align-items: center; }
+.pcard-note { margin: 4px 0 0; }
+.pcard .actions .btn { flex: 0 1 auto; }
+.pcard h3 { margin-top: 18px; }
+
+/* Resources. */
+.res-row { width: 100%; font: inherit; color: var(--text); text-align: left; cursor: pointer; min-height: 56px; }
+.res-row:hover { border-color: var(--control-border); }
+.res-row .pin { display: block; margin-bottom: 2px; }
+.chev-t { color: var(--text2); font-size: 22px; line-height: 1; }
+.res-page .res-title { margin: 16px 0 4px; font-size: 22px; }
+.md { font-size: 16px; line-height: 1.6; }
+.md h3, .md h4, .md h5 { color: var(--text); font-family: var(--font-display); margin: 20px 0 8px; }
+.md h3 { font-size: 19px; } .md h4 { font-size: 17px; } .md h5 { font-size: 15px; }
+.md ul, .md ol { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 6px; }
+.md a { color: var(--text); text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.md strong { font-weight: 600; }
+
+/* Onboarding checklist. */
+.ob-meter { display: flex; align-items: center; gap: 10px; }
+.ob-meter meter { flex: 1; height: 8px; min-width: 60px; }
+.ob-meter meter::-webkit-meter-bar { background: var(--border); border: 0; border-radius: 4px; height: 8px; }
+.ob-meter meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 4px; }
+.ob-meter meter::-moz-meter-bar { background: var(--accent); border-radius: 4px; }
+.ob-pct { font: 600 14px var(--font-display); font-variant-numeric: tabular-nums; min-width: 40px; text-align: right; }
+.ob-step { min-height: 56px; }
+.ob-step.done .grow, .ob-line.done .grow { color: var(--text2); }
+.ob-box { flex: none; position: relative; width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid var(--control-border); }
+.ob-box.on { background: var(--accent); border-color: var(--accent); }
+.ob-box.on::after { content: ''; position: absolute; left: 7px; top: 3px; width: 5px; height: 10px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ob-person > summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 45%); gap: 12px; align-items: center; min-height: 44px; cursor: pointer; list-style: none; }
+.ob-person > summary::-webkit-details-marker { display: none; }
+.ob-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-line { min-height: 44px; }
+.ob-line .grow { flex: 1; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ob-line input[type="checkbox"] { accent-color: var(--accent); }

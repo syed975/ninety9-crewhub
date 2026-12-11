@@ -1,0 +1,22 @@
+/* Quotes tab (src/screens/quote.ts). Phone first. */
+.quote .qgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quote .fld { display: grid; gap: 4px; min-width: 0; }
+.quote .fld input, .quote .fld select { min-height: 44px; box-sizing: border-box; }
+.quote .qchecks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.quote .qchecks .cbx { min-height: 44px; }
+.quote .qopt {
+  display: grid; gap: 6px; width: 100%; text-align: left; padding: 14px; min-height: 44px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text);
+  font: inherit; cursor: pointer;
+}
+.quote .qopt.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.quote .qopt .meta { font-size: 13px; color: var(--text2); }
+.quote .qprice { font: 700 18px var(--font-display); white-space: nowrap; }
+.quote .qchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.quote .chip.warn { border-color: var(--warning); color: var(--warning); }
+.quote .qwarn { padding: 8px 12px; border: 1px solid var(--warning); border-radius: 10px; color: var(--text); font-size: 14px; }
+.quote .qtext { white-space: pre-wrap; font: 13px/1.5 var(--font-body); margin: 8px 0 0; color: var(--text); }
+.quote .qsaved { align-items: flex-start; }
+@media (min-width: 900px) {
+  .quote .qgrid { grid-template-columns: repeat(4, 1fr); }
+}

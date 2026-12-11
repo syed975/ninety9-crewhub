@@ -40,7 +40,7 @@ export async function setPartnerMoney(on: boolean): Promise<string | null> {
 export interface HubBlock { key: string; title: string; body: string; sort: number }
 export interface ScheduleRow { shoot_id: string; day: string; start_time: string | null; end_time: string | null; title: string; kind: string | null; place: string | null; client: string | null; crew: string | null }
 export interface TeamMember { id: string; name: string; role: Role; skills: string[]; color: string | null }
-export interface Post { id: string; body: string; pinned: boolean; created_at: string }
+export interface Post { id: string; body: string; pinned: boolean; created_at: string; author_id: string | null }
 
 export async function hubBlocks(): Promise<HubBlock[]> {
   const { data, error } = await supabase.from('hub_blocks').select('key, title, body, sort').order('sort');
@@ -64,7 +64,7 @@ export async function teamList(): Promise<TeamMember[]> {
 }
 
 export async function posts(limit = 8): Promise<Post[]> {
-  const { data, error } = await supabase.from('board').select('id, body, pinned, created_at')
+  const { data, error } = await supabase.from('board').select('id, body, pinned, created_at, author_id')
     .order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(limit);
   return remember('board', error ? null : (data as Post[]) ?? [], []);
 }
@@ -90,6 +90,12 @@ export async function allNeeds(limit = 60): Promise<Need[]> {
   return (data as unknown as Need[]) ?? [];
 }
 
+// Open requests (badge on Crew hub for the owner). 0 on any error.
+export async function openNeedCount(): Promise<number> {
+  const { count, error } = await supabase.from('needs').select('id', { count: 'exact', head: true }).eq('status', 'open');
+  return error ? 0 : count ?? 0;
+}
+
 export async function replyNeed(id: string, reply: string, close: boolean, personId: string): Promise<string | null> {
   const patch: Record<string, unknown> = { reply: reply.trim() || null, replied_by: personId, replied_at: new Date().toISOString() };
   if (close) patch.status = 'done';
@@ -99,11 +105,11 @@ export async function replyNeed(id: string, reply: string, close: boolean, perso
 
 // ---------------------------------------------------------------- edit queues
 
-export interface QueueEdit { id: string; person_id: string; project: string; client_name: string | null; due: string | null; status: string; priority: number; revisions: number; note: string | null; people?: { name: string } | null }
+export interface QueueEdit { id: string; person_id: string; project: string; client_name: string | null; due: string | null; status: string; priority: number; revisions: number; note: string | null; changes_requested?: boolean; review_link?: string | null; people?: { name: string } | null }
 
 export async function editQueue(): Promise<QueueEdit[]> {
   const { data } = await supabase.from('edits')
-    .select('id, person_id, project, client_name, due, status, priority, revisions, note, people!person_id(name)')
+    .select('id, person_id, project, client_name, due, status, priority, revisions, note, changes_requested, review_link, people!person_id(name)')
     .neq('status', 'Delivered').order('due', { ascending: true, nullsFirst: false });
   return (data as unknown as QueueEdit[]) ?? [];
 }

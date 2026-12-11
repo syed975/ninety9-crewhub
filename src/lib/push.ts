@@ -58,7 +58,7 @@ function keyBytes(b64: string): ArrayBuffer {
 export async function turnOnPush(personId: string): Promise<string | null> {
   if (!pushSupported()) {
     return platform() === 'ios' && !installed()
-      ? 'On iPhone, add CrewHub to your Home Screen first, then open it from there.'
+      ? 'On iPhone, add Slate to your Home Screen first, then open it from there.'
       : "This browser can't do notifications.";
   }
   const perm = await Notification.requestPermission();

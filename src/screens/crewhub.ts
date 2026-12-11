@@ -11,7 +11,9 @@ import { allNeeds, editQueue, pinPost, posts, replyNeed, rsvpsFor, type Need } f
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { gearSection } from './gear';
+import { onboardingSection } from './onboarding';
 import { when } from './tickets';
+import { editStatus } from '../lib/status';
 
 const RSVP: Record<string, string> = { yes: 'Yes', no: 'No', maybe: 'Maybe', here: "I'm here", wrapped: 'Wrapped' };
 
@@ -19,8 +21,8 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Crew hub is Zuhayr\'s page.');
   const from = new Date(Date.now() - 56 * 864e5).toISOString().slice(0, 10);
-  const [people, needs, tickets, lines, revs, queue, board, claims] = await Promise.all([
-    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12), pendingClaims(),
+  const [people, needs, tickets, lines, revs, queue, board, claims, onboard] = await Promise.all([
+    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12), pendingClaims(), onboardingSection(ctx),
   ]);
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
   const name = (id: string | null) => people.find((p) => p.id === id)?.name ?? 'Unknown';
@@ -83,18 +85,20 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   return h('div', {},
     h('h2', {}, 'Crew hub'),
 
-    h('div', { class: 'section' }, h('h3', {}, `Approvals (${claims.length})`),
+    h('div', { class: 'section', id: 'sec-approvals' }, h('h3', {}, `Approvals (${claims.length})`),
       claims.length ? h('div', { class: 'list' }, ...claims.map(claimRow)) : h('p', { class: 'empty' }, 'No name claims waiting.'),
       fold('Not signed up yet', notSignedUp, (p) => (p.email || p.phone ? 'Invited, not signed in yet' : 'Name not claimed yet')),
       fold('Signed in, setup not done', noSetup, () => 'Setup not done'),
       h('button', { type: 'button', class: 'btn small mt8', onclick: (() => ctx.go('people')) as EventListener }, 'Add or turn off people')),
+
+    onboard,
 
     h('div', { class: 'section' }, h('h3', {}, "Everyone's pages"),
       active.length ? h('div', { class: 'list' }, ...active.map((p) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, p.role)), openBtn(p.id))))
         : h('p', { class: 'empty' }, 'No crew yet.')),
 
-    h('div', { class: 'section' }, h('h3', {}, `Ask Zuhayr (${openNeeds.length})`),
+    h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, `Ask Zuhayr (${openNeeds.length})`),
       openNeeds.length ? h('div', { class: 'list' }, ...openNeeds.map(needRow)) : h('p', { class: 'empty' }, 'No open requests.'),
       answered.length ? h('div', { class: 'list mt8' }, ...answered.map((n) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, n.kind), ' ', n.body, n.reply ? h('div', { class: 'meta' }, 'Reply: ' + n.reply) : null),
@@ -118,14 +122,14 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
     h('div', { class: 'section' }, h('h3', {}, 'Edit queues'),
       queues.size ? h('div', { class: 'list' }, ...[...queues].map(([pid, es]) => h('div', { class: 'job' },
         h('div', { class: 'row-line' }, h('b', {}, name(pid)), h('span', { class: 'meta muted' }, `${es.length} open`)),
-        h('ul', { class: 'parts' }, ...es.map((e) => h('li', {}, h('span', {}, e.project), h('small', { class: 'muted' }, [e.status, e.due ? 'due ' + shortDate(e.due) : null].filter(Boolean).join(' · '))))))))
+        h('ul', { class: 'parts' }, ...es.map((e) => h('li', {}, h('span', {}, e.project), h('small', { class: 'muted' }, [editStatus(e.status), e.due ? 'due ' + shortDate(e.due) : null].filter(Boolean).join(' · '))))))))
         : h('p', { class: 'empty' }, 'No edits in progress.')),
 
     h('div', { class: 'section' }, h('h3', {}, 'Board'),
       board.length ? h('div', { class: 'list' }, ...board.map((p) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, p.body, h('div', { class: 'meta' }, shortDate(p.created_at))),
         h('button', { type: 'button', class: 'btn small', onclick: (() => act(() => pinPost(p.id, !p.pinned), p.pinned ? 'Unpinned.' : 'Pinned.')) as EventListener }, p.pinned ? 'Unpin' : 'Pin'))))
-        : h('p', { class: 'empty' }, 'Nothing posted. Post from the Hub tab.')),
+        : h('p', { class: 'empty' }, 'Nothing posted. Post from Posts on the Team tab.')),
 
     await gearSection(me, refresh),
   );

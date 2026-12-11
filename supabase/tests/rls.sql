@@ -267,6 +267,9 @@ begin
   if (select count(*) from public.modules) = 0 then raise exception 'FAIL: crew cannot read modules'; end if;
   update public.modules set enabled = false, roles = '{crew}' where key = 'pay';
   if exists (select 1 from public.modules where key = 'pay' and (not enabled or roles = '{crew}')) then raise exception 'FAIL: crew changed a module'; end if;
+  -- 0019: crew can't move a tab into their bottom bar either (config is owner-only too).
+  update public.modules set config = config || '{"primary":{"crew":1}}' where key = 'pay';
+  if exists (select 1 from public.modules where key = 'pay' and config->'primary' ? 'crew') then raise exception 'FAIL: crew changed a bottom bar slot'; end if;
   begin
     insert into public.modules (key, label) values ('crewmod', 'Crew module');
     raise exception 'FAIL: crew added a module';
@@ -376,6 +379,10 @@ do $$
 begin
   update public.modules set enabled = true where key = 'sales';
   if not exists (select 1 from public.modules where key = 'sales' and enabled) then raise exception 'FAIL: owner cannot toggle a module'; end if;
+  -- 0030 moves Command off slot 1 (Home takes it); 0032 moves its group from Admin to Office.
+  if not exists (select 1 from public.modules where key = 'dash' and config->>'group' = 'Office' and config ? 'primary') then raise exception 'FAIL: 0019 bottom bar slots missing'; end if;
+  if not exists (select 1 from public.modules where key = 'home' and config->'primary'->>'crew' = '1' and config->'primary'->>'owner' = '1') then raise exception 'FAIL: 0030 Home is not slot 1'; end if;
+  if exists (select 1 from public.modules where key = 'hub' and 'crew' = any (roles)) then raise exception 'FAIL: 0030 Hub still a crew tab'; end if;
   if not exists (select 1 from public.crew_workload(14) where name = 'Test Owner') then raise exception 'FAIL: owner workload misses own row'; end if;
   if not exists (select 1 from public.hours where person_id = '00000000-0000-0000-0000-0000000000c1') then raise exception 'FAIL: owner cannot open crew pages'; end if;
   update public.settings set partner_money = true where id = 1;
@@ -977,6 +984,2813 @@ begin
     raise exception 'FAIL: anon can read brain keys';
   exception when insufficient_privilege then null;
   end;
+end $$;
+
+-- 11. Notifications, settings and board receipts (0021).
+-- Each person reads only their own notifications and can only set read_at; nobody inserts
+-- from the app. Prefs: own row only. Board reads: own rows; owner/partner read receipts.
+reset role;
+insert into public.notification_prefs (person_id, off_push) values ('00000000-0000-0000-0000-0000000000c2', '{board}')
+  on conflict (person_id) do update set off_push = excluded.off_push;
+insert into public.tickets (id, group_id, part, title, status) values
+  ('00000000-0000-0000-0000-0000000000f9', '00000000-0000-0000-0000-00000000aa09', 'edit', 'RLS notify job', 'open');
+set local role authenticated;
+-- Owner: posts to the board (everyone else gets a notification), replies to A's request,
+-- approves another of A's hours (merges into A's unread "Hours approved").
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  insert into public.board (id, author_id, body) values
+    ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000a1', 'RLS post');
+  update public.needs set reply = 'On the shelf', replied_by = '00000000-0000-0000-0000-0000000000a1'
+   where id = '00000000-0000-0000-0000-0000000000a9';
+  insert into public.hours_pay (hours_id, status) values ('00000000-0000-0000-0000-0000000000e2', 'approved')
+    on conflict (hours_id) do update set status = 'approved';
+  if exists (select 1 from public.notifications) then
+    raise exception 'FAIL: owner reads other people''s notifications'; end if;
+end $$;
+-- Partner moves B's edit along: B is told.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  update public.edits set status = 'In review' where project = 'B edit';
+end $$;
+-- Crew A.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare n int;
+begin
+  perform public.grab_ticket('00000000-0000-0000-0000-0000000000f9', false);
+  if exists (select 1 from public.notifications where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew reads someone else''s notifications'; end if;
+  if not exists (select 1 from public.notifications where kind = 'board' and ref = 'board:00000000-0000-0000-0000-0000000000b9') then
+    raise exception 'FAIL: a board post did not notify crew'; end if;
+  if not exists (select 1 from public.notifications where kind = 'reply' and title = 'Test replied' and body = 'On the shelf') then
+    raise exception 'FAIL: a reply did not notify the person who asked'; end if;
+  if (select count(*) from public.notifications where kind = 'grab' and ref = 'grab:00000000-0000-0000-0000-00000000aa01') <> 1 then
+    raise exception 'FAIL: a shoot + edit grab should be one notification'; end if;
+  if not exists (select 1 from public.notifications where kind = 'grab' and ref = 'grab:00000000-0000-0000-0000-00000000aa09' and link = '?tab=edits') then
+    raise exception 'FAIL: grab_ticket did not notify'; end if;
+  if (select body from public.notifications where kind = 'hours' and ref = 'hours:approved') <> '2 entries' then
+    raise exception 'FAIL: hours approved together should merge into one notification'; end if;
+  if exists (select 1 from public.notifications where body ~ '\$|25') then
+    raise exception 'FAIL: a notification shows money'; end if;
+  -- read_at is the only thing crew can change.
+  update public.notifications set read_at = now() where kind = 'reply';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FAIL: crew cannot mark a notification read'; end if;
+  begin
+    update public.notifications set title = 'hacked';
+    raise exception 'FAIL: crew can change a notification''s text';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.notifications (person_id, kind, title) values ('00000000-0000-0000-0000-0000000000c1', 'board', 'fake');
+    raise exception 'FAIL: crew can insert notifications';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.notify('00000000-0000-0000-0000-0000000000c2', 'board', 'spam');
+    raise exception 'FAIL: crew can call notify()';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform * from public.take_notifications(5);
+    raise exception 'FAIL: crew can call take_notifications()';
+  exception when insufficient_privilege then null;
+  end;
+  -- Prefs: own row only.
+  insert into public.notification_prefs (person_id, off_slack) values ('00000000-0000-0000-0000-0000000000c1', '{grab}');
+  if (select count(*) from public.notification_prefs) <> 1 then raise exception 'FAIL: crew reads someone else''s notification settings'; end if;
+  begin
+    insert into public.notification_prefs (person_id) values ('00000000-0000-0000-0000-0000000000c2')
+      on conflict (person_id) do update set off_push = '{}';
+    raise exception 'FAIL: crew can write someone else''s notification settings';
+  exception when insufficient_privilege then null;
+  end;
+  -- Board: seen marks the notification read; Got it; no receipts for crew.
+  perform public.board_seen(array['00000000-0000-0000-0000-0000000000b9']::uuid[]);
+  if exists (select 1 from public.notifications where kind = 'board' and read_at is null) then
+    raise exception 'FAIL: seeing a post did not mark its notification read'; end if;
+  perform public.board_got_it('00000000-0000-0000-0000-0000000000b9');
+  if (select got_it_at from public.board_reads where board_id = '00000000-0000-0000-0000-0000000000b9') is null then
+    raise exception 'FAIL: Got it was not saved'; end if;
+  if (select count(*) from public.board_receipts(array['00000000-0000-0000-0000-0000000000b9']::uuid[])) <> 0 then
+    raise exception 'FAIL: crew reads board receipts'; end if;
+  begin
+    insert into public.board_reads (board_id, person_id) values ('00000000-0000-0000-0000-0000000000b9', '00000000-0000-0000-0000-0000000000c2');
+    raise exception 'FAIL: crew can mark a post seen for someone else';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+-- Crew B (only has an auth account, reads their own): the edit change reached them.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.notifications where kind = 'edit' and title = 'B edit' and body like 'Status: In review%') then
+    raise exception 'FAIL: an edit status change by the partner did not notify the editor'; end if;
+  if exists (select 1 from public.board_reads) then raise exception 'FAIL: crew reads someone else''s board reads'; end if;
+end $$;
+-- Partner: receipts with names, out of everyone but the author.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare r record;
+begin
+  select * into r from public.board_receipts(array['00000000-0000-0000-0000-0000000000b9']::uuid[]);
+  if r.seen <> 1 or not ('Test' = any (r.seen_by)) or not ('Test' = any (r.got_it_by)) or r.total < 3 then
+    raise exception 'FAIL: board receipts wrong (seen %, total %)', r.seen, r.total; end if;
+  if exists (select 1 from public.notification_prefs) then raise exception 'FAIL: partner reads crew notification settings'; end if;
+end $$;
+-- Server: take_notifications() hands out each row once and follows the settings.
+reset role;
+set local role service_role;
+do $$
+declare b_push boolean;
+begin
+  select push into b_push from public.take_notifications(200)
+   where person_id = '00000000-0000-0000-0000-0000000000c2' and kind = 'board';
+  if b_push is distinct from false then raise exception 'FAIL: push sent for a kind the person turned off'; end if;
+  if exists (select 1 from public.take_notifications(200) where person_id in
+             ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2')) then
+    raise exception 'FAIL: take_notifications() handed out a row twice'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.notifications limit 1;
+    raise exception 'FAIL: anon can query notifications';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.board_reads limit 1;
+    raise exception 'FAIL: anon can query board_reads';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.notification_prefs limit 1;
+    raise exception 'FAIL: anon can query notification_prefs';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 12. Quotes (0024): price_book, quotes, quote_bookings hold client prices.
+-- Owner all; partner only with partner_money (reads, saves own quotes, adds PENDING drafts);
+-- crew and anon nothing; price_book is written only by service_role / the mirror workflow.
+reset role;
+insert into public.price_book (id, book, brain_sha) values (1, '{"status":"TEST"}', 'rls-test')
+  on conflict (id) do nothing;
+insert into public.quotes (id, created_by, lead, price, client_text) values
+  ('00000000-0000-0000-0000-00000000a024', '00000000-0000-0000-0000-0000000000a1', 'RLS quote lead', 995, 'RLS client text');
+insert into public.quote_bookings (id, quote_id, created_by, title, price) values
+  ('00000000-0000-0000-0000-00000000b024', '00000000-0000-0000-0000-00000000a024', '00000000-0000-0000-0000-0000000000a1', 'RLS draft', 995);
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.price_book) then raise exception 'FAIL: crew reads the price book'; end if;
+  if exists (select 1 from public.quotes) then raise exception 'FAIL: crew reads quotes'; end if;
+  if exists (select 1 from public.quote_bookings) then raise exception 'FAIL: crew reads quote bookings'; end if;
+  begin
+    insert into public.quotes (lead, price) values ('crew quote', 1);
+    raise exception 'FAIL: crew saved a quote';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.quote_bookings (title) values ('crew draft');
+    raise exception 'FAIL: crew added a shoot draft';
+  exception when insufficient_privilege then null;
+  end;
+  update public.quote_bookings set status = 'confirmed' where id = '00000000-0000-0000-0000-00000000b024';
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.price_book) then raise exception 'FAIL: partner reads the price book with partner_money off'; end if;
+  if exists (select 1 from public.quotes) then raise exception 'FAIL: partner reads quotes with partner_money off'; end if;
+  if exists (select 1 from public.quote_bookings) then raise exception 'FAIL: partner reads quote bookings with partner_money off'; end if;
+  begin
+    insert into public.quotes (lead, price) values ('partner quote, money off', 1);
+    raise exception 'FAIL: partner saved a quote with partner_money off';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+do $$
+begin
+  if (select count(*) from public.price_book) <> 1 then raise exception 'FAIL: partner cannot read the price book with partner_money on'; end if;
+  if not exists (select 1 from public.quotes where id = '00000000-0000-0000-0000-00000000a024') then raise exception 'FAIL: partner cannot read quotes with partner_money on'; end if;
+  insert into public.quotes (id, lead, price) values ('00000000-0000-0000-0000-00000000a025', 'RLS partner quote', 445);
+  insert into public.quote_bookings (id, quote_id, title) values
+    ('00000000-0000-0000-0000-00000000b025', '00000000-0000-0000-0000-00000000a025', 'RLS partner draft');
+  begin
+    insert into public.quote_bookings (title, status) values ('partner confirmed draft', 'confirmed');
+    raise exception 'FAIL: partner added an already-confirmed draft';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.quotes (lead, created_by) values ('as owner', '00000000-0000-0000-0000-0000000000a1');
+    raise exception 'FAIL: partner saved a quote as someone else';
+  exception when insufficient_privilege then null;
+  end;
+  update public.quote_bookings set status = 'confirmed' where id = '00000000-0000-0000-0000-00000000b024';
+  update public.quotes set price = 1 where id = '00000000-0000-0000-0000-00000000a024';
+  delete from public.quotes where id = '00000000-0000-0000-0000-00000000a024';
+  begin
+    update public.price_book set book = '{}' where id = 1;
+    raise exception 'FAIL: partner changed the price book';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select status from public.quote_bookings where id = '00000000-0000-0000-0000-00000000b024') <> 'pending' then
+    raise exception 'FAIL: crew or partner confirmed a shoot draft'; end if;
+  if (select price from public.quotes where id = '00000000-0000-0000-0000-00000000a024') <> 995 then
+    raise exception 'FAIL: partner changed or deleted a quote'; end if;
+  if (select created_by from public.quotes where id = '00000000-0000-0000-0000-00000000a025') is distinct from '00000000-0000-0000-0000-0000000000b1' then
+    raise exception 'FAIL: partner quote not saved as the partner'; end if;
+  if (select count(*) from public.price_book) <> 1 then raise exception 'FAIL: owner cannot read the price book'; end if;
+  update public.quote_bookings set status = 'confirmed', decided_at = now(), decided_by = public.my_person_id()
+   where id = '00000000-0000-0000-0000-00000000b025';
+  if (select status from public.quote_bookings where id = '00000000-0000-0000-0000-00000000b025') <> 'confirmed' then
+    raise exception 'FAIL: owner cannot confirm a shoot draft'; end if;
+  if not exists (select 1 from public.audit_log where table_name = 'quote_bookings' and row_id = '00000000-0000-0000-0000-00000000b025' and action = 'UPDATE') then
+    raise exception 'FAIL: shoot draft decision not audited'; end if;
+  begin
+    update public.price_book set book = '{}' where id = 1;
+    raise exception 'FAIL: the app can write the price book (only the mirror may)';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.price_book limit 1;
+    raise exception 'FAIL: anon can query price_book';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.quotes limit 1;
+    raise exception 'FAIL: anon can query quotes';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.quote_bookings limit 1;
+    raise exception 'FAIL: anon can query quote_bookings';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 13. Shoot pages, comments, check-ins and offers (0020). Test rows by fixed id.
+-- Shoot 5a4 is today with one open shoot part (f20); crew A holds 5a0 (2b), crew B holds the
+-- private shoot 5a3 (f8). Comments: Zuhayr on 5a0, B on 5a3.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, place, status) values
+  ('00000000-0000-0000-0000-0000000005a4', '00000000-0000-0000-0000-00000000c11e', 'Offer shoot', 'Video', public.central_today(), 'Frisco', 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-00000000aa20', '00000000-0000-0000-0000-0000000005a4', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Offer shoot', 'Video', public.central_today(), 'open');
+insert into public.shoot_comments (id, shoot_id, person_id, body) values
+  ('00000000-0000-0000-0000-00000000cc01', '00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-0000000000a1', 'Park in back'),
+  ('00000000-0000-0000-0000-00000000cc02', '00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-0000000000c2', 'Private thread');
+do $$
+begin
+  if public.public_title('Swapnil – event photos (Thumbtack SC)', false, null) <> 'Event photos' then raise exception 'FAIL: public_title marketplace'; end if;
+  if public.public_title('Smith proposal', true, 'Photo') <> 'Photo job' then raise exception 'FAIL: public_title private'; end if;
+  if public.public_title('MAS Dallas', false, 'Video') <> 'MAS Dallas' then raise exception 'FAIL: public_title plain'; end if;
+  if public.shoot_start_at('2026-01-05', '2 PM') <> '2026-01-05 14:00:00 America/Chicago'::timestamptz then raise exception 'FAIL: shoot_start_at 2 PM'; end if;
+  if public.shoot_start_at('2026-01-05', '9:30am') <> '2026-01-05 09:30:00 America/Chicago'::timestamptz then raise exception 'FAIL: shoot_start_at 9:30am'; end if;
+  if public.shoot_start_at('2026-01-05', null) <> '2026-01-06 00:00:00 America/Chicago'::timestamptz then raise exception 'FAIL: shoot_start_at no time'; end if;
+end $$;
+
+-- 13a. Owner and partner make offers; crew can't.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare a uuid; b uuid;
+begin
+  a := public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c1');
+  b := public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c1');
+  if a is distinct from b then raise exception 'FAIL: offering twice made two open offers'; end if;
+  begin
+    perform public.offer_ticket('00000000-0000-0000-0000-0000000000f6', '00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: offered a part on a Quoted (tentative) shoot';
+  exception when others then if sqlerrm not like '%SHOOT_ON_HOLD%' then raise; end if;
+  end;
+  if (public.shoot_page('00000000-0000-0000-0000-0000000005a3') ->> 'title') <> 'Smith proposal' then raise exception 'FAIL: owner does not get the real title'; end if;
+  if (select count(*) from public.schedule_shoots(public.central_today(), public.central_today() + 7)
+       where shoot_id in ('00000000-0000-0000-0000-0000000005a2', '00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-0000000005a4')) <> 3 then
+    raise exception 'FAIL: owner schedule misses test shoots'; end if;
+  if (select count(*) from public.who_is_free(public.central_today()) where person_id = '00000000-0000-0000-0000-0000000000a1') <> 1 then
+    raise exception 'FAIL: owner not in who_is_free'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c2');
+  if (select count(*) from public.ticket_offers where ticket_id = '00000000-0000-0000-0000-000000000f20') <> 2 then
+    raise exception 'FAIL: partner cannot read offers'; end if;
+  if (select count(*) from public.shoot_comments where id in ('00000000-0000-0000-0000-00000000cc01', '00000000-0000-0000-0000-00000000cc02')) <> 2 then
+    raise exception 'FAIL: partner cannot read shoot threads'; end if;
+  if exists (select 1 from public.who_is_free(public.central_today()) where person_id = '00000000-0000-0000-0000-0000000000a1') then
+    raise exception 'FAIL: partner sees Zuhayr in who_is_free'; end if;
+  update public.ticket_offers set status = 'accepted' where ticket_id = '00000000-0000-0000-0000-000000000f20';
+  if exists (select 1 from public.ticket_offers where ticket_id = '00000000-0000-0000-0000-000000000f20' and status <> 'offered') then
+    raise exception 'FAIL: partner changed an offer directly'; end if;
+end $$;
+
+-- 13b. Crew A: threads only on their shoots; no direct offers or check-in times; sees own offer only.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare p jsonb;
+begin
+  if not exists (select 1 from public.shoot_comments where id = '00000000-0000-0000-0000-00000000cc01') then
+    raise exception 'FAIL: crew cannot read the thread of a shoot they are on'; end if;
+  if exists (select 1 from public.shoot_comments where id = '00000000-0000-0000-0000-00000000cc02') then
+    raise exception 'FAIL: crew reads the thread of a shoot they are not on'; end if;
+  insert into public.shoot_comments (shoot_id, person_id, body) values ('00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-0000000000c1', 'On my way');
+  begin
+    insert into public.shoot_comments (shoot_id, person_id, body) values ('00000000-0000-0000-0000-0000000005a3', '00000000-0000-0000-0000-0000000000c1', 'hi');
+    raise exception 'FAIL: crew posted on a shoot they are not on';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.shoot_comments (shoot_id, person_id, body) values ('00000000-0000-0000-0000-0000000005a0', '00000000-0000-0000-0000-0000000000c2', 'as B');
+    raise exception 'FAIL: crew posted as someone else';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.ticket_offers (ticket_id, person_id, expires_at) values ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-0000000000c1', now() + interval '1 day');
+    raise exception 'FAIL: crew wrote an offer';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.offer_ticket('00000000-0000-0000-0000-000000000f20', '00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: crew made an offer';
+  exception when others then if sqlerrm not like '%NOT_ALLOWED%' then raise; end if;
+  end;
+  if (select count(*) from public.ticket_offers where ticket_id = '00000000-0000-0000-0000-000000000f20') <> 1 then
+    raise exception 'FAIL: crew sees offers made to others'; end if;
+  if (select count(*) from public.my_offers() where ticket_id = '00000000-0000-0000-0000-000000000f20') <> 1 then
+    raise exception 'FAIL: my_offers misses my offer'; end if;
+  -- The offer made an in-app notification (0021 notify()), pointing at the offers on Hub, no place.
+  if not exists (select 1 from public.notifications where kind = 'offer' and link = '?tab=hub&section=offers'
+                  and body like 'Offer shoot%' and body not like '%Frisco%') then
+    raise exception 'FAIL: no offer notification for the person offered'; end if;
+  begin
+    update public.rsvps set checked_in_at = now() where shoot_id = '00000000-0000-0000-0000-0000000005a0';
+    raise exception 'FAIL: crew set a check-in time directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.check_in('00000000-0000-0000-0000-0000000005a0');
+    raise exception 'FAIL: checked in on a day that is not the shoot day';
+  exception when others then if sqlerrm not like '%NOT_TODAY%' then raise; end if;
+  end;
+  -- Pages: private shoot B holds is hidden; own page has no phones and no other people's offers.
+  if public.shoot_page('00000000-0000-0000-0000-0000000005a3') is not null then raise exception 'FAIL: crew opens a private shoot they are not on'; end if;
+  if public.shoot_page('00000000-0000-0000-0000-0000000005a2') is not null then raise exception 'FAIL: crew opens a Quoted shoot'; end if;
+  p := public.shoot_page('00000000-0000-0000-0000-0000000005a0');
+  if p is null then raise exception 'FAIL: crew cannot open their own shoot page'; end if;
+  if exists (select 1 from jsonb_array_elements(p -> 'crew') c where c ->> 'phone' is not null) then raise exception 'FAIL: crew sees phone numbers'; end if;
+  p := public.shoot_page('00000000-0000-0000-0000-0000000005a4');
+  if jsonb_array_length(p -> 'offers') <> 1 or jsonb_array_length(p -> 'comments') <> 0 then
+    raise exception 'FAIL: crew sees other offers or a thread before being on the shoot'; end if;
+  if exists (select 1 from public.schedule_shoots(public.central_today() - 1, public.central_today() + 30)
+             where shoot_id in ('00000000-0000-0000-0000-0000000005a2', '00000000-0000-0000-0000-0000000005a3')) then
+    raise exception 'FAIL: crew schedule shows a Quoted shoot or a private shoot they are not on'; end if;
+  if (select count(*) from public.who_is_free(public.central_today())) <> 0 then raise exception 'FAIL: crew reads who_is_free'; end if;
+end $$;
+
+-- 13c. Crew B: private shoot by job type; declines. Then A accepts (grabs) and checks in.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+declare p jsonb;
+begin
+  p := public.shoot_page('00000000-0000-0000-0000-0000000005a3');
+  if p ->> 'title' <> 'Photo job' or p ->> 'client' is not null or p ->> 'place' is null then
+    raise exception 'FAIL: private shoot page for crew on it: title %, client %', p ->> 'title', p ->> 'client'; end if;
+  if jsonb_array_length(p -> 'comments') <> 1 then raise exception 'FAIL: crew on the shoot cannot read its thread'; end if;
+  if public.respond_offer((select offer_id from public.my_offers() where ticket_id = '00000000-0000-0000-0000-000000000f20'), false) <> 'declined' then
+    raise exception 'FAIL: decline'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.respond_offer((select offer_id from public.my_offers() where ticket_id = '00000000-0000-0000-0000-000000000f20'), true) <> 'accepted' then
+    raise exception 'FAIL: accept'; end if;
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-000000000f20' and person_id = public.my_person_id() and status = 'grabbed') then
+    raise exception 'FAIL: accepting did not grab the ticket'; end if;
+  if public.check_in('00000000-0000-0000-0000-0000000005a4') is null then raise exception 'FAIL: check_in'; end if;
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-000000000f20' and status = 'in_progress') then
+    raise exception 'FAIL: check_in did not start the shoot part'; end if;
+end $$;
+-- An offer past the shoot start can't be accepted.
+reset role;
+insert into public.tickets (id, group_id, part, title, day, status) values
+  ('00000000-0000-0000-0000-000000000f21', '00000000-0000-0000-0000-00000000aa21', 'shoot', 'Old offer', public.central_today(), 'open');
+insert into public.ticket_offers (id, ticket_id, person_id, expires_at) values
+  ('00000000-0000-0000-0000-00000000ff21', '00000000-0000-0000-0000-000000000f21', '00000000-0000-0000-0000-0000000000c1', now() - interval '1 minute');
+set local role authenticated;
+do $$
+begin
+  if public.respond_offer('00000000-0000-0000-0000-00000000ff21', true) <> 'expired' then raise exception 'FAIL: expired offer accepted'; end if;
+  if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-000000000f21' and person_id is not null) then
+    raise exception 'FAIL: expired offer grabbed the ticket'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select (c ->> 'checked_in_at') from jsonb_array_elements(public.shoot_page('00000000-0000-0000-0000-0000000005a4') -> 'crew') c
+       where c ->> 'person_id' = '00000000-0000-0000-0000-0000000000c1') is null then
+    raise exception 'FAIL: owner does not see who checked in'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.shoot_comments limit 1;
+    raise exception 'FAIL: anon can query shoot_comments';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.ticket_offers limit 1;
+    raise exception 'FAIL: anon can query ticket_offers';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.shoot_page('00000000-0000-0000-0000-0000000005a0');
+    raise exception 'FAIL: anon can call shoot_page';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22. Time and pay (0022): clock in/out, weekly timesheet, pay periods and pay lines.
+-- Test rows by fixed id; the period is in 2001 so no real hours fall in it.
+reset role;
+update public.settings set partner_money = false where id = 1;
+update public.pay_settings set default_rate = null where id = 1;
+insert into public.tickets (id, group_id, client_id, part, title, day, status, person_id) values
+  ('00000000-0000-0000-0000-0000000022f1', '00000000-0000-0000-0000-0000000022a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'A clock job', public.central_today(), 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000000022f2', '00000000-0000-0000-0000-0000000022a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'B clock job', public.central_today(), 'grabbed', '00000000-0000-0000-0000-0000000000c2');
+-- B has a running clock (A must not see it).
+insert into public.time_clock (id, person_id, ticket_id, started_at) values
+  ('00000000-0000-0000-0000-0000000022c2', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000022f2', now() - interval '1 hour');
+-- Hours in the 2001 test period: A 3h approved at $25, A 2h pending, B 4h approved at $30,
+-- A 1h approved with no locked rate (falls back to $25: no pay_rates row in 2001, no default).
+insert into public.hours (id, person_id, date, hours) values
+  ('00000000-0000-0000-0000-0000000022e1', '00000000-0000-0000-0000-0000000000c1', '2001-01-02', 3),
+  ('00000000-0000-0000-0000-0000000022e2', '00000000-0000-0000-0000-0000000000c1', '2001-01-03', 2),
+  ('00000000-0000-0000-0000-0000000022e3', '00000000-0000-0000-0000-0000000000c2', '2001-01-04', 4),
+  ('00000000-0000-0000-0000-0000000022e4', '00000000-0000-0000-0000-0000000000c1', '2001-01-05', 1),
+  ('00000000-0000-0000-0000-0000000022e6', '00000000-0000-0000-0000-0000000000c1', '2001-01-06', 5);
+-- e6 is "needs footage": not approved, so closing must leave it out.
+insert into public.hours_pay (hours_id, status, rate_at_time) values
+  ('00000000-0000-0000-0000-0000000022e6', 'footage', 25),
+  ('00000000-0000-0000-0000-0000000022e1', 'approved', 25),
+  ('00000000-0000-0000-0000-0000000022e3', 'approved', 30),
+  ('00000000-0000-0000-0000-0000000022e4', 'approved', null);
+
+-- 22a. Crew A: no one else's clock, no direct clock writes, clock only own tickets, one at a time.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.time_clock where person_id <> public.my_person_id()) then
+    raise exception 'FAIL: crew reads another person''s time_clock'; end if;
+  begin
+    insert into public.time_clock (person_id) values ('00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: crew inserted into time_clock directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.clock_in('00000000-0000-0000-0000-0000000022f2', null);
+    raise exception 'FAIL: crew clocked in on someone else''s ticket';
+  exception when raise_exception then
+    if sqlerrm not like 'NOT_YOURS%' then raise; end if;
+  end;
+  begin
+    perform public.clock_out(null);
+    raise exception 'FAIL: clock_out worked with no open clock';
+  exception when raise_exception then
+    if sqlerrm not like 'NOT_CLOCKED_IN%' then raise; end if;
+  end;
+  perform public.clock_in('00000000-0000-0000-0000-0000000022f1', 'Setup');
+  begin
+    perform public.clock_in(null, null);
+    raise exception 'FAIL: crew opened two clocks';
+  exception when raise_exception then
+    if sqlerrm not like 'ALREADY_CLOCKED_IN%' then raise; end if;
+  end;
+  if (select count(*) from public.time_clock where person_id = public.my_person_id() and ended_at is null) <> 1 then
+    raise exception 'FAIL: crew cannot read own running clock'; end if;
+  begin
+    update public.time_clock set started_at = now() - interval '10 hours' where person_id = public.my_person_id();
+    raise exception 'FAIL: crew changed their clock start';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.time_clock where person_id = public.my_person_id();
+    raise exception 'FAIL: crew deleted a clock row directly';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+-- Two hours and 5 minutes pass (moved back as the test runner, not as crew).
+reset role;
+update public.time_clock set started_at = now() - interval '125 minutes'
+ where person_id = '00000000-0000-0000-0000-0000000000c1' and ended_at is null;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+create temp table if not exists _clock_out (hid uuid);
+grant all on _clock_out to authenticated;
+do $$
+declare hid uuid; r record;
+begin
+  hid := public.clock_out('Ceremony');
+  if hid is null then raise exception 'FAIL: clock_out logged nothing for 2h05m'; end if;
+  insert into _clock_out values (hid);
+  select * into r from public.hours where id = hid;
+  if r.hours <> 2 or r.person_id <> public.my_person_id() or r.ticket_id <> '00000000-0000-0000-0000-0000000022f1' then
+    raise exception 'FAIL: clock_out hours row wrong (% h, ticket %)', r.hours, r.ticket_id; end if;
+  if r.date <> (select (started_at at time zone 'America/Chicago')::date from public.time_clock where hours_id = hid) then
+    raise exception 'FAIL: clock_out dated the hours on the wrong day'; end if;
+  if (select status from public.my_week(r.date - ((extract(isodow from r.date)::int) - 1)) where id = hid) <> 'pending' then
+    raise exception 'FAIL: clock_out hours are not pending'; end if;
+  if exists (select 1 from public.time_clock where person_id = public.my_person_id() and ended_at is null) then
+    raise exception 'FAIL: clock still running after clock_out'; end if;
+  -- A clock tapped by mistake can be thrown away; it logs nothing.
+  perform public.clock_in(null, null);
+  perform public.clock_cancel();
+  if exists (select 1 from public.time_clock where person_id = public.my_person_id() and ended_at is null) then
+    raise exception 'FAIL: clock_cancel left a clock running'; end if;
+  -- A clock under 8 minutes rounds to 0 and adds no hours.
+  perform public.clock_in(null, null);
+  if public.clock_out(null) is not null then raise exception 'FAIL: a 0-minute clock logged hours'; end if;
+  -- my_week: own rows only, with status and estimated pay.
+  if exists (select 1 from public.my_week('2001-01-01') w
+              where w.id in ('00000000-0000-0000-0000-0000000022e3')) then
+    raise exception 'FAIL: my_week returned someone else''s hours'; end if;
+  if (select count(*) from public.my_week('2001-01-01')) <> 4 then raise exception 'FAIL: my_week did not return my 4 test rows'; end if;
+  if (select est_pay from public.my_week('2001-01-01') where id = '00000000-0000-0000-0000-0000000022e1') <> 75 then
+    raise exception 'FAIL: my_week estimated pay wrong'; end if;
+  if (select rate from public.my_week('2001-01-01') where id = '00000000-0000-0000-0000-0000000022e4') <> 25 then
+    raise exception 'FAIL: my_week did not fall back to the $25 default'; end if;
+  -- The month box uses the same rates as the timesheet: 3h + 2h + 1h + 5h, all at $25.
+  if (select est_pay from public.my_pay_summary('2001-01-01')) <> 275
+     or (select est_pay from public.my_pay_summary('2001-01-01'))
+        <> (select sum(w.est_pay) from (select * from public.my_week('2001-01-01')) w) then
+    raise exception 'FAIL: my_pay_summary and my_week disagree on estimated pay'; end if;
+  if (select rate from public.my_pay_summary('2001-01-01')) is null then
+    raise exception 'FAIL: my_pay_summary has no rate fallback'; end if;
+end $$;
+reset role;
+do $$
+begin
+  -- The clock-out entry has no hours_pay row (pending) and crew can't approve it.
+  if exists (select 1 from public.hours_pay where hours_id = (select hid from _clock_out)) then
+    raise exception 'FAIL: clock_out created a pay status row'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    insert into public.hours_pay (hours_id, status) select hid, 'approved' from _clock_out;
+    raise exception 'FAIL: crew approved their own clock-out hours';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22b. Crew A and pay money: no pay_periods, no pay_lines, no payroll writes or functions.
+do $$
+begin
+  if (select count(*) from public.pay_periods) <> 0 then raise exception 'FAIL: crew reads pay_periods'; end if;
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: crew reads pay_lines'; end if;
+  if (select count(*) from public.pay_period_preview('00000000-0000-0000-0000-0000000022b1')) <> 0 then
+    raise exception 'FAIL: crew reads a pay period preview'; end if;
+  if public.payroll_ready_count() <> 0 then raise exception 'FAIL: crew gets the payroll ready count'; end if;
+  begin
+    insert into public.pay_periods (start_date, end_date) values ('2001-02-01', '2001-02-07');
+    raise exception 'FAIL: crew made a pay period';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.pay_lines (period_id, person_id, hours, rate, amount)
+    values (gen_random_uuid(), public.my_person_id(), 100, 100, 10000);
+    raise exception 'FAIL: crew inserted a pay line';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.pay_rate_on(public.my_person_id(), current_date);
+    raise exception 'FAIL: crew can call pay_rate_on';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22c. Owner: makes the period, overlap refused, sees it ready, closes it.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare n int;
+begin
+  insert into public.pay_periods (id, start_date, end_date, note) values ('00000000-0000-0000-0000-0000000022b1', '2001-01-01', '2001-01-07', 'RLS week');
+  begin
+    insert into public.pay_periods (start_date, end_date) values ('2001-01-05', '2001-01-10');
+    raise exception 'FAIL: overlapping pay period allowed';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_OVERLAP%' then raise; end if;
+  end;
+  begin
+    insert into public.pay_periods (start_date, end_date, status) values ('2001-03-01', '2001-03-07', 'paid');
+    raise exception 'FAIL: owner made a period that starts as paid';
+  exception when insufficient_privilege then null;
+  end;
+  if public.payroll_ready_count() < 1 then raise exception 'FAIL: ended period with approved hours not ready to close'; end if;
+  if (select approved_hours from public.pay_period_preview('00000000-0000-0000-0000-0000000022b1')
+       where person_id = '00000000-0000-0000-0000-0000000000c1') <> 4 then raise exception 'FAIL: preview approved hours wrong'; end if;
+  if (select pending_hours from public.pay_period_preview('00000000-0000-0000-0000-0000000022b1')
+       where person_id = '00000000-0000-0000-0000-0000000000c1') <> 7 then raise exception 'FAIL: preview waiting hours wrong (2 pending + 5 needs footage)'; end if;
+  begin
+    perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', null);
+    raise exception 'FAIL: marked an open period paid';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_OPEN%' then raise; end if;
+  end;
+  n := public.close_pay_period('00000000-0000-0000-0000-0000000022b1');
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') <> 'closed' then
+    raise exception 'FAIL: period not closed'; end if;
+  if (select sum(amount) from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b1'
+       and person_id = '00000000-0000-0000-0000-0000000000c1') <> 100 then raise exception 'FAIL: crew A pay line total wrong (expected 3h x 25 + 1h x 25)'; end if;
+  if (select amount from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b1'
+       and person_id = '00000000-0000-0000-0000-0000000000c2') <> 120 then raise exception 'FAIL: crew B pay line wrong'; end if;
+  if exists (select 1 from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e2') then
+    raise exception 'FAIL: pending hours went into the period'; end if;
+  if (select period_id from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e6') is not null then
+    raise exception 'FAIL: needs-footage hours went into the period'; end if;
+  if (select rate_at_time from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e4') <> 25 then
+    raise exception 'FAIL: closing did not lock the rate'; end if;
+  -- Closed: status can't be set by hand, hours in it are frozen outside Payroll.
+  begin
+    update public.pay_periods set status = 'paid' where id = '00000000-0000-0000-0000-0000000022b1';
+    raise exception 'FAIL: owner set a period status by hand';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.hours_pay set status = 'pending' where hours_id = '00000000-0000-0000-0000-0000000022e1';
+    raise exception 'FAIL: hours in a closed period changed outside Payroll';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_LOCKED%' then raise; end if;
+  end;
+  begin
+    delete from public.hours where id = '00000000-0000-0000-0000-0000000022e3';
+    raise exception 'FAIL: hours in a closed period deleted';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_LOCKED%' then raise; end if;
+  end;
+  begin
+    perform public.close_pay_period('00000000-0000-0000-0000-0000000022b1');
+    raise exception 'FAIL: closed a period twice';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_NOT_OPEN%' then raise; end if;
+  end;
+end $$;
+
+-- 22d. Partner without partner_money: no periods, no lines, no preview, no payroll actions.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: partner reads pay_lines with partner_money off'; end if;
+  if (select count(*) from public.pay_periods) <> 0 then raise exception 'FAIL: partner reads pay_periods with partner_money off'; end if;
+  if public.payroll_ready_count() <> 0 then raise exception 'FAIL: partner gets the payroll ready count'; end if;
+  if (select count(*) from public.time_clock where id = '00000000-0000-0000-0000-0000000022c2') <> 1 then
+    raise exception 'FAIL: partner cannot read crew clocks'; end if;
+  begin
+    perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', null);
+    raise exception 'FAIL: partner marked pay paid';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22e. Crew statements: own rows only (A sees $100 unpaid, never B's $120).
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select amount from public.my_pay_statements() where period_id = '00000000-0000-0000-0000-0000000022b1') <> 100 then
+    raise exception 'FAIL: crew A statement wrong'; end if;
+  if (select count(*) from public.my_pay_statements() where amount = 120) <> 0 then
+    raise exception 'FAIL: crew A sees crew B''s statement'; end if;
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: crew reads pay_lines after close'; end if;
+  begin
+    perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', public.my_person_id());
+    raise exception 'FAIL: crew marked their own pay paid';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.reopen_pay_period('00000000-0000-0000-0000-0000000022b1');
+    raise exception 'FAIL: crew reopened a period';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 22f. Owner pays A only, then everyone. Lines and hours flip to paid; then the period.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', '00000000-0000-0000-0000-0000000000c1');
+  if (select status from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e1') <> 'paid' then
+    raise exception 'FAIL: paying A did not flip A''s hours'; end if;
+  if (select status from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e3') <> 'approved' then
+    raise exception 'FAIL: paying A flipped B''s hours'; end if;
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') <> 'closed' then
+    raise exception 'FAIL: period paid while B is unpaid'; end if;
+end $$;
+-- Notifications are read by their own person only, so check them as the test runner.
+reset role;
+do $$
+begin
+  -- 0021 notifications: A gets one 'pay' note (dates + hours, no dollars), no per-entry 'Hours paid'; B nothing yet.
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+       and kind = 'pay' and ref = 'pay:00000000-0000-0000-0000-0000000022b1') <> 1 then
+    raise exception 'FAIL: paying A did not send one pay notification'; end if;
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+              and kind = 'pay' and (body like '%$%' or title like '%$%' or body not like '%4h')) then
+    raise exception 'FAIL: pay notification has dollars or the wrong hours'; end if;
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+              and kind = 'hours' and title = 'Hours paid') then
+    raise exception 'FAIL: payroll also sent per-entry Hours paid notifications'; end if;
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c2' and kind = 'pay') then
+    raise exception 'FAIL: B got a pay notification before being paid'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    perform public.reopen_pay_period('00000000-0000-0000-0000-0000000022b1');
+    raise exception 'FAIL: reopened a period with paid lines';
+  exception when raise_exception then
+    if sqlerrm not like 'PERIOD_PAID%' then raise; end if;
+  end;
+  perform public.mark_pay_paid('00000000-0000-0000-0000-0000000022b1', null);
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') <> 'paid' then
+    raise exception 'FAIL: period not paid after paying everyone'; end if;
+  if (select status from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e3') <> 'paid' then
+    raise exception 'FAIL: paying the period did not flip B''s hours'; end if;
+  begin
+    delete from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1';
+    if exists (select 1 from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b1') then null;
+    else raise exception 'FAIL: owner deleted a paid period'; end if;
+  end;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.notifications where kind = 'pay' and ref = 'pay:00000000-0000-0000-0000-0000000022b1') <> 2 then
+    raise exception 'FAIL: paying everyone should leave one pay notification each for A and B'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+
+-- 22g. Reopen: a closed, unpaid period goes back to open and its hours are free again.
+do $$
+begin
+  insert into public.hours (id, person_id, date, hours) values
+    ('00000000-0000-0000-0000-0000000022e5', '00000000-0000-0000-0000-0000000000c2', '2001-01-10', 2);
+end $$;
+reset role;
+insert into public.hours_pay (hours_id, status, rate_at_time) values ('00000000-0000-0000-0000-0000000022e5', 'approved', 30);
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  insert into public.pay_periods (id, start_date, end_date) values ('00000000-0000-0000-0000-0000000022b2', '2001-01-08', '2001-01-14');
+  perform public.close_pay_period('00000000-0000-0000-0000-0000000022b2');
+  perform public.reopen_pay_period('00000000-0000-0000-0000-0000000022b2');
+  if (select status from public.pay_periods where id = '00000000-0000-0000-0000-0000000022b2') <> 'open' then
+    raise exception 'FAIL: reopen did not open the period'; end if;
+  if exists (select 1 from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b2') then
+    raise exception 'FAIL: reopen left pay lines'; end if;
+  if (select period_id from public.hours_pay where hours_id = '00000000-0000-0000-0000-0000000022e5') is not null then
+    raise exception 'FAIL: reopen left hours in the period'; end if;
+end $$;
+
+-- 22h. Partner with partner_money reads lines (read only); crew B sees only B.
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_lines where period_id = '00000000-0000-0000-0000-0000000022b1') <> 2 then
+    raise exception 'FAIL: partner with partner_money cannot read pay lines'; end if;
+  begin
+    perform public.close_pay_period('00000000-0000-0000-0000-0000000022b2');
+    raise exception 'FAIL: partner closed a pay period';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.pay_periods (start_date, end_date) values ('2001-04-01', '2001-04-07');
+    raise exception 'FAIL: partner made a pay period';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.pay_lines) <> 0 then raise exception 'FAIL: crew reads pay_lines with partner_money on'; end if;
+  if (select count(*) from public.time_clock where person_id <> public.my_person_id()) <> 0 then
+    raise exception 'FAIL: crew B reads other clocks'; end if;
+  if (select amount from public.my_pay_statements() where period_id = '00000000-0000-0000-0000-0000000022b1') <> 120 then
+    raise exception 'FAIL: crew B statement wrong'; end if;
+  if (select count(*) from public.my_pay_statements() where period_id = '00000000-0000-0000-0000-0000000022b1') <> 1 then
+    raise exception 'FAIL: crew B sees more than their own statement'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.pay_lines limit 1;
+    raise exception 'FAIL: anon can read pay_lines';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.time_clock limit 1;
+    raise exception 'FAIL: anon can read time_clock';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.clock_in(null, null);
+    raise exception 'FAIL: anon can clock in';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 23. Onboarding, resources, team cards (0023). Test rows by fixed id.
+reset role;
+insert into public.resources (id, title, category, body) values
+  ('00000000-0000-0000-0000-00000000e501', 'RLS test resource', 'Gear', '**Bring** two batteries');
+insert into public.person_gear (id, person_id, item, note) values
+  ('00000000-0000-0000-0000-00000000e601', '00000000-0000-0000-0000-0000000000c2', 'RLS B camera', 'B note');
+insert into public.profiles (person_id, portfolio_url, instagram) values
+  ('00000000-0000-0000-0000-0000000000c1', 'https://example.test/a', 'rls_a')
+on conflict (person_id) do update set portfolio_url = excluded.portfolio_url, instagram = excluded.instagram;
+update public.profiles set portfolio_url = 'https://example.test/b', instagram = 'rls_b'
+ where person_id = '00000000-0000-0000-0000-0000000000c2';
+do $$
+begin
+  if exists (select 1 from public.hub_blocks where key = 'rules')
+     and not exists (select 1 from public.resources where hub_key = 'rules') then
+    raise exception 'FAIL: Ground rules not seeded into resources'; end if;
+  if exists (select 1 from public.hub_blocks where key = 'links')
+     and not exists (select 1 from public.resources where hub_key = 'links' and category = 'Links') then
+    raise exception 'FAIL: Links not seeded into the Links category'; end if;
+  -- The public card function must not return contact details or money.
+  if pg_get_function_result('public.team_cards(uuid)'::regprocedure) ~* '(email|phone|rate|pay|legal|ec_|slack)' then
+    raise exception 'FAIL: team_cards returns private fields'; end if;
+end $$;
+
+-- Owner ticks contract for A and B.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+insert into public.onboarding_steps (person_id, step, done_by) values
+  ('00000000-0000-0000-0000-0000000000c1', 'contract', '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000000000c2', 'w9',       '00000000-0000-0000-0000-0000000000a1');
+do $$
+begin
+  if (select count(*) from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c2' and step = 'w9' and done) <> 1 then
+    raise exception 'FAIL: owner cannot see crew onboarding'; end if;
+  if exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000a1') then
+    raise exception 'FAIL: owner has an onboarding checklist'; end if;
+end $$;
+
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c2'
+                  and kind = 'onboarding' and body like '%W-9%') then
+    raise exception 'FAIL: owner tick did not notify the person'; end if;
+end $$;
+set local role authenticated;
+
+-- Crew A: own checklist only, can tick only self-serve steps, reads resources and gear,
+-- can't write resources or anyone else's gear, card has no private fields.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c2') then
+    raise exception 'FAIL: crew reads another person''s onboarding'; end if;
+  if exists (select 1 from public.onboarding_progress() where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: onboarding_progress shows crew someone else'; end if;
+  if not exists (select 1 from public.onboarding_progress() where step = 'contract' and done) then
+    raise exception 'FAIL: crew cannot see their own contract tick'; end if;
+  perform public.tick_onboarding('rules_read');
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+              and kind = 'onboarding' and body like '%ground rules%') then
+    raise exception 'FAIL: crew got a notification for their own tick'; end if;
+  if not exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'rules_read') then
+    raise exception 'FAIL: crew cannot tick ground rules'; end if;
+  begin
+    perform public.tick_onboarding('w9');
+    raise exception 'FAIL: crew ticked their own W-9';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.onboarding_steps (person_id, step) values ('00000000-0000-0000-0000-0000000000c1', 'shadowed');
+    raise exception 'FAIL: crew inserted an onboarding step directly';
+  exception when insufficient_privilege then null;
+  end;
+  delete from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'contract';
+  if not exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'contract') then
+    raise exception 'FAIL: crew removed Zuhayr''s contract tick'; end if;
+
+  if not exists (select 1 from public.resources where id = '00000000-0000-0000-0000-00000000e501') then
+    raise exception 'FAIL: crew cannot read resources'; end if;
+  update public.resources set title = 'Hacked' where id = '00000000-0000-0000-0000-00000000e501';
+  if exists (select 1 from public.resources where title = 'Hacked') then raise exception 'FAIL: crew edited a resource'; end if;
+  begin
+    insert into public.resources (title, category) values ('Crew resource', 'Gear');
+    raise exception 'FAIL: crew added a resource';
+  exception when insufficient_privilege then null;
+  end;
+
+  if not exists (select 1 from public.person_gear where id = '00000000-0000-0000-0000-00000000e601') then
+    raise exception 'FAIL: crew cannot read team gear'; end if;
+  update public.person_gear set item = 'Hacked' where id = '00000000-0000-0000-0000-00000000e601';
+  delete from public.person_gear where id = '00000000-0000-0000-0000-00000000e601';
+  if not exists (select 1 from public.person_gear where id = '00000000-0000-0000-0000-00000000e601' and item = 'RLS B camera') then
+    raise exception 'FAIL: crew changed someone else''s gear'; end if;
+  begin
+    insert into public.person_gear (person_id, item) values ('00000000-0000-0000-0000-0000000000c2', 'Planted');
+    raise exception 'FAIL: crew added gear to someone else';
+  exception when insufficient_privilege then null;
+  end;
+  insert into public.person_gear (id, person_id, item) values
+    ('00000000-0000-0000-0000-00000000e602', '00000000-0000-0000-0000-0000000000c1', 'RLS A lav');
+
+  -- Teammate's public card: yes. Their profile row (phone, links): no.
+  if not exists (select 1 from public.team_cards('00000000-0000-0000-0000-0000000000c2')
+                  where portfolio_url = 'https://example.test/b' and 'RLS B camera' = any(gear)) then
+    raise exception 'FAIL: crew cannot open a teammate''s public card'; end if;
+  if exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c2') then
+    raise exception 'FAIL: crew reads a teammate''s profile row'; end if;
+  -- B's shoots: the confirmed private-client one shows as job type only, the quoted one not at all.
+  if exists (select 1 from public.team_person_shoots('00000000-0000-0000-0000-0000000000c2')
+              where shoot_id = '00000000-0000-0000-0000-0000000005a2'
+                 or title = 'Smith proposal' or place is not null and shoot_id = '00000000-0000-0000-0000-0000000005a3') then
+    raise exception 'FAIL: team_person_shoots leaks a quoted shoot or a private client'; end if;
+  if not exists (select 1 from public.team_person_shoots('00000000-0000-0000-0000-0000000000c2')
+                  where shoot_id = '00000000-0000-0000-0000-0000000005a3') then
+    raise exception 'FAIL: team_person_shoots misses a confirmed shoot'; end if;
+end $$;
+
+-- Partner: reads crew onboarding, can't tick Zuhayr's steps, writes resources.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000000c2' and step = 'w9') then
+    raise exception 'FAIL: partner cannot read crew onboarding'; end if;
+  begin
+    insert into public.onboarding_steps (person_id, step) values ('00000000-0000-0000-0000-0000000000c2', 'contract');
+    raise exception 'FAIL: partner ticked a contract';
+  exception when insufficient_privilege then null;
+  end;
+  update public.resources set body = 'Partner edit' where id = '00000000-0000-0000-0000-00000000e501';
+  if not exists (select 1 from public.resources where id = '00000000-0000-0000-0000-00000000e501' and body = 'Partner edit') then
+    raise exception 'FAIL: partner cannot edit resources'; end if;
+  update public.person_gear set item = 'Partner edit' where id = '00000000-0000-0000-0000-00000000e601';
+  if exists (select 1 from public.person_gear where id = '00000000-0000-0000-0000-00000000e601' and item = 'Partner edit') then
+    raise exception 'FAIL: partner changed crew gear'; end if;
+end $$;
+
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.resources limit 1;
+    raise exception 'FAIL: anon can query resources';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.person_gear limit 1;
+    raise exception 'FAIL: anon can query person_gear';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.onboarding_steps limit 1;
+    raise exception 'FAIL: anon can query onboarding_steps';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.team_cards();
+    raise exception 'FAIL: anon can call team_cards';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 24. Office + Booking intake (0025). brain_snapshot, office_task_done, office_answers and
+-- booking_intake_private are owner only; booking_intake (no money, no contacts) is owner +
+-- partner. Crew and anon get nothing. Only the sync (service_role) writes the snapshot/intake.
+reset role;
+insert into public.brain_snapshot (id, data, brain_sha) values (1, '{"rls":"test"}', 'rls-test')
+  on conflict (id) do nothing;
+insert into public.office_task_done (task_key, title, done_by) values
+  ('rls-test-task', 'RLS task', '00000000-0000-0000-0000-0000000000a1') on conflict (task_key) do nothing;
+insert into public.office_answers (decision_key, decision, answer, answered_by) values
+  ('rls-test-decision', 'RLS decision', 'Yes', '00000000-0000-0000-0000-0000000000a1') on conflict (decision_key) do nothing;
+insert into public.booking_intake (notion_id, client, service, status) values
+  ('rls-test-intake', 'RLS Intake Client', 'Video', 'New') on conflict (notion_id) do nothing;
+insert into public.booking_intake_private (notion_id, budget, email) values
+  ('rls-test-intake', '$500 to $1000', 'rls-intake@example.test') on conflict (notion_id) do nothing;
+update public.settings set partner_money = true where id = 1; -- even with money on, the partner gets no budgets
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.brain_snapshot) then raise exception 'FAIL: crew reads brain_snapshot'; end if;
+  if exists (select 1 from public.office_task_done) then raise exception 'FAIL: crew reads office_task_done'; end if;
+  if exists (select 1 from public.office_answers) then raise exception 'FAIL: crew reads office_answers'; end if;
+  if exists (select 1 from public.booking_intake) then raise exception 'FAIL: crew reads booking_intake'; end if;
+  if exists (select 1 from public.booking_intake_private) then raise exception 'FAIL: crew reads booking_intake_private'; end if;
+  begin
+    insert into public.office_answers (decision_key, answer) values ('crew-answer', 'No');
+    raise exception 'FAIL: crew answered a decision';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.office_task_done (task_key) values ('crew-task');
+    raise exception 'FAIL: crew ticked an Office task';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.brain_snapshot) then raise exception 'FAIL: partner reads brain_snapshot'; end if;
+  if exists (select 1 from public.office_task_done) then raise exception 'FAIL: partner reads office_task_done'; end if;
+  if exists (select 1 from public.office_answers) then raise exception 'FAIL: partner reads office_answers'; end if;
+  if exists (select 1 from public.booking_intake_private) then raise exception 'FAIL: partner reads intake budgets/contacts'; end if;
+  if not exists (select 1 from public.booking_intake where notion_id = 'rls-test-intake') then
+    raise exception 'FAIL: partner cannot read booking_intake'; end if;
+  begin
+    insert into public.office_answers (decision_key, answer) values ('partner-answer', 'No');
+    raise exception 'FAIL: partner answered a decision';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.booking_intake set status = 'Booked' where notion_id = 'rls-test-intake';
+    raise exception 'FAIL: partner changed booking_intake';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.brain_snapshot where id = 1) then raise exception 'FAIL: owner cannot read brain_snapshot'; end if;
+  if not exists (select 1 from public.booking_intake_private where notion_id = 'rls-test-intake') then
+    raise exception 'FAIL: owner cannot read intake budgets'; end if;
+  if not exists (select 1 from public.booking_intake where notion_id = 'rls-test-intake') then
+    raise exception 'FAIL: owner cannot read booking_intake'; end if;
+  insert into public.office_answers (decision_key, decision, answer) values ('rls-test-decision-2', 'RLS decision 2', 'Wait');
+  update public.office_answers set answer = 'No' where decision_key = 'rls-test-decision';
+  if (select answer from public.office_answers where decision_key = 'rls-test-decision') <> 'No' then
+    raise exception 'FAIL: owner cannot change an answer'; end if;
+  if (select answered_by from public.office_answers where decision_key = 'rls-test-decision-2') is distinct from '00000000-0000-0000-0000-0000000000a1' then
+    raise exception 'FAIL: answer not saved as the owner'; end if;
+  if not exists (select 1 from public.audit_log where table_name = 'office_answers' and action = 'UPDATE') then
+    raise exception 'FAIL: answers not audited'; end if;
+  insert into public.office_task_done (task_key, title) values ('rls-test-task-2', 'RLS task 2');
+  update public.office_task_done set done = false where task_key = 'rls-test-task';
+  begin
+    update public.brain_snapshot set data = '{}' where id = 1;
+    raise exception 'FAIL: the app can write brain_snapshot (only the sync may)';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.booking_intake (notion_id) values ('owner-made-intake');
+    raise exception 'FAIL: the app can write booking_intake (only the sync may)';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+declare t text;
+begin
+  foreach t in array array['brain_snapshot', 'office_task_done', 'office_answers', 'booking_intake', 'booking_intake_private'] loop
+    begin
+      execute format('select 1 from public.%I limit 1', t);
+      raise exception 'FAIL: anon can query %', t;
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+end $$;
+
+
+-- 26. Look (0026): each person writes only their own style; the team default is owner-only
+-- to change and readable by anyone linked through team_style().
+reset role;
+update public.settings set ui_style = 'tokyo', ui_color = 'auto' where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare n int;
+begin
+  insert into public.profiles (person_id, ui_style, ui_color) values ('00000000-0000-0000-0000-0000000000c1', 'blackout', 'red')
+    on conflict (person_id) do update set ui_style = excluded.ui_style, ui_color = excluded.ui_color;
+  if (select ui_style from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c1') <> 'blackout' then
+    raise exception 'FAIL: crew cannot save their own style'; end if;
+  update public.profiles set ui_style = 'y2k' where person_id = '00000000-0000-0000-0000-0000000000c2';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed another person''s style'; end if;
+  update public.settings set ui_style = 'y2k' where id = 1;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed the team default style'; end if;
+  if (select ui_style from public.team_style()) is distinct from 'tokyo' then
+    raise exception 'FAIL: crew cannot read the team default style'; end if;
+  begin
+    update public.profiles set ui_style = 'Bad Value!' where person_id = '00000000-0000-0000-0000-0000000000c1';
+    raise exception 'FAIL: a style id with odd characters was saved';
+  exception when check_violation then null;
+  end;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform public.team_style();
+    raise exception 'FAIL: anon can read the team style';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+
+-- 27. Global search (0027): search_all() runs with the caller's own permissions (security
+-- invoker) and adds the public-title rule. Crew never get other people's pay, private client
+-- names, quotes, booking intake or office rows; partner without money gets no quotes.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, place, status) values
+  ('00000000-0000-0000-0000-0000000005b7', '00000000-0000-0000-0000-00000000c12e', 'Zedprivate – headshots', 'Photo',
+   public.central_today() + 6, '9 Secret St', 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, status) values
+  ('00000000-0000-0000-0000-000000000fb7', '00000000-0000-0000-0000-00000000ab07', '00000000-0000-0000-0000-0000000005b7',
+   '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Photo', 'Zedprivate – headshots', public.central_today() + 6, 'open');
+insert into public.edits (id, person_id, project, client_name) values
+  ('00000000-0000-0000-0000-0000000ed027', '00000000-0000-0000-0000-0000000000c1', 'Zedprivate – reel edit', 'Private Person');
+insert into public.notifications (id, person_id, kind, title, link) values
+  ('00000000-0000-0000-0000-00000000aa27', '00000000-0000-0000-0000-0000000000c1', 'board', 'RLS search note A', '?tab=hub&section=board'),
+  ('00000000-0000-0000-0000-00000000bb27', '00000000-0000-0000-0000-0000000000c2', 'board', 'RLS search note B', null);
+update public.brain_snapshot set data = data
+  || jsonb_build_object('decisions', coalesce(case when jsonb_typeof(data->'decisions') = 'array' then data->'decisions' end, '[]')
+       || '[{"key":"rls-search","rank":1,"text":"RLS search decision","dollars":777,"options":[],"answer_in_chat":false}]'::jsonb)
+ where id = 1;
+create temp table _search (who text, grp text, ref text, title text, sub text, tab text, section text, shoot_id uuid, person_id uuid) on commit drop;
+grant all on _search to authenticated;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Crew A
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('zedprivate', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('headshots', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('reel', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('Test Crew', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('Private Person', 20);
+insert into _search select 'crew', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('Secret', 20);
+do $$
+begin
+  if exists (select 1 from _search where who = 'crew' and grp in ('quotes', 'booking', 'office')) then
+    raise exception 'FAIL: crew search returns quotes, booking intake or office rows'; end if;
+  if exists (select 1 from _search where who = 'crew'
+              and concat_ws(' ', title, sub) ~* '(zedprivate|private person|secret st|rls quote lead|rls intake client|rls search decision|rls search note b)') then
+    raise exception 'FAIL: crew search leaks a private client name, place or someone else''s row'; end if;
+  if exists (select 1 from _search where who = 'crew' and grp = 'people' and concat_ws(' ', title, sub) ~ '(25|30)') then
+    raise exception 'FAIL: crew search shows pay on a team card'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'shoots' and shoot_id = '00000000-0000-0000-0000-0000000005b7' and title = 'Headshots') then
+    raise exception 'FAIL: crew search misses a private shoot by its public title'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'jobs' and shoot_id = '00000000-0000-0000-0000-0000000005b7') then
+    raise exception 'FAIL: crew search misses an open job'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'edits' and ref = '00000000-0000-0000-0000-0000000ed027' and tab = 'edits') then
+    raise exception 'FAIL: crew search misses their own edit'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'resources' and ref = '00000000-0000-0000-0000-00000000e501') then
+    raise exception 'FAIL: crew search misses a resource'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'inbox' and ref = '00000000-0000-0000-0000-00000000aa27'
+                  and tab = 'hub' and section = 'board') then
+    raise exception 'FAIL: crew search misses their own notification or its link'; end if;
+  if not exists (select 1 from _search where who = 'crew' and grp = 'people' and person_id = '00000000-0000-0000-0000-0000000000c2') then
+    raise exception 'FAIL: crew search misses a teammate''s card'; end if;
+  if exists (select 1 from _search where who = 'crew' and grp = 'edits' and ref <> '00000000-0000-0000-0000-0000000ed027'
+              and title = 'B edit') then
+    raise exception 'FAIL: crew search returns someone else''s edit'; end if;
+  if exists (select 1 from public.search_all('a', 8)) then raise exception 'FAIL: one-letter search returns rows'; end if;
+end $$;
+
+-- Partner, money off: booking intake yes, quotes and office no.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+insert into _search select 'partner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS', 20);
+insert into _search select 'partner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS quote', 20);
+do $$
+begin
+  if exists (select 1 from _search where who = 'partner' and grp in ('quotes', 'office')) then
+    raise exception 'FAIL: partner without partner_money gets quotes (or office) in search'; end if;
+  if not exists (select 1 from _search where who = 'partner' and grp = 'booking' and ref = 'rls-test-intake') then
+    raise exception 'FAIL: partner search misses booking intake'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+insert into _search select 'partner$', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS quote', 20);
+do $$
+begin
+  if not exists (select 1 from _search where who = 'partner$' and grp = 'quotes' and ref = '00000000-0000-0000-0000-00000000a024') then
+    raise exception 'FAIL: partner with partner_money cannot find a quote'; end if;
+  if exists (select 1 from _search where who = 'partner$' and concat_ws(' ', title, sub) ~ '995') then
+    raise exception 'FAIL: search returns a quote price'; end if;
+end $$;
+
+-- Owner: everything, with real titles, still no prices or decision dollars.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+insert into _search select 'owner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS search decision', 20);
+insert into _search select 'owner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('zedprivate', 20);
+insert into _search select 'owner', grp, ref, title, sub, tab, section, shoot_id, person_id from public.search_all('RLS quote lead', 20);
+do $$
+begin
+  if not exists (select 1 from _search where who = 'owner' and grp = 'office' and ref = 'decision:rls-search' and section = 'decisions') then
+    raise exception 'FAIL: owner search misses an office decision'; end if;
+  if not exists (select 1 from _search where who = 'owner' and grp = 'shoots' and title = 'Zedprivate – headshots') then
+    raise exception 'FAIL: owner search misses a shoot by its real title'; end if;
+  if not exists (select 1 from _search where who = 'owner' and grp = 'quotes') then
+    raise exception 'FAIL: owner search misses a quote'; end if;
+  if exists (select 1 from _search where who = 'owner' and concat_ws(' ', title, sub) ~ '(995|777)') then
+    raise exception 'FAIL: search returns a price or decision dollars'; end if;
+end $$;
+
+-- No linked person (service role) gets nothing; anon can't call it.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if exists (select 1 from public.search_all('RLS', 20)) then raise exception 'FAIL: search_all returns rows with no signed-in person'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.search_all('RLS', 8);
+    raise exception 'FAIL: anon can call search_all';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 29. Schedule lanes (0029): schedule_lanes() is owner/partner only, real titles (crew can't call it),
+-- flags the same person on two overlapping timed shoots, and returns no money column.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, place, status, est_hours, crew_ids) values
+  ('00000000-0000-0000-0000-0000000029a1', '00000000-0000-0000-0000-00000000c12e', 'Lanesecret – event photos', 'Photo',
+   public.central_today() + 9, '2 PM', '5 PM', 'Frisco', 'scheduled', 3, '{}'),
+  ('00000000-0000-0000-0000-0000000029a2', '00000000-0000-0000-0000-00000000c11e', 'RLS lanes overlap', 'Video',
+   public.central_today() + 9, '4 PM', null, 'Plano', 'tentative', 2, '{00000000-0000-0000-0000-0000000000c2}'),
+  ('00000000-0000-0000-0000-0000000029a3', '00000000-0000-0000-0000-00000000c11e', 'RLS lanes nobody', 'Video',
+   public.central_today() + 9, 'morning', null, 'Plano', 'scheduled', 1, '{}');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000029f1', '00000000-0000-0000-0000-0000000029ab', '00000000-0000-0000-0000-0000000029a1',
+   '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Lanesecret – event photos', 'Photo', public.central_today() + 9, 'grabbed',
+   '00000000-0000-0000-0000-0000000000c2', 3);
+do $$
+begin
+  if exists (select 1 from pg_proc where proname = 'schedule_lanes'
+              and array_to_string(proargnames, ',') ~* '(price|rate|pay|amount|dollar)') then
+    raise exception 'FAIL: schedule_lanes returns a money column'; end if;
+end $$;
+set local role authenticated;
+
+-- Crew A: nothing.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 30)) then
+    raise exception 'FAIL: crew can read schedule_lanes'; end if;
+end $$;
+
+-- Partner: every lane, real titles, the clash flagged, an untimed shoot never clashes.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 13)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a2' and person_id = '00000000-0000-0000-0000-0000000000c2' and clash) then
+    raise exception 'FAIL: schedule_lanes misses a quoted shoot''s pencilled crew or its clash'; end if;
+  if not exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 13)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a1' and clash and title = 'Lanesecret – event photos') then
+    raise exception 'FAIL: partner schedule_lanes misses the real title or the clash'; end if;
+  if not exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 13)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a3' and person_id is null and not clash and not timed) then
+    raise exception 'FAIL: schedule_lanes misses a shoot with no crew'; end if;
+end $$;
+
+-- Owner: same rows, real titles.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.schedule_lanes(public.central_today() + 9, public.central_today() + 9)
+                  where shoot_id = '00000000-0000-0000-0000-0000000029a1' and title = 'Lanesecret – event photos') then
+    raise exception 'FAIL: owner schedule_lanes misses the real title'; end if;
+  if (select count(*) from public.schedule_lanes(public.central_today() + 9, public.central_today() + 9)
+       where shoot_id in ('00000000-0000-0000-0000-0000000029a1', '00000000-0000-0000-0000-0000000029a2', '00000000-0000-0000-0000-0000000029a3')) <> 3 then
+    raise exception 'FAIL: owner schedule_lanes misses rows'; end if;
+end $$;
+
+-- No linked person gets nothing; anon can't call it.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if exists (select 1 from public.schedule_lanes(public.central_today(), public.central_today() + 30)) then
+    raise exception 'FAIL: schedule_lanes returns rows with no signed-in person'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform 1 from public.schedule_lanes(current_date, current_date);
+    raise exception 'FAIL: anon can call schedule_lanes';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 28. Edit board and gear checkout (0028). Test rows by fixed id.
+-- Crew A holds shoot 5a28 and its edit part (ed28a, private client). B has ed28b; Zuhayr has
+-- ed28o (In review). Gear: lens (g28a), mic (g28b).
+reset role;
+-- rls_expect(sql, code): the statement must fail with an error naming code.
+create or replace function pg_temp.rls_expect(q text, code text) returns void language plpgsql as $f$
+begin
+  begin
+    execute q;
+  exception when others then
+    if sqlerrm like '%' || code || '%' then return; end if;
+    raise exception 'FAIL: % gave "%" instead of %', q, sqlerrm, code;
+  end;
+  raise exception 'FAIL: % should fail with %', q, code;
+end $f$;
+grant execute on function pg_temp.rls_expect(text, text) to authenticated, anon, service_role;
+insert into public.shoots (id, client_id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-00000000c12e', 'Smith – headshots (Thumbtack)', 'Photo', public.central_today() + 1, 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, due, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f28a', '00000000-0000-0000-0000-00000000aa28', '00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Smith – headshots (Thumbtack)', 'Photo', public.central_today() + 1, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f28e', '00000000-0000-0000-0000-00000000aa28', '00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-00000000c12e', 'edit', 'Smith – headshots (Thumbtack) – edit', 'Photo editing', null, public.central_today() + 3, 'grabbed', '00000000-0000-0000-0000-0000000000c1');
+insert into public.edits (id, ticket_id, person_id, project, client_name, due, status) values
+  ('00000000-0000-0000-0000-0000000ed28a', '00000000-0000-0000-0000-00000000f28e', '00000000-0000-0000-0000-0000000000c1', 'Smith – headshots (Thumbtack) – edit', 'Private Person', public.central_today() + 3, 'Not started'),
+  ('00000000-0000-0000-0000-0000000ed28b', null, '00000000-0000-0000-0000-0000000000c2', 'RLS B board edit', 'RLS Test Client', public.central_today() - 1, 'In progress'),
+  ('00000000-0000-0000-0000-0000000ed28f', null, '00000000-0000-0000-0000-0000000000a1', 'RLS Zuhayr edit', 'RLS Test Client', null, 'In review');
+insert into public.edit_reviews (id, edit_id, by_id, decision, link) values
+  ('00000000-0000-0000-0000-0000000e1028', '00000000-0000-0000-0000-0000000ed28f', '00000000-0000-0000-0000-0000000000a1', 'sent', 'https://drive.google.com/file/d/x');
+insert into public.gear (id, name) values
+  ('00000000-0000-0000-0000-000000009a28', 'RLS lens'),
+  ('00000000-0000-0000-0000-000000009b28', 'RLS mic');
+
+-- 28a. Crew A: own edit only, public title, can't skip review, moves it forward with a good link.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare b record;
+begin
+  if exists (select 1 from public.edit_board(30) where id in ('00000000-0000-0000-0000-0000000ed28b', '00000000-0000-0000-0000-0000000ed28f')) then
+    raise exception 'FAIL: crew sees other people''s edits on the board'; end if;
+  select * into b from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28a';
+  if b.id is null then raise exception 'FAIL: crew misses their own edit on the board'; end if;
+  if b.title ~* 'smith|thumbtack' or b.client is not null then
+    raise exception 'FAIL: board shows crew a private client (title %, client %)', b.title, b.client; end if;
+  perform pg_temp.rls_expect($q$update public.edits set status = 'Delivered' where id = '00000000-0000-0000-0000-0000000ed28a'$q$, 'REVIEW_ONLY');
+  perform pg_temp.rls_expect($q$update public.edits set revisions = 5 where id = '00000000-0000-0000-0000-0000000ed28a'$q$, 'REVIEW_ONLY');
+  perform pg_temp.rls_expect($q$update public.edits set status = 'In review' where id = '00000000-0000-0000-0000-0000000ed28a'$q$, 'REVIEW_LINK');
+  perform pg_temp.rls_expect($q$insert into public.edits (person_id, project, status) values ('00000000-0000-0000-0000-0000000000c1', 'Sneaky', 'Delivered')$q$, 'REVIEW_ONLY');
+  perform pg_temp.rls_expect($q$select public.edit_start('00000000-0000-0000-0000-0000000ed28b')$q$, 'NOT_YOURS');
+  perform public.edit_start('00000000-0000-0000-0000-0000000ed28a');
+  if (select status from public.edits where id = '00000000-0000-0000-0000-0000000ed28a') <> 'In progress' then
+    raise exception 'FAIL: Start did not move the edit to In progress'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'http://app.frame.io/x')$q$, 'BAD_LINK');
+  perform pg_temp.rls_expect($q$select public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'https://evil.example/frame.io')$q$, 'BAD_LINK');
+  perform public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'https://app.frame.io/reviews/rls');
+  if (select status from public.edits where id = '00000000-0000-0000-0000-0000000ed28a') <> 'In review' then
+    raise exception 'FAIL: Send for review did not move the edit to In review'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'https://mega.nz/folder/x')$q$, 'NOT_LEAD');
+  if (select count(*) from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed28a') <> 1 then
+    raise exception 'FAIL: crew cannot read their own edit''s reviews'; end if;
+  if exists (select 1 from public.edit_reviews where edit_id <> '00000000-0000-0000-0000-0000000ed28a') then
+    raise exception 'FAIL: crew reads other edits'' reviews'; end if;
+  begin
+    insert into public.edit_reviews (edit_id, by_id, decision) values ('00000000-0000-0000-0000-0000000ed28a', '00000000-0000-0000-0000-0000000000c1', 'approved');
+    raise exception 'FAIL: crew wrote a review row';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 28b. Partner: reviews crew edits (not Zuhayr's), a note is needed to ask for changes.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28f') then
+    raise exception 'FAIL: partner sees Zuhayr''s edit on the board'; end if;
+  if not exists (select 1 from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28a' and title ~ 'Smith' and client = 'Private Person') then
+    raise exception 'FAIL: partner board misses the real title'; end if;
+  if exists (select 1 from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed28f') then
+    raise exception 'FAIL: partner reads reviews of Zuhayr''s edit'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28f', 'approved', null, 'https://mega.nz/folder/x')$q$, 'NOT_LEAD');
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'changes', '  ')$q$, 'NOTE_NEEDED');
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'changes', 'Trim the intro');
+  if not exists (select 1 from public.edits where id = '00000000-0000-0000-0000-0000000ed28a'
+                  and status = 'In progress' and revisions = 1 and changes_requested) then
+    raise exception 'FAIL: Request changes did not add a revision and send it back'; end if;
+end $$;
+
+-- 28c. Crew A is told, sends it again; Zuhayr approves with a delivery link, the ticket closes.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.notifications where kind = 'edit' and ref = 'edit:00000000-0000-0000-0000-0000000ed28a'
+                  and title like 'Changes requested%' and body like '%Trim the intro%') then
+    raise exception 'FAIL: the editor was not told about requested changes'; end if;
+  if (select last_note from public.edit_board(30) where id = '00000000-0000-0000-0000-0000000ed28a') is distinct from 'Trim the intro' then
+    raise exception 'FAIL: board misses the change note'; end if;
+  perform public.edit_send_for_review('00000000-0000-0000-0000-0000000ed28a', 'https://drive.google.com/file/d/rls2');
+  if (select changes_requested from public.edits where id = '00000000-0000-0000-0000-0000000ed28a') then
+    raise exception 'FAIL: sending again did not clear Changes requested'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.notifications where kind = 'edit' and ref = 'review:00000000-0000-0000-0000-0000000ed28a') then
+    raise exception 'FAIL: Zuhayr was not told an edit is ready for review'; end if;
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, null)$q$, 'BAD_LINK');
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed28a', 'approved', null, 'https://mega.nz/folder/rls');
+  if not exists (select 1 from public.edits where id = '00000000-0000-0000-0000-0000000ed28a' and status = 'Delivered' and mega_link = 'https://mega.nz/folder/rls') then
+    raise exception 'FAIL: Approve did not deliver the edit with its link'; end if;
+  if (select status from public.tickets where id = '00000000-0000-0000-0000-00000000f28e') <> 'done' then
+    raise exception 'FAIL: Approve did not close the edit ticket'; end if;
+  if (select count(*) from public.edit_reviews where edit_id = '00000000-0000-0000-0000-0000000ed28a') <> 4 then
+    raise exception 'FAIL: review history should have 4 rows'; end if;
+end $$;
+
+-- 28d. Gear, crew A: checks out available gear only for a shoot they hold, for themselves.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.gear_shoots() where id = '00000000-0000-0000-0000-000000005a28' and title !~* 'smith') then
+    raise exception 'FAIL: gear_shoots misses my shoot (or shows the private title)'; end if;
+  if exists (select 1 from public.gear_shoots() where id = '00000000-0000-0000-0000-0000000005a1') then
+    raise exception 'FAIL: gear_shoots lists a shoot crew A does not hold'; end if;
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-0000000005a1')$q$, 'NOT_YOUR_SHOOT');
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, null)$q$, 'NOT_YOUR_SHOOT');
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-000000005a28', '00000000-0000-0000-0000-0000000000c2')$q$, 'NOT_YOURS');
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() - 1, '00000000-0000-0000-0000-000000005a28')$q$, 'BAD_DATE');
+  perform public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-000000005a28');
+  if (select holder_id from public.gear where id = '00000000-0000-0000-0000-000000009a28') is distinct from '00000000-0000-0000-0000-0000000000c1' then
+    raise exception 'FAIL: checkout did not set the holder'; end if;
+  perform pg_temp.rls_expect($q$select public.gear_check_out('00000000-0000-0000-0000-000000009a28', public.central_today() + 2, '00000000-0000-0000-0000-000000005a28')$q$, 'GEAR_OUT');
+  if not exists (select 1 from public.gear_desk() where id = '00000000-0000-0000-0000-000000009a28' and holder = 'Test' and not overdue and shoot_title !~* 'smith') then
+    raise exception 'FAIL: gear_desk does not show who has the lens'; end if;
+  begin
+    insert into public.gear_checkouts (gear_id, person_id, due_back) values ('00000000-0000-0000-0000-000000009b28', '00000000-0000-0000-0000-0000000000c1', current_date);
+    raise exception 'FAIL: crew wrote a checkout row directly';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.gear (name) values ('crew gear 0028');
+    raise exception 'FAIL: crew added gear';
+  exception when insufficient_privilege then null;
+  end;
+  perform pg_temp.rls_expect($q$select public.gear_overdue_alerts()$q$, 'permission denied');
+end $$;
+
+-- 28e. Partner: adds gear, checks the mic out to B (no shoot needed), reads every checkout.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  insert into public.gear (name) values ('RLS partner light');
+  perform public.gear_check_out('00000000-0000-0000-0000-000000009b28', public.central_today(), null, '00000000-0000-0000-0000-0000000000c2');
+  if (select count(*) from public.gear_checkouts where gear_id in ('00000000-0000-0000-0000-000000009a28', '00000000-0000-0000-0000-000000009b28')) <> 2 then
+    raise exception 'FAIL: partner cannot read every checkout'; end if;
+end $$;
+reset role;
+update public.gear_checkouts set due_back = public.central_today() - 2 where gear_id = '00000000-0000-0000-0000-000000009b28';
+
+-- 28f. Crew A: not B's checkout, returns their own with a condition note.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare b uuid;
+begin
+  if exists (select 1 from public.gear_checkouts where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew reads other people''s checkouts'; end if;
+  if not exists (select 1 from public.gear_desk() where id = '00000000-0000-0000-0000-000000009b28' and overdue) then
+    raise exception 'FAIL: gear_desk does not flag overdue gear'; end if;
+  select checkout_id into b from public.gear_desk() where id = '00000000-0000-0000-0000-000000009b28';
+  perform pg_temp.rls_expect(format('select public.gear_check_in(%L)', b), 'NOT_YOURS');
+  select checkout_id into b from public.gear_desk() where id = '00000000-0000-0000-0000-000000009a28';
+  perform public.gear_check_in(b, 'Scratch on the hood');
+  if not exists (select 1 from public.gear_desk() where id = '00000000-0000-0000-0000-000000009a28'
+                  and checkout_id is null and holder_id is null and last_condition = 'Scratch on the hood') then
+    raise exception 'FAIL: check-in did not free the lens with its condition'; end if;
+  perform pg_temp.rls_expect(format('select public.gear_check_in(%L)', b), 'NOT_OUT');
+end $$;
+
+-- 28g. The sync tells Zuhayr once per item per day.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if public.gear_overdue_alerts() < 1 then raise exception 'FAIL: overdue gear not alerted'; end if;
+  perform public.gear_overdue_alerts();
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'gear'
+       and ref like 'gear:%' and title = 'Gear overdue: RLS mic') <> 1 then
+    raise exception 'FAIL: overdue gear should alert Zuhayr exactly once a day'; end if;
+  if exists (select 1 from public.notifications where person_id in ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c2') and kind = 'gear') then
+    raise exception 'FAIL: overdue alert went to someone other than Zuhayr'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select * from public.gear_desk()', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.edit_board(30)', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.gear_checkouts', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.edit_reviews', 'permission denied');
+end $$;
+
+-- 30. Home (0030): home_dashboard() returns one jsonb for the caller only. Crew get no one
+-- else's pay, no client prices, no private client names, no quotes/office/booking intake;
+-- partner without partner_money gets no $; anon can't call it; home_layout is own-row only.
+reset role;
+create temp table _home (who text, j jsonb) on commit drop;
+grant all on _home to authenticated;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Clash: crew A holds a 10 AM–12 PM shoot today; an open 11 AM job the same day overlaps it.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, status) values
+  ('00000000-0000-0000-0000-0000000030a1', '00000000-0000-0000-0000-00000000c11e', 'RLS home held', 'Video', public.central_today(), '10 AM', '12 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-0000000030a2', '00000000-0000-0000-0000-00000000c11e', 'RLS home open clash', 'Video', public.central_today(), '11 AM', null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000000030a3', '00000000-0000-0000-0000-00000000c11e', 'RLS home open later', 'Video', public.central_today(), '3 PM', null, 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, start_time, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000030f1', '00000000-0000-0000-0000-0000000030b1', '00000000-0000-0000-0000-0000000030a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS home held', public.central_today(), '10 AM', 'grabbed', '00000000-0000-0000-0000-0000000000c1', 2),
+  ('00000000-0000-0000-0000-0000000030f2', '00000000-0000-0000-0000-0000000030b2', '00000000-0000-0000-0000-0000000030a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS home open clash', public.central_today(), '11 AM', 'open', null, 2),
+  ('00000000-0000-0000-0000-0000000030f3', '00000000-0000-0000-0000-0000000030b3', '00000000-0000-0000-0000-0000000030a3', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS home open later', public.central_today(), '3 PM', 'open', null, 2);
+set local role authenticated;
+
+-- Crew A
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+insert into _home select 'crew', public.home_dashboard();
+do $$
+declare j jsonb := (select j from _home where who = 'crew');
+begin
+  if not exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
+                  where x->>'ticket_id' = '00000000-0000-0000-0000-0000000030f2' and x->>'clash' = 'RLS home held') then
+    raise exception 'FAIL: crew Home job that overlaps their own shoot has no clash'; end if;
+  if exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
+              where x->>'ticket_id' = '00000000-0000-0000-0000-0000000030f3' and x->>'clash' is not null) then
+    raise exception 'FAIL: crew Home job that does not overlap shows a clash'; end if;
+end $$;
+do $$
+declare j jsonb := (select j from _home where who = 'crew');
+begin
+  if j is null or j->>'role' <> 'crew' then raise exception 'FAIL: crew Home is empty'; end if;
+  if j ?| array['needs', 'nums', 'decisions', 'intake', 'sync', 'crewnow', 'creative', 'load', 'sched', 'days'] then
+    raise exception 'FAIL: crew Home has owner/partner cards (needs, numbers, decisions, intake, sync ...)'; end if;
+  -- 995 (quote price) and 777 (decision dollars) as whole numbers only: random uuids and
+  -- microsecond timestamps in the payload can contain those digits (flaky before).
+  if j::text ~* '(zedprivate|private person|secret st|1 home st|smith proposal|rls intake client|rls search decision|rls quote lead|rls search note b|b edit|\m995\M|\m777\M|\$500)' then
+    raise exception 'FAIL: crew Home leaks a private client, someone else''s row, a price or decision dollars'; end if;
+  if (j->'week'->>'est_pay')::numeric is distinct from
+     (select round(coalesce(sum(est_pay), 0), 2) from public.my_week((j->'week'->>'start')::date)) then
+    raise exception 'FAIL: crew Home week pay is not the caller''s own my_week()'; end if;
+  if not exists (select 1 from jsonb_array_elements(j->'jobs'->'list') x
+                  where x->>'shoot_id' = '00000000-0000-0000-0000-0000000005b7' and x->>'title' = 'Headshots' and x->>'place' is null)
+     and (j->'jobs'->>'n')::int <= 4 then
+    raise exception 'FAIL: crew Home jobs miss a private job by its public title (or show its place)'; end if;
+  if (j->'inbox'->>'unread')::int <> (select count(*) from public.notifications where person_id = public.my_person_id() and read_at is null) then
+    raise exception 'FAIL: crew Home inbox count is not their own'; end if;
+  if octet_length(j::text) > 16000 then raise exception 'FAIL: crew Home payload over 16 KB (%)', octet_length(j::text); end if;
+  raise notice 'home payload crew: % bytes', octet_length(j::text);
+end $$;
+
+-- Layout: own row only, cleaned, read back through home_dashboard().
+select public.set_home_layout('{"order":["week","next","BAD KEY","edits"],"hidden":["posts"],"extra":"x"}');
+do $$
+declare l jsonb := public.home_dashboard()->'layout';
+begin
+  if l->'order' <> '["week","next","edits"]'::jsonb or l->'hidden' <> '["posts"]'::jsonb or l ? 'extra' then
+    raise exception 'FAIL: set_home_layout did not save a clean layout (%)', l; end if;
+  update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c2';
+  if exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c2' and home_layout is not null) then
+    raise exception 'FAIL: crew changed someone else''s Home layout'; end if;
+  begin
+    perform public.set_home_layout('[1,2]');
+    raise exception 'FAIL: set_home_layout took a non-object';
+  exception when raise_exception then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+end $$;
+
+-- Partner, money off: creative, load, schedule, intake; no $ and no owner cards.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+insert into _home select 'partner', public.home_dashboard();
+do $$
+declare j jsonb := (select j from _home where who = 'partner');
+begin
+  if not (j ?& array['creative', 'load', 'sched', 'intake', 'week']) then raise exception 'FAIL: partner Home misses its cards'; end if;
+  if j ?| array['needs', 'nums', 'decisions', 'sync', 'crewnow'] then raise exception 'FAIL: partner Home has owner-only cards'; end if;
+  if (j->>'pay')::boolean or j->'week'->>'est_pay' is not null then raise exception 'FAIL: partner without partner_money gets $ on Home'; end if;
+  if j::text ~* '(\$500|rls-intake@|\m995\M|\m777\M)' then raise exception 'FAIL: partner Home has a budget, contact, price or decision dollars'; end if;
+  if not exists (select 1 from jsonb_array_elements(j->'intake'->'list') x where x->>'id' = 'rls-test-intake') then
+    raise exception 'FAIL: partner Home misses booking intake'; end if;
+  update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c1';
+  if exists (select 1 from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c1' and home_layout->'order' = '["x"]') then
+    raise exception 'FAIL: partner changed crew''s Home layout'; end if;
+  raise notice 'home payload partner: % bytes', octet_length(j::text);
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.home_dashboard()->'week'->>'est_pay' is null then raise exception 'FAIL: partner with partner_money gets no week pay'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Owner: the Command cards; can't change someone else's layout either.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+insert into _home select 'owner', public.home_dashboard();
+do $$
+declare j jsonb := (select j from _home where who = 'owner');
+begin
+  if not (j ?& array['needs', 'nums', 'days', 'decisions', 'intake', 'crewnow', 'sync']) then raise exception 'FAIL: owner Home misses Command cards'; end if;
+  if j ? 'jobs' or j ? 'week' then raise exception 'FAIL: owner Home has crew cards'; end if;
+  if j->'nums'->>'owed' is null then raise exception 'FAIL: owner Home has no pay owed'; end if;
+  if j::text ~* '(\$500|rls-intake@)' then raise exception 'FAIL: owner Home carries intake budgets or contacts (Booking intake has them)'; end if;
+  begin
+    update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c2';
+    raise exception 'FAIL: owner changed crew''s Home layout';
+  exception when insufficient_privilege then null;
+  end;
+  raise notice 'home payload owner: % bytes', octet_length(j::text);
+end $$;
+
+-- No linked person gets null; anon can't call either function.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if public.home_dashboard() is not null then raise exception 'FAIL: home_dashboard returns data with no signed-in person'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  begin
+    perform public.home_dashboard();
+    raise exception 'FAIL: anon can call home_dashboard';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.set_home_layout('{}');
+    raise exception 'FAIL: anon can call set_home_layout';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 31. Field polish (0031): Got it on the call time, parking note, offline-safe clock and
+-- check-in, the "Still clocked in?" nudge and the 8 PM not-confirmed alert. Test rows by fixed id.
+-- Shoot 5a31 is tomorrow (A and B on it, call 1:30 PM). Shoot 5a3c ended an hour ago (A on it).
+reset role;
+update public.time_clock set ended_at = greatest(started_at, now())
+ where person_id = '00000000-0000-0000-0000-0000000000c1' and ended_at is null;
+insert into public.shoots (id, client_id, title, kind, day, start_time, call_time, status) values
+  ('00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-00000000c11e', 'RLS call sheet shoot', 'Video', public.central_today() + 1, '2 PM', '1:30 PM', 'scheduled');
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, status) values
+  ('00000000-0000-0000-0000-000000005a3c', '00000000-0000-0000-0000-00000000c11e', 'RLS ended shoot', 'Video',
+   ((now() - interval '1 hour') at time zone 'America/Chicago')::date,
+   to_char((now() - interval '3 hours') at time zone 'America/Chicago', 'FMHH12:MI AM'),
+   to_char((now() - interval '1 hour') at time zone 'America/Chicago', 'FMHH12:MI AM'), 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f31a', '00000000-0000-0000-0000-00000000aa31', '00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS call sheet shoot', 'Video', public.central_today() + 1, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f31b', '00000000-0000-0000-0000-00000000aa31', '00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS call sheet shoot', 'Video', public.central_today() + 1, 'grabbed', '00000000-0000-0000-0000-0000000000c2'),
+  ('00000000-0000-0000-0000-00000000f31c', '00000000-0000-0000-0000-00000000aa3c', '00000000-0000-0000-0000-000000005a3c', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS ended shoot', 'Video', null, 'grabbed', '00000000-0000-0000-0000-0000000000c1');
+
+-- 31a. Owner sets parking. Crew B confirms the call time.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+select public.set_shoot_parking('00000000-0000-0000-0000-000000005a31', 'Garage on 2nd St, level 3');
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+select public.shoot_confirm('00000000-0000-0000-0000-000000005a31');
+
+-- 31b. Crew A: own confirm only, can't write rows or parking, Got it is safe to send twice.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare x jsonb;
+begin
+  if exists (select 1 from public.shoot_confirms where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew reads other people''s confirms'; end if;
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if not (x->>'must_confirm')::boolean or x->>'confirmed_at' is not null then
+    raise exception 'FAIL: crew A should be asked for Got it (%)', x; end if;
+  if x->'confirms' <> '[]'::jsonb then raise exception 'FAIL: crew sees who confirmed'; end if;
+  if x->>'parking' is distinct from 'Garage on 2nd St, level 3' then raise exception 'FAIL: crew on the shoot misses the parking note'; end if;
+  if public.shoot_extras('00000000-0000-0000-0000-0000000005a1') is not null then
+    raise exception 'FAIL: shoot_extras opens a shoot crew A is not on'; end if;
+  begin
+    insert into public.shoot_confirms (shoot_id, person_id, call_time_seen) values ('00000000-0000-0000-0000-000000005a31', '00000000-0000-0000-0000-0000000000c2', 'x');
+    raise exception 'FAIL: crew wrote a confirm row directly';
+  exception when insufficient_privilege then null;
+  end;
+  perform pg_temp.rls_expect($q$select public.set_shoot_parking('00000000-0000-0000-0000-000000005a31', 'Street')$q$, 'NOT_ALLOWED');
+  update public.shoots set parking = 'Street' where id = '00000000-0000-0000-0000-000000005a31';
+  perform pg_temp.rls_expect($q$select public.shoot_confirm('00000000-0000-0000-0000-0000000005a1')$q$, 'NOT_YOURS');
+  perform public.shoot_confirm('00000000-0000-0000-0000-000000005a31');
+  perform public.shoot_confirm('00000000-0000-0000-0000-000000005a31');
+  if (select count(*) from public.shoot_confirms where shoot_id = '00000000-0000-0000-0000-000000005a31') <> 1 then
+    raise exception 'FAIL: Got it twice should leave one row'; end if;
+  if public.shoot_extras('00000000-0000-0000-0000-000000005a31')->>'confirmed_at' is null then
+    raise exception 'FAIL: Got it did not confirm'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select parking from public.shoots where id = '00000000-0000-0000-0000-000000005a31') <> 'Garage on 2nd St, level 3' then
+    raise exception 'FAIL: crew changed the parking note'; end if;
+end $$;
+
+-- 31c. Partner reads all confirms; changing the call time resets them.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare x jsonb;
+begin
+  if (select count(*) from public.shoot_confirms where shoot_id = '00000000-0000-0000-0000-000000005a31') <> 2 then
+    raise exception 'FAIL: partner cannot read every confirm'; end if;
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if (select count(*) from jsonb_array_elements(x->'confirms') e where (e->>'ok')::boolean) <> 2 then
+    raise exception 'FAIL: partner should see 2 confirmed (%)', x->'confirms'; end if;
+  perform public.set_shoot_info('00000000-0000-0000-0000-000000005a31', '1 PM', null);
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if exists (select 1 from jsonb_array_elements(x->'confirms') e where (e->>'ok')::boolean) then
+    raise exception 'FAIL: a call time change did not reset the confirms'; end if;
+  perform public.set_shoot_parking('00000000-0000-0000-0000-000000005a31', '  ');
+  if (select parking from public.shoots where id = '00000000-0000-0000-0000-000000005a31') is not null then
+    raise exception 'FAIL: partner could not clear the parking note'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.shoot_confirms where shoot_id = '00000000-0000-0000-0000-000000005a31') <> 2 then
+    raise exception 'FAIL: owner cannot read every confirm'; end if;
+end $$;
+
+-- 31d. Crew A: asked again after the change; an old offline Got it stays stale. Offline replay
+-- of clock in/out and check-in is safe to send twice and keeps the tapped time.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare x jsonb; c uuid; h1 uuid; h2 uuid; t1 timestamptz; t2 timestamptz;
+begin
+  x := public.shoot_extras('00000000-0000-0000-0000-000000005a31');
+  if x->>'confirmed_at' is not null or not (x->>'call_changed')::boolean then
+    raise exception 'FAIL: crew A not asked again after the call time changed (%)', x; end if;
+  perform public.shoot_confirm('00000000-0000-0000-0000-000000005a31', public.call_key(public.central_today() + 1, '1:30 PM', '2 PM'), now() - interval '1 hour');
+  if public.shoot_extras('00000000-0000-0000-0000-000000005a31')->>'confirmed_at' is not null then
+    raise exception 'FAIL: an offline Got it for the old call time counted'; end if;
+
+  c := public.clock_in_at('00000000-0000-0000-0000-0000000031c1', now() - interval '2 hours');
+  if c <> '00000000-0000-0000-0000-0000000031c1' or public.clock_in_at('00000000-0000-0000-0000-0000000031c1', now()) <> c then
+    raise exception 'FAIL: clock_in_at twice should return the same clock'; end if;
+  if (select count(*) from public.time_clock where person_id = public.my_person_id() and ended_at is null) <> 1 then
+    raise exception 'FAIL: clock_in_at twice made two clocks'; end if;
+  if (select started_at from public.time_clock where id = c) <> now() - interval '2 hours' then
+    raise exception 'FAIL: clock_in_at did not keep the tapped time'; end if;
+  perform pg_temp.rls_expect($q$select public.clock_in_at('00000000-0000-0000-0000-0000000031c9', now())$q$, 'ALREADY_CLOCKED_IN');
+  h1 := public.clock_out_at('00000000-0000-0000-0000-0000000031d1', now() - interval '1 hour');
+  h2 := public.clock_out_at('00000000-0000-0000-0000-0000000031d1', now());
+  if h1 is null or h1 <> h2 then raise exception 'FAIL: clock_out_at twice should return the same hours row'; end if;
+  if not exists (select 1 from public.hours where id = h1 and hours = 1 and note like '%sent offline%') then
+    raise exception 'FAIL: offline clock out should log 1h marked sent offline'; end if;
+  if (select count(*) from public.hours where person_id = public.my_person_id() and id = h1) <> 1 then
+    raise exception 'FAIL: clock_out_at twice logged twice'; end if;
+  -- A future time is clamped to now; a time days ago to 24 hours back.
+  c := public.clock_in_at('00000000-0000-0000-0000-0000000031c2', now() - interval '5 days');
+  if (select started_at from public.time_clock where id = c) <> now() - interval '24 hours' then
+    raise exception 'FAIL: clock_in_at did not clamp an old time'; end if;
+  perform public.clock_cancel();
+  -- Check-in on the ended shoot (today), sent twice: the first time wins.
+  if ((now() - interval '1 hour') at time zone 'America/Chicago')::date = public.central_today() then
+    t1 := public.check_in_at('00000000-0000-0000-0000-000000005a3c', now() - interval '3 hours');
+    t2 := public.check_in_at('00000000-0000-0000-0000-000000005a3c', now());
+    if t1 <> t2 or t1 <> now() - interval '3 hours' then raise exception 'FAIL: check_in_at twice changed the time'; end if;
+  end if;
+  perform pg_temp.rls_expect($q$select public.check_in_at('00000000-0000-0000-0000-000000005a31', now())$q$, 'NOT_TODAY');
+  -- Still clocked in from before the shoot ended: the nudge below finds this clock.
+  perform public.clock_in_at('00000000-0000-0000-0000-0000000031c3', now() - interval '150 minutes');
+  if exists (select 1 from public.field_alerts) then raise exception 'FAIL: crew reads field_alerts'; end if;
+  perform pg_temp.rls_expect('select public.clock_nudges()', 'permission denied');
+  perform pg_temp.rls_expect('select public.confirm_alerts()', 'permission denied');
+end $$;
+
+-- 31e. The sync: "Still clocked in?" once per clock; 8 PM alert to Zuhayr once per shoot per day.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare eight timestamptz := (public.central_today() + time '20:05') at time zone 'America/Chicago';
+begin
+  perform public.clock_nudges();
+  perform public.clock_nudges();
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1' and kind = 'clock'
+       and ref = 'clock:00000000-0000-0000-0000-0000000031c3' and link = '?tab=hours&section=clock') <> 1 then
+    raise exception 'FAIL: Still clocked in? should go to crew A exactly once'; end if;
+  if public.confirm_alerts(eight - interval '2 hours') <> 0 then raise exception 'FAIL: not-confirmed alert before 8 PM'; end if;
+  perform public.confirm_alerts(eight);
+  perform public.confirm_alerts(eight + interval '30 minutes');
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'shoot'
+       and ref = 'confirm:00000000-0000-0000-0000-000000005a31:' || public.central_today()) <> 1 then
+    raise exception 'FAIL: Zuhayr should hear once about unconfirmed crew'; end if;
+  if not exists (select 1 from public.notifications where ref = 'confirm:00000000-0000-0000-0000-000000005a31:' || public.central_today()
+                  and body like 'Not yet: Test, Test.%') then
+    raise exception 'FAIL: not-confirmed alert should name both crew'; end if;
+  if exists (select 1 from public.notifications where ref like 'confirm:00000000-0000-0000-0000-000000005a31:%'
+              and person_id in ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2')) then
+    raise exception 'FAIL: not-confirmed alert went to someone other than Zuhayr'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select * from public.shoot_confirms', 'permission denied');
+  perform pg_temp.rls_expect('select * from public.field_alerts', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.shoot_extras('00000000-0000-0000-0000-000000005a31')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.shoot_confirm('00000000-0000-0000-0000-000000005a31')$q$, 'permission denied');
+end $$;
+
+-- 33. Slate (0033): each person saves only their own style + palette; the team default is
+-- owner-only and readable through team_look(); home_frame() is for the caller only and
+-- carries booked $ for the owner alone.
+reset role;
+update public.settings set ui_style = 'slate', ui_palette = 'ink-red' where id = 1;
+insert into public.quote_bookings (id, title, day, price, status) values
+  ('00000000-0000-0000-0000-00000000b033', 'RLS slate booking', public.central_today() + 1, 1234, 'confirmed')
+  on conflict (id) do nothing;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare n int; f jsonb;
+begin
+  insert into public.profiles (person_id, ui_style, ui_palette) values ('00000000-0000-0000-0000-0000000000c1', 'callsheet', 'paper-red')
+    on conflict (person_id) do update set ui_style = excluded.ui_style, ui_palette = excluded.ui_palette;
+  if (select ui_palette from public.profiles where person_id = '00000000-0000-0000-0000-0000000000c1') <> 'paper-red' then
+    raise exception 'FAIL: crew cannot save their own palette'; end if;
+  update public.profiles set ui_palette = 'hi-vis' where person_id = '00000000-0000-0000-0000-0000000000c2';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed another person''s palette'; end if;
+  update public.settings set ui_palette = 'hi-vis' where id = 1;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: crew changed the team default palette'; end if;
+  if (select ui_palette from public.team_look()) is distinct from 'ink-red' then
+    raise exception 'FAIL: crew cannot read the team default look'; end if;
+  begin
+    update public.profiles set ui_palette = 'Bad Value!' where person_id = '00000000-0000-0000-0000-0000000000c1';
+    raise exception 'FAIL: a palette id with odd characters was saved';
+  exception when check_violation then null;
+  end;
+  f := public.home_frame();
+  if f is null or jsonb_array_length(f -> 'strip') <> 7 then raise exception 'FAIL: crew home_frame has no 7-day strip'; end if;
+  if f ? 'booked' or f ? 'queue' or f ? 'delivery' then raise exception 'FAIL: crew home_frame carries money or team edits'; end if;
+  if not (f ? 'avail') then raise exception 'FAIL: crew home_frame has no availability flag'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb := public.home_frame();
+begin
+  if f ? 'booked' then raise exception 'FAIL: partner home_frame carries booked $'; end if;
+  if not (f ? 'queue') then raise exception 'FAIL: partner home_frame has no edit queue'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb := public.home_frame();
+begin
+  if coalesce((f ->> 'booked')::numeric, 0) < 1234 then raise exception 'FAIL: owner home_frame misses booked $'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select public.team_look()', 'permission denied');
+  perform pg_temp.rls_expect('select public.home_frame()', 'permission denied');
+end $$;
+
+-- 32. Hubs and bars (0032). Own rows by fixed id, 20 days out so earlier sections' shoots
+-- never overlap: crew A holds "RLS 32 held" (10 AM–12 PM); 32f2 is an open 11 AM shoot
+-- (clash), 32f3 an open 3 PM shoot (no clash).
+reset role;
+update public.settings set partner_money = false where id = 1;
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, status) values
+  ('00000000-0000-0000-0000-0000000032a1', '00000000-0000-0000-0000-00000000c11e', 'RLS 32 held', 'Video', public.central_today() + 20, '10 AM', '12 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-0000000032a2', '00000000-0000-0000-0000-00000000c11e', 'RLS 32 clash', 'Video', public.central_today() + 20, '11 AM', null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000000032a3', '00000000-0000-0000-0000-00000000c11e', 'RLS 32 later', 'Video', public.central_today() + 20, '3 PM', null, 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, start_time, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000032f1', '00000000-0000-0000-0000-0000000032b1', '00000000-0000-0000-0000-0000000032a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 32 held', public.central_today() + 20, '10 AM', 'grabbed', '00000000-0000-0000-0000-0000000000c1', 2),
+  ('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000032b2', '00000000-0000-0000-0000-0000000032a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 32 clash', public.central_today() + 20, '11 AM', 'open', null, 2),
+  ('00000000-0000-0000-0000-0000000032f3', '00000000-0000-0000-0000-0000000032b3', '00000000-0000-0000-0000-0000000032a3', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 32 later', public.central_today() + 20, '3 PM', 'open', null, 2);
+set local role authenticated;
+
+-- Crew A: grab of an overlapping shoot is refused with "Clashes with ..."; a later one goes through.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    perform public.grab_ticket('00000000-0000-0000-0000-0000000032f2', false);
+    raise exception 'FAIL: crew grabbed a shoot that clashes with their own';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+    if sqlerrm <> 'Clashes with RLS 32 held' then raise exception 'FAIL: clash refusal has the wrong text (%)', sqlerrm; end if;
+  end;
+  perform public.grab_ticket('00000000-0000-0000-0000-0000000032f3', false);
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000032f3' and person_id = public.my_person_id()) then
+    raise exception 'FAIL: crew could not grab a shoot that does not clash'; end if;
+  begin
+    perform public.assign_ticket('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000000c2');
+    raise exception 'FAIL: crew can call assign_ticket';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+  begin
+    perform public.grab_clash('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000032f2');
+    raise exception 'FAIL: crew can call grab_clash';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- Hub counts: crew get their own counts, no money, no lead or owner counts.
+do $$
+declare j jsonb := public.hub_counts();
+begin
+  if j is null or j->'money' <> 'null'::jsonb then raise exception 'FAIL: crew hub_counts has money counts (%)', j->'money'; end if;
+  if j ?| array['people', 'onboarding', 'booking', 'on_now', 'crewhub', 'office', 'sync_errors'] then
+    raise exception 'FAIL: crew hub_counts has lead or owner counts'; end if;
+  if (j->>'inbox')::int <> (select count(*) from public.notifications where person_id = public.my_person_id() and read_at is null) then
+    raise exception 'FAIL: crew hub_counts inbox is not their own'; end if;
+end $$;
+
+-- Slack grab (service role, grab_ticket_as): the same clash refusal.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  begin
+    perform public.grab_ticket_as('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000032f2', false);
+    raise exception 'FAIL: Slack grab of a clashing shoot went through';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+    if sqlerrm not like 'Clashes with %' then raise exception 'FAIL: Slack clash refusal has the wrong text (%)', sqlerrm; end if;
+  end;
+end $$;
+reset role;
+
+-- Partner: no money counts with partner_money off; money counts with it on.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.hub_counts();
+begin
+  if j->'money' <> 'null'::jsonb then raise exception 'FAIL: partner without partner_money gets Money hub counts'; end if;
+  if not (j ? 'people' and j ? 'on_now') then raise exception 'FAIL: partner hub_counts misses the Crew hub counts'; end if;
+  if j ?| array['crewhub', 'office', 'sync_errors'] then raise exception 'FAIL: partner hub_counts has owner-only counts'; end if;
+  begin
+    perform public.assign_ticket('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: partner can assign directly';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if jsonb_typeof(public.hub_counts()->'money') <> 'object' then raise exception 'FAIL: partner with partner_money gets no Money hub counts'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Owner: can still assign the clashing shoot; gets the clash back as a warning. Money counts on.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare w text;
+begin
+  w := public.assign_ticket('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000000c1');
+  if w is distinct from 'RLS 32 held' then raise exception 'FAIL: owner assign did not warn about the clash (%)', w; end if;
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000032f2'
+                  and person_id = '00000000-0000-0000-0000-0000000000c1' and status = 'grabbed') then
+    raise exception 'FAIL: owner could not assign a clashing shoot'; end if;
+  if jsonb_typeof(public.hub_counts()->'money') <> 'object' or not (public.hub_counts() ? 'crewhub') then
+    raise exception 'FAIL: owner hub_counts misses money or owner counts'; end if;
+end $$;
+
+-- Bars: rows at the old value get the new bar; a row Zuhayr changed by hand is left alone.
+reset role;
+update public.modules set config = jsonb_set(config, '{primary}', '{"owner":2}') where key = 'pay';
+update public.modules set config = jsonb_set(config, '{primary}', '{"partner":4,"crew":3,"editor":2}') where key = 'edits';
+update public.modules set config = jsonb_set(config, '{group}', '"My stuff"') where key = 'gear';
+select public.nav_bars_0032();
+do $$
+begin
+  if (select config->'primary' from public.modules where key = 'pay') <> '{"owner":2}'::jsonb then
+    raise exception 'FAIL: 0032 bars overwrote a bar slot changed by hand'; end if;
+  if (select config->>'group' from public.modules where key = 'gear') <> 'My stuff' then
+    raise exception 'FAIL: 0032 overwrote a group changed by hand'; end if;
+  if (select config->'primary' from public.modules where key = 'edits') <> '{"partner":3,"editor":2}'::jsonb then
+    raise exception 'FAIL: 0032 bars did not update a row still at the 0030 value'; end if;
+  if (select config->'primary' from public.modules where key = 'home') <> '{"owner":1,"partner":1,"crew":1,"editor":1}'::jsonb
+     or (select config->'primary' from public.modules where key = 'jobs') <> '{"owner":3,"crew":3,"editor":3}'::jsonb then
+    raise exception 'FAIL: 0032 bars missing on home or jobs'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    perform public.nav_bars_0032();
+    raise exception 'FAIL: crew can run nav_bars_0032';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 34. Command in Slate (0034). command_center() is Zuhayr's only: crew, partner (with
+-- partner_money on too), service_role get null, anon can't call it. leads_mirror,
+-- deal_paid_marks and office_todos are owner only; the four writes refuse everyone else.
+-- No crew payload (home_dashboard, home_frame, hub_counts) carries a lead or a deal.
+-- Own rows by fixed id; the snapshot gets extra test items (rolled back).
+reset role;
+update public.settings set partner_money = false where id = 1;
+insert into public.leads_mirror (notion_id, business, stage, status, warm, job_value, source, next_follow_up, url,
+                                 deal_stage, owner_chat, deal_date, pay_status, deposit, pay_due) values
+  ('rls-lead-1', 'RLS Lead Co', 10, 'Proposal sent', true, 900, 'Thumbtack', public.central_today() - 1, 'https://www.notion.so/rlslead1',
+   'Deposit', 'Marketplace Closer', public.central_today() + 9, 'Deposit due', 450, public.central_today() + 2),
+  ('rls-lead-2', 'RLS Booked Co', 12, 'Won', false, 1200, 'Referral', null, 'https://www.notion.so/rlslead2',
+   'Booked', 'Zuhayr', public.central_today() + 3, null, null, null)
+on conflict (notion_id) do nothing;
+insert into public.office_todos (id, title) values ('00000000-0000-0000-0000-0000000034d1', 'RLS personal to-do')
+on conflict (id) do nothing;
+insert into public.brain_snapshot (id, data, brain_sha) values (1, '{}', 'rls-test') on conflict (id) do nothing;
+update public.brain_snapshot set data = data
+  || jsonb_build_object(
+       'decisions', public.cc_list(data -> 'decisions')
+         || '[{"key":"rls-cc-dec","rank":1,"text":"RLS cc decision","dollars":300,"options":[{"label":"Yes","hint":null},{"label":"No","hint":null}],"answer_in_chat":false}]'::jsonb,
+       'tasks', jsonb_build_object(
+         'zuhayr', public.cc_list(data -> 'tasks' -> 'zuhayr') || '[{"key":"rls-cc-task","title":"RLS cc task","source":"Tasks","due":null,"detail":null,"pri":1,"owner":"Zuhayr","link":null}]'::jsonb,
+         'claude', public.cc_list(data -> 'tasks' -> 'claude')),
+       'cc', jsonb_build_object(
+         'retainers', '[{"client":"RLS Retainer","monthly_now":100,"monthly_jan":200,"status":"Active","since":"2026-12-20","note":null}]'::jsonb,
+         'channels', '{"day":"2026-12-10","rows":[{"channel":"RLS","owner":null,"leads":1,"quotes":0,"replies":0,"bookings":1,"quoted":0,"booked":50,"spend":0}]}'::jsonb,
+         'savings', '{"day":"2026-12-10","day_hours":1,"day_low":20,"day_high":25,"month_hours":1,"month_low":20,"month_high":25,"build_hours":0,"build_low":0,"build_high":0,"work":[]}'::jsonb,
+         'board', '[]'::jsonb,
+         'weather', jsonb_build_array(jsonb_build_object('date', public.central_today()::text, 'high', 60, 'low', 40, 'rain', 0, 'cond', 'clear')),
+         'brainmap', '{"built":null,"notes":0,"links":0,"stuck":0,"open":0,"groups":{},"nodes":[],"edges":[],"github":"","vault":""}'::jsonb))
+ where id = 1;
+delete from public.office_answers where decision_key = 'rls-cc-dec';
+
+-- Crew A and the partner (money off, then on): nothing.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j text;
+begin
+  if public.command_center() is not null then raise exception 'FAIL: crew gets command_center()'; end if;
+  if exists (select 1 from public.leads_mirror) then raise exception 'FAIL: crew reads leads_mirror'; end if;
+  if exists (select 1 from public.deal_paid_marks) then raise exception 'FAIL: crew reads deal_paid_marks'; end if;
+  if exists (select 1 from public.office_todos) then raise exception 'FAIL: crew reads office_todos'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_task_done('rls-cc-task', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_personal_todo('x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tidy_paid_marks()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.deal_paid_marks (lead_id) values ('rls-x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.leads_mirror (notion_id, business) values ('rls-x', 'x')$q$, 'permission denied');
+  -- No crew payload gains a lead or deal field.
+  j := coalesce(public.home_dashboard()::text, '') || coalesce(public.home_frame()::text, '') || coalesce(public.hub_counts()::text, '');
+  if j ~ 'RLS Lead Co|RLS Booked Co|"(deals|dealmoney|leads|ldphase|hot|pipeline)"' then
+    raise exception 'FAIL: a crew payload carries a lead or deal field'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare j text;
+begin
+  if public.command_center() is not null then raise exception 'FAIL: partner gets command_center()'; end if;
+  if exists (select 1 from public.leads_mirror) or exists (select 1 from public.deal_paid_marks) or exists (select 1 from public.office_todos) then
+    raise exception 'FAIL: partner reads a Command table'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-1')$q$, 'OWNER_ONLY');
+  j := coalesce(public.home_dashboard()::text, '') || coalesce(public.home_frame()::text, '') || coalesce(public.hub_counts()::text, '');
+  if j ~ 'RLS Lead Co|RLS Booked Co|"(deals|dealmoney|leads|ldphase)"' then raise exception 'FAIL: a partner payload carries a lead or deal'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.command_center() is not null then raise exception 'FAIL: partner with partner_money gets command_center()'; end if;
+  if exists (select 1 from public.leads_mirror) or exists (select 1 from public.deal_paid_marks) then
+    raise exception 'FAIL: partner with partner_money reads leads_mirror or deal_paid_marks'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_task_done('rls-cc-task', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_personal_todo('x')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+
+-- Anon: can't call anything or read the tables. service_role: command_center() is null.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select public.command_center()', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.leads_mirror', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.deal_paid_marks', 'permission denied');
+  perform pg_temp.rls_expect('select count(*) from public.office_todos', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_task_done('rls-cc-task', true)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-1')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cc_personal_todo('x')$q$, 'permission denied');
+end $$;
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if public.command_center() is not null then raise exception 'FAIL: service_role gets command_center()'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Yes', '')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+
+-- Owner: every key; the test lead, deal and decision show; the four writes work.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  c jsonb := public.command_center();
+  k text;
+  key text;
+begin
+  if c is null then raise exception 'FAIL: owner gets no command_center()'; end if;
+  foreach k in array array['alerts', 'gauges', 'decisions', 'decided', 'tasks', 'cal', 'week', 'ahead', 'load', 'crew', 'deals',
+                           'dealmoney', 'leads', 'ldphase', 'heat', 'sources', 'hot', 'mix', 'channels', 'saved', 'team',
+                           'handoffs', 'brainmap', 'you', 'at'] loop
+    if not (c ? k) then raise exception 'FAIL: command_center() has no "%"', k; end if;
+  end loop;
+  if (select count(*) from jsonb_object_keys(c)) <> 25 then raise exception 'FAIL: command_center() has extra keys (%)', (select string_agg(x, ',') from jsonb_object_keys(c) x); end if;
+  if jsonb_array_length(c -> 'alerts') <> 5 then raise exception 'FAIL: command_center() alerts are not the five'; end if;
+  if jsonb_array_length(c -> 'ahead') <> 8 or jsonb_array_length(c -> 'ldphase') <> 4 or jsonb_array_length(c -> 'heat') <> 6 then
+    raise exception 'FAIL: command_center() ahead/ldphase/heat lengths'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'deals') d where d ->> 'id' = 'rls-lead-1' and (d ->> 'owed')::numeric = 450
+                   and d ->> 'group' = 'Closing' and d -> 'got_it' = 'null'::jsonb) then raise exception 'FAIL: owner deal row (rls-lead-1)'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'leads') l where l ->> 'id' = 'rls-lead-1' and l ->> 'phase' = 'Hot' and (l ->> 'overdue')::boolean) then
+    raise exception 'FAIL: owner lead row (rls-lead-1)'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'hot') h where h ->> 'id' = 'rls-lead-1') then raise exception 'FAIL: hot list misses the open quote'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'decisions') d where d ->> 'key' = 'rls-cc-dec') then raise exception 'FAIL: owner decisions miss the waiting one'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'tasks' -> 'mine') t where t ->> 'key' = 'todo:00000000-0000-0000-0000-0000000034d1') then
+    raise exception 'FAIL: personal to-do missing from tasks.mine'; end if;
+  if (c -> 'mix' ->> 'now')::numeric < 100 or c -> 'you' -> 'weather' ->> 'cond' <> 'clear' or c -> 'you' -> 'lift' ->> 'today' is null then
+    raise exception 'FAIL: owner mix / you from the snapshot'; end if;
+
+  perform public.cc_decide('rls-cc-dec', 'Other', 'RLS own answer');
+  if (select answer from public.office_answers where decision_key = 'rls-cc-dec') <> 'RLS own answer' then raise exception 'FAIL: cc_decide Other'; end if;
+  perform public.cc_decide('rls-cc-dec', 'Yes', 'today');
+  if (select answer || '|' || decision from public.office_answers where decision_key = 'rls-cc-dec') <> 'Yes — today|RLS cc decision' then
+    raise exception 'FAIL: cc_decide option + note'; end if;
+  c := public.command_center();
+  if exists (select 1 from jsonb_array_elements(c -> 'decisions') d where d ->> 'key' = 'rls-cc-dec') then raise exception 'FAIL: answered decision still waiting'; end if;
+  if not exists (select 1 from jsonb_array_elements(c -> 'decided') d where d ->> 'key' = 'rls-cc-dec' and not (d ->> 'acted')::boolean) then
+    raise exception 'FAIL: answered decision not in decided'; end if;
+  perform public.cc_decide('rls-cc-dec', null, null);
+  if exists (select 1 from public.office_answers where decision_key = 'rls-cc-dec') then raise exception 'FAIL: cc_decide null did not reopen'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_decide('rls-cc-dec', 'Other', '  ')$q$, 'EMPTY_ANSWER');
+
+  perform public.cc_task_done('rls-cc-task', true);
+  if not (select done from public.office_task_done where task_key = 'rls-cc-task') then raise exception 'FAIL: cc_task_done'; end if;
+  key := public.cc_personal_todo('  RLS new to-do  ');
+  if key not like 'todo:%' or not exists (select 1 from public.office_todos where 'todo:' || id = key and title = 'RLS new to-do') then
+    raise exception 'FAIL: cc_personal_todo'; end if;
+  perform public.cc_task_done(key, true);
+  perform pg_temp.rls_expect($q$select public.cc_task_done('todo:00000000-0000-0000-0000-000000000000', true)$q$, 'NOT_FOUND');
+
+  perform public.cc_deal_paid('rls-lead-1');
+  if (select amount from public.deal_paid_marks where lead_id = 'rls-lead-1') <> 450 then raise exception 'FAIL: cc_deal_paid amount'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-lead-2')$q$, 'NOTHING_OWED');
+  perform pg_temp.rls_expect($q$select public.cc_deal_paid('rls-nope')$q$, 'NOT_FOUND');
+  c := public.command_center();
+  if not exists (select 1 from jsonb_array_elements(c -> 'deals') d where d ->> 'id' = 'rls-lead-1' and d ->> 'got_it' is not null) then
+    raise exception 'FAIL: Got it not shown on the deal'; end if;
+end $$;
+reset role;
+
+-- Deal Desk marks it paid in Notion → the next sync clears the mark (service role only).
+update public.leads_mirror set pay_status = 'Deposit paid', collected = 450 where notion_id = 'rls-lead-1';
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  perform public.tidy_paid_marks();
+  if exists (select 1 from public.deal_paid_marks where lead_id = 'rls-lead-1') then raise exception 'FAIL: tidy_paid_marks kept a paid mark'; end if;
+end $$;
+
+-- 35. MEGA folders (0035). shoot_storage: owner + partner read rows; crew read folder_url of
+-- shoots they're on only through shoot_folder() / my_footage_folders() / edit_folders(), and
+-- final_url only after Zuhayr shares it. Writes are service role only. mega_queue and
+-- mega_share_final are owner only; mega_todo / mega_claim / mega_kick service role only.
+-- Approving an edit with no link uses the shoot's final_url. Own rows by fixed id.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-00000000c11e', 'RLS 35 held', 'Video', public.central_today() + 1, 'scheduled'),
+  ('00000000-0000-0000-0000-000000005a36', '00000000-0000-0000-0000-00000000c11e', 'RLS 35 not held', 'Video', public.central_today() + 1, 'scheduled'),
+  ('00000000-0000-0000-0000-000000005a37', '00000000-0000-0000-0000-00000000c12e', 'Jones – headshots (Thumbtack)', 'Photo', public.central_today(), 'scheduled'),
+  ('00000000-0000-0000-0000-000000005a38', '00000000-0000-0000-0000-00000000c11e', 'RLS 35 cancelled', 'Video', public.central_today() + 2, 'cancelled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, day, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f35a', '00000000-0000-0000-0000-00000000aa35', '00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'RLS 35 held', 'Video', public.central_today() + 1, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f35e', '00000000-0000-0000-0000-00000000aa35', '00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-00000000c11e', 'edit', 'RLS 35 held – edit', 'Editing', null, 'in_progress', '00000000-0000-0000-0000-0000000000c1');
+insert into public.edits (id, ticket_id, person_id, project, status, review_link) values
+  ('00000000-0000-0000-0000-0000000ed35a', '00000000-0000-0000-0000-00000000f35e', '00000000-0000-0000-0000-0000000000c1', 'RLS 35 edit', 'In review', 'https://mega.nz/folder/rls35review');
+insert into public.shoot_storage (shoot_id, status, folder_handle, folder_url, final_handle, final_url, made_at) values
+  ('00000000-0000-0000-0000-000000005a35', 'made', 'rlsH35a', 'https://mega.nz/folder/rls35a#k1', 'rlsF35a', 'https://mega.nz/folder/rls35final#k2', now()),
+  ('00000000-0000-0000-0000-000000005a36', 'made', 'rlsH36a', 'https://mega.nz/folder/rls36a#k1', 'rlsF36a', 'https://mega.nz/folder/rls36final#k2', now());
+-- Already in the 0037 layout (layout 1 rows are moved by the sorter and so count as work).
+update public.shoot_storage set layout = 2
+ where shoot_id in ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-000000005a36');
+
+-- Crew A: no rows; own shoot's folder_url only; nothing on other shoots; no writes, no owner or server calls.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb;
+begin
+  if exists (select 1 from public.shoot_storage) then raise exception 'FAIL: crew reads shoot_storage rows'; end if;
+  j := public.shoot_folder('00000000-0000-0000-0000-000000005a35');
+  if j ->> 'folder_url' is distinct from 'https://mega.nz/folder/rls35a#k1' then raise exception 'FAIL: crew on the shoot does not get folder_url'; end if;
+  if j ->> 'final_url' is not null or j ? 'status' or j ? 'error' then raise exception 'FAIL: crew gets final_url or status before it is shared'; end if;
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a36') is not null then raise exception 'FAIL: crew gets the folder of a shoot they are not on'; end if;
+  j := public.my_footage_folders();
+  if j ->> '00000000-0000-0000-0000-000000005a35' is null or j ? '00000000-0000-0000-0000-000000005a36' then raise exception 'FAIL: my_footage_folders'; end if;
+  if j::text ~ 'final' then raise exception 'FAIL: my_footage_folders carries a final link'; end if;
+  if not exists (select 1 from public.edit_folders(array['00000000-0000-0000-0000-0000000ed35a'::uuid]) f where f.folder_url is not null and f.final_url is null) then
+    raise exception 'FAIL: edit_folders for crew'; end if;
+  perform pg_temp.rls_expect($q$insert into public.shoot_storage (shoot_id) values ('00000000-0000-0000-0000-000000005a36')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.shoot_storage set final_shared = true$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mega_queue('00000000-0000-0000-0000-000000005a35')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_queue()$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_share_final('00000000-0000-0000-0000-000000005a35', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.mega_claim(5, false)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mega_kick()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.mega_todo(false)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.edit_review('00000000-0000-0000-0000-0000000ed35a', 'approved', null, null)$q$, 'NOT_LEAD');
+end $$;
+reset role;
+
+-- Crew B (not on the shoot): nothing, even through the edit.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') is not null then raise exception 'FAIL: crew B gets A''s shoot folder'; end if;
+  if public.my_footage_folders() ? '00000000-0000-0000-0000-000000005a35' then raise exception 'FAIL: crew B my_footage_folders'; end if;
+  if exists (select 1 from public.edit_folders(array['00000000-0000-0000-0000-0000000ed35a'::uuid])) then raise exception 'FAIL: crew B edit_folders'; end if;
+end $$;
+reset role;
+
+-- Partner: reads every row and final_url; can't queue or share.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (select count(*) from public.shoot_storage where shoot_id in ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-000000005a36')) <> 2 then
+    raise exception 'FAIL: partner does not read shoot_storage'; end if;
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a36') ->> 'final_url' is null then raise exception 'FAIL: partner shoot_folder final_url'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_queue('00000000-0000-0000-0000-000000005a35')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_share_final('00000000-0000-0000-0000-000000005a35', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$update public.shoot_storage set error = 'x'$q$, 'permission denied');
+end $$;
+reset role;
+
+-- Owner: reads all, queues (not a cancelled shoot), shares the final link with the crew.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'status' <> 'made' then raise exception 'FAIL: owner shoot_folder status'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_queue('00000000-0000-0000-0000-000000005a38')$q$, 'NOT_BOOKED');
+  perform pg_temp.rls_expect($q$insert into public.shoot_storage (shoot_id) values ('00000000-0000-0000-0000-000000005a37')$q$, 'permission denied');
+  if public.mega_queue('00000000-0000-0000-0000-000000005a36') <> 1 then raise exception 'FAIL: mega_queue one shoot'; end if;
+  if (select status from public.shoot_storage where shoot_id = '00000000-0000-0000-0000-000000005a36') <> 'queued' then raise exception 'FAIL: mega_queue status'; end if;
+  perform public.mega_share_final('00000000-0000-0000-0000-000000005a35', true);
+end $$;
+reset role;
+
+-- Crew A sees the final link once shared.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'final_url' is distinct from 'https://mega.nz/folder/rls35final#k2' then
+    raise exception 'FAIL: crew does not get the shared final_url'; end if;
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.shoot_storage', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.shoot_folder('00000000-0000-0000-0000-000000005a35')$q$, 'permission denied');
+  perform pg_temp.rls_expect('select public.my_footage_folders()', 'permission denied');
+  perform pg_temp.rls_expect('select public.mega_queue()', 'permission denied');
+  perform pg_temp.rls_expect('select public.mega_kick()', 'permission denied');
+end $$;
+reset role;
+
+-- Service role (the Edge Function): the private client's new shoot is on the work list with
+-- its public title; once claimed it's locked, so a second run doesn't take it.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r record;
+begin
+  if not exists (select 1 from public.mega_todo(false) where shoot_id = '00000000-0000-0000-0000-000000005a37') then
+    raise exception 'FAIL: mega_todo misses a new booked shoot'; end if;
+  if exists (select 1 from public.mega_todo(true) where shoot_id in ('00000000-0000-0000-0000-000000005a35', '00000000-0000-0000-0000-000000005a38')) then
+    raise exception 'FAIL: mega_todo lists a made or cancelled shoot'; end if;
+  select * into r from public.mega_claim(25, false) c where c.shoot_id = '00000000-0000-0000-0000-000000005a37';
+  if found then
+    if r.label <> 'Headshots' or r.kind <> 'Photo' then raise exception 'FAIL: mega_claim label % / %', r.label, r.kind; end if;
+    if exists (select 1 from public.mega_todo(true) where shoot_id = '00000000-0000-0000-0000-000000005a37') then
+      raise exception 'FAIL: a claimed shoot is still on the work list'; end if;
+  end if;
+  perform public.mega_kick();
+end $$;
+reset role;
+
+-- Approve with no link: the shoot's 04 Final link is used; with no folder, BAD_LINK as before.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.edit_review('00000000-0000-0000-0000-0000000ed35a', 'approved', null, null);
+  if (select mega_link from public.edits where id = '00000000-0000-0000-0000-0000000ed35a') is distinct from 'https://mega.nz/folder/rls35final#k2' then
+    raise exception 'FAIL: approve did not prefill the final link'; end if;
+end $$;
+reset role;
+
+-- 36. Crew tasks (0036). Crew read only their own tasks and can't write the table; they tick
+-- Done / undo through set_task_done() on their own task only. Partner adds tasks for crew (not
+-- for Zuhayr). The assignee gets a 'task' notification; the giver gets one when it's done.
+-- Own rows by fixed id.
+reset role;
+insert into public.crew_tasks (id, title, person_id, due, created_by) values
+  ('00000000-0000-0000-0000-0000000036a1', 'RLS 36 pick up gear', '00000000-0000-0000-0000-0000000000c1', public.central_today() + 1, '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000000036b1', 'RLS 36 cut a reel', '00000000-0000-0000-0000-0000000000c2', public.central_today() - 1, '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000000036c0', 'RLS 36 owner note', '00000000-0000-0000-0000-0000000000a1', null, '00000000-0000-0000-0000-0000000000a1');
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+                  and kind = 'task' and ref = 'task:00000000-0000-0000-0000-0000000036a1') then
+    raise exception 'FAIL: new task does not notify the assignee'; end if;
+end $$;
+
+-- Crew A: own task only; no inserts or direct updates; Done + undo on own; not on B's.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.crew_tasks where id in ('00000000-0000-0000-0000-0000000036b1', '00000000-0000-0000-0000-0000000036c0')) then
+    raise exception 'FAIL: crew reads someone else''s task'; end if;
+  if not exists (select 1 from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') then
+    raise exception 'FAIL: crew does not read their own task'; end if;
+  perform pg_temp.rls_expect($q$insert into public.crew_tasks (title, person_id) values ('x', '00000000-0000-0000-0000-0000000000c1')$q$, 'row-level security');
+  update public.crew_tasks set title = 'changed' where id = '00000000-0000-0000-0000-0000000036a1';
+  if (select title from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') <> 'RLS 36 pick up gear' then
+    raise exception 'FAIL: crew changed a task directly'; end if;
+  perform pg_temp.rls_expect($q$select public.set_task_done('00000000-0000-0000-0000-0000000036b1', true)$q$, 'NOT_YOURS');
+  if public.set_task_done('00000000-0000-0000-0000-0000000036a1', true) <> 'done' then raise exception 'FAIL: set_task_done'; end if;
+  if (select status from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') <> 'done' then raise exception 'FAIL: task not done'; end if;
+  perform public.set_task_done('00000000-0000-0000-0000-0000000036a1', false);
+  if (select done_at from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036a1') is not null then raise exception 'FAIL: undo keeps done_at'; end if;
+  perform public.set_task_done('00000000-0000-0000-0000-0000000036a1', true);
+end $$;
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1'
+                  and kind = 'task' and ref = 'taskdone:00000000-0000-0000-0000-0000000036a1') then
+    raise exception 'FAIL: Zuhayr is not told the task is done'; end if;
+end $$;
+
+-- Crew B: nothing of A's.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.crew_tasks where id in ('00000000-0000-0000-0000-0000000036a1', '00000000-0000-0000-0000-0000000036c0'))
+     or not exists (select 1 from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036b1') then
+    raise exception 'FAIL: crew B reads tasks that are not theirs'; end if;
+end $$;
+reset role;
+
+-- Partner: reads crew tasks, not Zuhayr's; adds one for crew B; can't add one for Zuhayr.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.crew_tasks where id = '00000000-0000-0000-0000-0000000036c0') then raise exception 'FAIL: partner reads Zuhayr''s task'; end if;
+  if (select count(*) from public.crew_tasks where id in ('00000000-0000-0000-0000-0000000036a1', '00000000-0000-0000-0000-0000000036b1')) <> 2 then
+    raise exception 'FAIL: partner does not read crew tasks'; end if;
+  insert into public.crew_tasks (id, title, person_id, created_by) values
+    ('00000000-0000-0000-0000-0000000036d1', 'RLS 36 partner task', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000b1');
+  perform pg_temp.rls_expect($q$insert into public.crew_tasks (title, person_id, created_by) values ('x', '00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b1')$q$, 'row-level security');
+  perform pg_temp.rls_expect($q$insert into public.crew_tasks (title, person_id, created_by) values ('x', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000000a1')$q$, 'row-level security');
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.crew_tasks', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.set_task_done('00000000-0000-0000-0000-0000000036a1', true)$q$, 'permission denied');
+end $$;
+reset role;
+
+-- 36b. MEGA client first + Rename folder (0036). Only Zuhayr renames, only a made folder;
+-- the function (service role) gets the rename and the client folder name. Crew and partner
+-- get no rename_to. Own rows by fixed id (shoot 5a35 has a made folder from section 35).
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-000000005b36', '00000000-0000-0000-0000-00000000c11e', 'RLS 36 client first', 'Video', public.central_today() + 3, 'scheduled'),
+  ('00000000-0000-0000-0000-000000005c36', '00000000-0000-0000-0000-00000000c12e', 'Lee – party photos (Thumbtack)', 'Photo', public.central_today() + 3, 'scheduled');
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005a35', 'x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect('select * from public.mega_ops()', 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.mega_clients(array['00000000-0000-0000-0000-000000005c36']::uuid[])$q$, 'permission denied');
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ? 'rename_to' then raise exception 'FAIL: crew gets rename_to'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005a35', 'x')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005b36', 'x')$q$, 'NOT_MADE');
+  perform pg_temp.rls_expect($q$select public.mega_rename('00000000-0000-0000-0000-000000005a35', ' / ')$q$, 'EMPTY_NAME');
+  perform public.mega_rename('00000000-0000-0000-0000-000000005a35', '2026-12-12 Jummah: final/cut');
+  if public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'rename_to' <> '2026-12-12 Jummah- final-cut' then
+    raise exception 'FAIL: mega_rename name %', public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'rename_to'; end if;
+end $$;
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r record;
+begin
+  if not exists (select 1 from public.mega_ops() where store = 'shoot' and ref = '00000000-0000-0000-0000-000000005a35' and folder_handle = 'rlsH35a') then
+    raise exception 'FAIL: mega_ops misses the rename'; end if;
+  for r in select * from public.mega_clients(array['00000000-0000-0000-0000-000000005b36', '00000000-0000-0000-0000-000000005c36']::uuid[]) loop
+    if r.shoot_id = '00000000-0000-0000-0000-000000005b36' and r.client <> 'RLS Test Client' then raise exception 'FAIL: mega_clients %', r.client; end if;
+    if r.shoot_id = '00000000-0000-0000-0000-000000005c36' and r.client <> 'Private clients' then
+      raise exception 'FAIL: private client name in the folder: %', r.client; end if;
+  end loop;
+end $$;
+reset role;
+
+-- 36c. Every job has a folder (0036): edit-only tickets and tasks with "Needs a folder" are on
+-- the function's list; crew read links only for their OWN tickets (ticket_folders), never
+-- job_storage; Done uploading only on their own part, and Zuhayr is told; Move to client is
+-- owner only. Own rows by fixed id.
+reset role;
+insert into public.tickets (id, group_id, shoot_id, client_id, part, title, kind, due, status, person_id) values
+  ('00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000aa36', null, null, 'edit', 'RLS 36 reel – edit', 'Editing', public.central_today() + 2, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-00000000f36b', '00000000-0000-0000-0000-00000000ab36', null, '00000000-0000-0000-0000-00000000c11e', 'edit', 'RLS 36 B edit', 'Editing', public.central_today() + 2, 'grabbed', '00000000-0000-0000-0000-0000000000c2');
+update public.crew_tasks set needs_folder = true where id = '00000000-0000-0000-0000-0000000036b1';
+update public.crew_tasks set status = 'open' where id = '00000000-0000-0000-0000-0000000036b1';
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare n int;
+begin
+  if not exists (select 1 from public.mega_job_todo(false) where ticket_id = '00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: edit-only ticket not on the list'; end if;
+  if not exists (select 1 from public.mega_job_todo(false) where task_id = '00000000-0000-0000-0000-0000000036b1') then raise exception 'FAIL: task with a folder not on the list'; end if;
+  if exists (select 1 from public.mega_job_todo(false) where task_id = '00000000-0000-0000-0000-0000000036a1') then raise exception 'FAIL: task without Needs a folder on the list'; end if;
+  select count(*) into n from public.mega_job_claim(25, false) c
+   where (c.type = 'edit' and c.label = 'RLS 36 reel' and c.client is null)
+      or (c.type = 'edit' and c.label = 'RLS 36 B edit' and c.client = 'RLS Test Client')
+      or (c.type = 'task' and c.label = 'RLS 36 cut a reel');
+  if n <> 3 then raise exception 'FAIL: mega_job_claim rows (%)', n; end if;
+  if exists (select 1 from public.mega_job_todo(false) where ticket_id = '00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: claimed job still listed'; end if;
+  update public.job_storage set status = 'made', folder_handle = 'rlsJ36a', folder_url = 'https://mega.nz/folder/rls36j#k', edits_url = 'https://mega.nz/folder/rls36e#k', folder_name = '_Inbox/x - Edit', locked_until = null
+   where ticket_id in ('00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000f36b');
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare r record;
+begin
+  if exists (select 1 from public.job_storage) then raise exception 'FAIL: crew reads job_storage'; end if;
+  select * into r from public.ticket_folders(array['00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000f36b', '00000000-0000-0000-0000-00000000f35a']::uuid[]) f
+   where f.ticket_id = '00000000-0000-0000-0000-00000000f36a';
+  if r.edits_url is distinct from 'https://mega.nz/folder/rls36e#k' or r.folder_name is not null or r.store is not null then raise exception 'FAIL: crew ticket_folders own row'; end if;
+  if exists (select 1 from public.ticket_folders(array['00000000-0000-0000-0000-00000000f36b']::uuid[])) then raise exception 'FAIL: crew reads B''s ticket folder'; end if;
+  if not exists (select 1 from public.ticket_folders(array['00000000-0000-0000-0000-00000000f35a']::uuid[]) where folder_url is not null) then
+    raise exception 'FAIL: crew shoot ticket folder'; end if;
+  perform pg_temp.rls_expect($q$select public.done_uploading('00000000-0000-0000-0000-00000000f36b')$q$, 'NOT_YOURS');
+  if public.done_uploading('00000000-0000-0000-0000-00000000f36a') is null then raise exception 'FAIL: done_uploading'; end if;
+  if public.done_uploading(null, '00000000-0000-0000-0000-000000005a35') is null then raise exception 'FAIL: done_uploading by shoot'; end if;
+  if (public.shoot_folder('00000000-0000-0000-0000-000000005a35') ->> 'uploaded_at') is null then raise exception 'FAIL: shoot_folder uploaded_at'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_move('job', '00000000-0000-0000-0000-000000000000', 'IANT')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect('select * from public.mega_job_claim(5, false)', 'permission denied');
+  if exists (select 1 from public.task_folders() where task_id = '00000000-0000-0000-0000-0000000036b1') then raise exception 'FAIL: crew A reads B''s task folder'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'upload'
+                  and ref = 'upload:00000000-0000-0000-0000-00000000f36a') then raise exception 'FAIL: Zuhayr not told about the upload'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j uuid;
+begin
+  select ref into j from public.ticket_folders(array['00000000-0000-0000-0000-00000000f36a']::uuid[]);
+  if j is null then raise exception 'FAIL: owner gets no store ref'; end if;
+  perform pg_temp.rls_expect(format($q$select public.mega_move('job', %L, '_Inbox')$q$, j), 'EMPTY_NAME');
+  perform public.mega_move('job', j, 'IANT');
+  if (select move_to from public.job_storage where id = j) <> 'IANT' then raise exception 'FAIL: mega_move'; end if;
+end $$;
+reset role;
+
+-- 37. Folder sorter (0037). clients.kind: only the owner sets it (set_client_kind); crew and the
+-- partner can't, and crew can't write clients at all. Crew get the Raw / Delivery links of
+-- their OWN tickets only (ticket_links). mark_delivered: own edit tickets only, fills the
+-- edit's review link with the right Delivery folder and tells Zuhayr. mega_runs: owner only.
+-- The worker's lists (mega_pending, mega_claim) are service role only. Own rows by fixed id.
+reset role;
+do $$
+begin
+  if public.delivery_slot('edit', 'Editing', 'Ramadan reel – edit') is distinct from 'short' then raise exception 'FAIL: slot reel'; end if;
+  if public.delivery_slot('shoot', 'Photo', 'ICF dinner') is distinct from 'photos' then raise exception 'FAIL: slot photo'; end if;
+  if public.delivery_slot('edit', 'Video', 'Gala recap') is distinct from 'long' then raise exception 'FAIL: slot recap'; end if;
+  if public.delivery_slot('design', null, 'Poster') is distinct from 'graphics' then raise exception 'FAIL: slot design'; end if;
+  if public.delivery_slot('shoot', 'Photo + video', 'Wedding') is not null then raise exception 'FAIL: slot mixed'; end if;
+  if public.delivery_slot('edit', null, 'History night') is not null then raise exception 'FAIL: slot story word'; end if;
+end $$;
+update public.shoot_storage set raw_url = 'https://mega.nz/folder/rls37raw#k', delivery_url = 'https://mega.nz/folder/rls37del#k', layout = 2
+ where shoot_id = '00000000-0000-0000-0000-000000005a35';
+update public.job_storage set raw_url = 'https://mega.nz/folder/rls37jraw#k', delivery_url = 'https://mega.nz/folder/rls37jdel#k',
+       short_url = 'https://mega.nz/folder/rls37short#k', layout = 2
+ where ticket_id in ('00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-00000000f36b');
+insert into public.edits (id, ticket_id, person_id, project, status) values
+  ('00000000-0000-0000-0000-0000000ed37a', '00000000-0000-0000-0000-00000000f36a', '00000000-0000-0000-0000-0000000000c1', 'RLS 37 reel', 'In progress');
+insert into public.mega_runs (ok, login_ms, total_ms, mem_mb, message, trigger) values (true, 41000, 52000, 310, 'RLS 37 run', 'rls');
+
+-- Crew A: can't change kind; own links only; Delivered on own edit ticket only.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare r record; l text;
+begin
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'marketplace')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$update public.clients set kind = 'marketplace' where id = '00000000-0000-0000-0000-00000000c11e'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.clients (name) values ('RLS 37 crew client')$q$, 'permission denied');
+  select * into r from public.ticket_links(array['00000000-0000-0000-0000-00000000f36a']::uuid[]);
+  if r.raw_url is distinct from 'https://mega.nz/folder/rls37jraw#k' or r.short_url is distinct from 'https://mega.nz/folder/rls37short#k' or r.slot is distinct from 'short' then
+    raise exception 'FAIL: crew own ticket links (%, %, %)', r.raw_url, r.short_url, r.slot; end if;
+  if exists (select 1 from public.ticket_links(array['00000000-0000-0000-0000-00000000f36b']::uuid[])) then raise exception 'FAIL: crew reads B''s Raw / Delivery links'; end if;
+  if not exists (select 1 from public.ticket_links(array['00000000-0000-0000-0000-00000000f35a']::uuid[]) where raw_url = 'https://mega.nz/folder/rls37raw#k') then
+    raise exception 'FAIL: crew shoot ticket Raw link'; end if;
+  if (public.shoot_folder('00000000-0000-0000-0000-000000005a36')) is not null then raise exception 'FAIL: crew gets a shoot folder they are not on'; end if;
+  if exists (select 1 from public.mega_runs) then raise exception 'FAIL: crew reads mega_runs'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36b')$q$, 'NOT_YOURS');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f35a')$q$, 'NOT_EDIT');
+  l := public.mark_delivered('00000000-0000-0000-0000-00000000f36a');
+  if l is distinct from 'https://mega.nz/folder/rls37short#k' then raise exception 'FAIL: mark_delivered link %', l; end if;
+  perform pg_temp.rls_expect('select * from public.mega_sort_claim(5, false)', 'permission denied');
+  perform pg_temp.rls_expect('select public.mega_pending(false)', 'permission denied');
+end $$;
+reset role;
+do $$
+begin
+  if (select delivered_at from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') is null then raise exception 'FAIL: delivered_at not set'; end if;
+  if (select status || ' ' || review_link from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In review https://mega.nz/folder/rls37short#k' then
+    raise exception 'FAIL: Delivered did not fill the edit'; end if;
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'delivered'
+                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a' and body like '%rls37short%') then raise exception 'FAIL: Zuhayr not told with the link'; end if;
+end $$;
+
+-- Partner: can't set kind or read mega_runs.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'marketplace')$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.mega_runs) then raise exception 'FAIL: partner reads mega_runs'; end if;
+end $$;
+reset role;
+
+-- Owner: sets kind (wins over the sync, re-sorts that client's folders), back to auto; reads the last run.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'marketplace');
+  if (select kind || '/' || kind_source from public.clients where id = '00000000-0000-0000-0000-00000000c11e') <> 'marketplace/owner' then
+    raise exception 'FAIL: set_client_kind'; end if;
+  if (select layout from public.shoot_storage where shoot_id = '00000000-0000-0000-0000-000000005a35') <> 1 then
+    raise exception 'FAIL: kind change did not queue the re-sort'; end if;
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'weekly')$q$, 'BAD_KIND');
+  if not exists (select 1 from public.mega_runs where message = 'RLS 37 run') then raise exception 'FAIL: owner does not read mega_runs'; end if;
+end $$;
+reset role;
+
+-- The sync (service role) skips owner picks: same filter as client_kind_step.ts.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r record;
+begin
+  update public.clients set kind = 'retainer', kind_source = 'notion'
+   where id = '00000000-0000-0000-0000-00000000c11e' and (kind_source is null or kind_source <> 'owner');
+  if (select kind from public.clients where id = '00000000-0000-0000-0000-00000000c11e') <> 'marketplace' then raise exception 'FAIL: sync overwrote the owner pick'; end if;
+  if public.mega_pending(false) < 1 then raise exception 'FAIL: mega_pending misses the re-sort'; end if;
+  select * into r from public.mega_sort_claim(25, false) c where c.shoot_id = '00000000-0000-0000-0000-000000005a35';
+  if not found or not r.relayout or r.client_kind <> 'marketplace' or r.client <> 'RLS Test Client' then
+    raise exception 'FAIL: mega_claim re-sort row (%)', r; end if;
+end $$;
+reset role;
+
+-- Owner: back to auto.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'auto');
+  if (select kind_source from public.clients where id = '00000000-0000-0000-0000-00000000c11e') is not null then raise exception 'FAIL: auto keeps owner'; end if;
+end $$;
+reset role;
+
+-- Anon: nothing.
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect('select count(*) from public.mega_runs', 'permission denied');
+  perform pg_temp.rls_expect($q$select public.set_client_kind('00000000-0000-0000-0000-00000000c11e', 'retainer')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mark_delivered('00000000-0000-0000-0000-00000000f36a')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.ticket_links(array['00000000-0000-0000-0000-00000000f36a']::uuid[])$q$, 'permission denied');
 end $$;
 
 reset role;

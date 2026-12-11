@@ -28,7 +28,9 @@ const SCAN_DIRS = ['src', 'supabase/functions'];
 
 // Queries the scanner can't see (table or select built at runtime). Add them here by hand.
 // Shape: { table: 'people', select: 'id, name', where: 'why it is dynamic' }
-const EXTRA_SELECTS = [];
+const EXTRA_SELECTS = [
+  { table: 'crew_tasks', select: 'id, title, note, person_id, due, status, done_at, created_by, created_at, needs_folder, who:people!crew_tasks_person_id_fkey(name)', where: 'src/lib/tasks.ts COLS (0036)' },
+];
 
 // RPCs that are safe to call: stable, no side effects, and fine with no signed-in user.
 // Value = sample arguments, matching what the app passes.
@@ -42,6 +44,37 @@ const READ_ONLY_RPCS = {
   my_claim: {},
   my_pay_summary: { month: new Date().toISOString().slice(0, 8) + '01' },
   slack_invite_link: {},
+  // 0020: shoot pages and Schedule (stable; return nothing without a signed-in person)
+  schedule_shoots: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },
+  who_is_free: { on_day: new Date().toISOString().slice(0, 10) },
+  my_offers: {},
+  shoot_page: { shoot: '00000000-0000-0000-0000-000000000000' },
+  // 0022 time and pay: own rows only (or 0 / nothing when not signed in)
+  my_week: { week_start: '2001-01-01' },
+  my_pay_statements: {},
+  payroll_ready_count: {},
+  team_cards: {},
+  team_person_shoots: { pid: '00000000-0000-0000-0000-000000000000', days: 30 },
+  onboarding_progress: {},
+  // 0027 global search: security invoker; returns nothing without a signed-in person
+  search_all: { q: 'test', lim: 8 },
+  // 0035 MEGA folders: stable; nothing without a signed-in person
+  shoot_folder: { shoot: '00000000-0000-0000-0000-000000000000' },
+  // 0036: stable; nothing without a signed-in person
+  task_folders: {},
+  my_footage_folders: {},
+  // 0029 Schedule lanes: owner/partner only; nothing without a signed-in person
+  schedule_lanes: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },
+  // 0028 edit board + gear: stable; return nothing without a signed-in person
+  edit_board: { days: 30 },
+  gear_desk: {},
+  gear_shoots: {},
+  // 0030 Home: one jsonb for the caller; null without a signed-in person
+  home_dashboard: {},
+  // 0032 hubs: counts for the caller; null without a signed-in person
+  hub_counts: {},
+  // 0034 Command in Slate: owner only; null without a signed-in person
+  command_center: {},
 };
 
 // ---------- scanner ----------

@@ -1,0 +1,84 @@
+# Office sync (0025): brain → brain_snapshot, and Zuhayr's Office ticks/answers → brain.
+# scripts/brain-sync.mjs does the work; see its header for exactly which brain files it may write
+# (.tools/state/crewhub-task-done.json, .tools/state/crewhub-answers.json, new Handoffs/ notes).
+#
+# Kept cheap (private repo, free Actions minutes): hourly 8 AM–11 PM Central only, no npm install
+# (the runner's own Node, no dependencies), sparse checkouts, 3-minute cap, and no database or
+# brain write when nothing changed (same brain commit, day, ticks and answers).
+# The cron is in UTC and covers both CST (UTC-6) and CDT (UTC-5); the first step skips the one
+# extra hour a day that falls outside 8 AM–11 PM Central. About 17 runs a day, each billed as
+# 1 minute: ~520 minutes a month at most.
+#
+# Where: staging until Office is released. After release set the repository variable
+#   BRAIN_SYNC_TARGET to "both" (Settings → Secrets and variables → Actions → Variables).
+#   With "both", the snapshot goes to both databases and answers are read from prod.
+# Staging is a test database: with target "staging" the brain is only READ (into staging's
+#   snapshot). Ticks and answers are written back to the brain only from prod ("prod" or "both").
+# Needs BRAIN_TOKEN (read + push the brain) and SUPABASE_ACCESS_TOKEN.
+name: brain-sync
+on:
+  schedule:
+    - cron: '17 0-5,13-23 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which database: staging, prod or both'
+        type: choice
+        options: [staging, prod, both]
+        default: staging
+concurrency: brain-sync
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Only 8 AM–11 PM Central
+        id: gate
+        run: |
+          H=$(TZ=America/Chicago date +%-H)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "$H" -ge 8 ] && [ "$H" -le 23 ]; }; then
+            echo "run=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "Outside 8 AM–11 PM Central ($H:xx); skipping."
+          fi
+      # Only the scripts folder of this repo (brain-sync.mjs, brain-sync-core.mjs, brain-snapshot.mjs).
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'yes'
+        with:
+          sparse-checkout: scripts
+      # The whole brain at depth 1: the brain map (0034) reads every note.
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == 'yes'
+        with:
+          repository: syed975/ninety9-brain
+          token: ${{ secrets.BRAIN_TOKEN }}
+          path: brain
+          fetch-depth: 1
+      # The runner's preinstalled Node; the scripts have no dependencies.
+      - name: Sync
+        if: steps.gate.outputs.run == 'yes'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          TARGET: ${{ inputs.target || vars.BRAIN_SYNC_TARGET || 'staging' }}
+        run: |
+          set -euo pipefail
+          node --version
+          SHA=$(git -C brain rev-parse HEAD)
+          node scripts/brain-sync.mjs --brain brain --sha "$SHA" --target "$TARGET" --changed "$RUNNER_TEMP/changed.txt"
+      - name: Commit to the brain
+        if: steps.gate.outputs.run == 'yes'
+        run: |
+          set -euo pipefail
+          [ -s "$RUNNER_TEMP/changed.txt" ] || { echo "Nothing new"; exit 0; }
+          cd brain
+          # Guard: only the four state files may change, and Handoffs notes may only be new (never
+          # edited or deleted). Anything else stops here.
+          BAD=$(git status --porcelain | grep -vE '^(\?\?| M) \.tools/state/crewhub-(task-done|answers|paygot|todos)\.json$' \
+                                      | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' || true)
+          if [ -n "$BAD" ]; then echo "Unexpected brain changes, not committing:"; echo "$BAD"; exit 1; fi
+          git config user.name "CrewHub Office sync"
+          git config user.email "noreply@anthropic.com"
+          while IFS= read -r f; do git add -- "$f"; done < "$RUNNER_TEMP/changed.txt"
+          git commit -q -m "CrewHub: Zuhayr's Office answers and ticks"
+          git pull --rebase -q || git pull --rebase -q --depth=50
+          git -c push.negotiate=true push

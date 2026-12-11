@@ -1,6 +1,8 @@
-# CrewHub
+# CrewHub (Slate)
 
-The Ninety9 Studios crew app, live at **crewhub.ninety9studios.com**.
+The Ninety9 Studios crew app, live at **crewhub.ninety9studios.com**. People see it as **Slate**
+(app name, icon, sign-in, emails, Slack messages); the repo, database, domain and Notion column
+keep the CrewHub name.
 
 Crew use it on their phones to see their shoots, grab tickets, set availability, track edits and log hours. It runs on its own: no Claude, no Mac, no AI needed. Zuhayr is the owner and Huzaifa is the partner and code reviewer.
 
@@ -26,7 +28,10 @@ src/
   screens/           one file per screen
   modules/index.ts   the modules registry: tab key -> screen (see "How to add a module")
   lib/hub.ts         reads/writes for the HUB System screens
-  styles/app.css     the Ninety9 look
+  styles/app.css     layout and base rules
+  styles/themes.css  Slate tokens: 4 styles x 3 palettes, fonts. The only file with color values
+  styles/slate.css   Slate components (cards, buttons, chips, nav, skeletons), loaded last
+  lib/theme.ts       look picker logic; saved per person (profiles.ui_style/ui_palette, 0033)
 public/              manifest, icon, robots.txt (no indexing)
 supabase/
   migrations/        numbered SQL files, run in order
@@ -62,7 +67,7 @@ Add `http://localhost:5173` to the Supabase project's Auth → URL Configuration
 ## Deploys
 
 - Push to `main` = live at crewhub.ninety9studios.com.
-- Push to any other branch = a Netlify preview link. Previews use the **staging** Supabase project (`crewhub-staging`), so nothing is tested on live crew.
+- Open a pull request = a free preview at **https://preview--ninety9-crewhub.netlify.app** (`preview.yml`, Netlify draft deploy, alias `preview`). One fixed address for every PR, so it's allow-listed once in Supabase Auth redirect URLs; the newest PR push is what it shows. Previews use the site's deploy-preview environment variables (the **staging** Supabase project, `crewhub-staging`), so nothing is tested on live crew.
 - Live deploys cost Netlify credits shared with the main website (15 each), so batch changes and merge to `main` about twice a week.
 
 ## Database changes
@@ -82,7 +87,10 @@ Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply
 | `functions` | push to `main` touching `supabase/functions` | deploy Edge Functions to staging, then prod (`supabase/config.toml` sets which skip JWT) | `SUPABASE_ACCESS_TOKEN` |
 | `backup` | nightly 3:17 AM Central | dump prod (schema + data) to `syed975/ninety9-crewhub-backups`, keep 30 | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `BRAIN_TOKEN` |
 | `brain-digest` | nightly 10:37 PM Central | counts (tickets, inactive crew, sync errors) to the brain's `Logs/crewhub/<date>.md`. No pay, no prices | `SUPABASE_ACCESS_TOKEN`, `BRAIN_TOKEN` |
+| `price-book` | nightly 11:07 PM Central, by hand, or `repository_dispatch` `price-book` | copies the brain's `Pricing/price-book.json` into `price_book` (staging until released; then set repo variable `PRICE_BOOK_TARGET=both`) | `BRAIN_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
+| `brain-sync` | hourly 8 AM–11 PM Central, or by hand (~17 runs a day, about 520 Actions minutes a month at most; unchanged hours write nothing) | brain → `brain_snapshot` for Office (staging until released; then set repo variable `BRAIN_SYNC_TARGET=both`); writes Zuhayr's Office ticks and answers back to the brain from **prod only** (four `.tools/state/crewhub-*.json` files + new `Handoffs/` notes to Chief of Staff, nothing else); a staging run never writes to the brain | `BRAIN_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
 | `health` | daily 8:23 AM Central | calls the `health` function; fails the job if not ok | none |
+| `mega-sorter` | `repository_dispatch` from `mega-folders`, every 2 hours 8 AM–10 PM Central, by hand | MEGA folder sorter (0037): exits at once when nothing is queued | `MEGA_EMAIL`, `MEGA_PASSWORD`, `SUPABASE_ACCESS_TOKEN` |
 
 Secrets are set in GitHub → Settings → Secrets → Actions (names only shown here). Every workflow can also be run by hand from the Actions tab (Run workflow).
 
@@ -106,6 +114,7 @@ Edge Functions in `supabase/functions` (shared code in `_shared/`):
 | `slack-actions` | Slack buttons | Grab shoot + edit / shoot / edit |
 | `calendar` | Calendar apps | `/calendar/<calendar_token>.ics`, the person's own items |
 | `dashboard-feed` | Ops dashboard artifact | JSON summary; needs `x-crewhub-key` |
+| `mega-folders` | `mega_kick()` from the 5-minute sync, owner buttons (pg_net) | Dispatches the `mega-sorter` GitHub Actions workflow, which makes the MEGA folders and links (0035, 0037). Needs `GH_DISPATCH_TOKEN` |
 | `health` | GitHub Actions, pg_cron | Self-check; `?post=ops` posts the daily status to #ops (14:23 UTC) |
 
 Rules the sync follows: Notion wins for shoot facts (title, date, time, place); CrewHub wins for grabs, status and hours. Nothing is deleted in Notion or CrewHub; cancelled work is marked cancelled. Client prices are never read. Money only goes to #ops.
@@ -127,10 +136,10 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY` (public by design; RLS protects the data)
 
-Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
+Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`, and `GH_DISPATCH_TOKEN` (starts the MEGA sorter workflow, 0037). `MEGA_EMAIL` / `MEGA_PASSWORD` live in GitHub Actions secrets, not Supabase. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
 
 ### Deploys
-`deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`; there are no Netlify preview links.
+`deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`. Pull requests get the preview address above from `preview.yml` (same Netlify site, never `--prod`).
 
 ## HUB System (M5)
 
@@ -138,8 +147,8 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 
 | Tab (module key) | Who | What |
 |---|---|---|
-| Command (`dash`) | owner | Shoots today / next 7 days, open tickets, crew requests, hours to approve, pay owed, edits due, sync status, link to the Command Center artifact. Sales/pipeline stay in the artifact for now. |
-| Creative (`creative`) | owner, partner | Huzaifa's dashboard: edit queue (step, holder, due, revisions), crew workload in hours (booked + quoted, next 14 days), schedule next 30 days (Confirmed / Quoted), creative requests with replies, deliverables tracker. **No money anywhere.** |
+| Command (`dash`) | owner | Zuhayr's home. **Needs you** (name claims, crew requests, hours to approve, shoots in 3 days with no crew, late edits, past/undated jobs; each row opens where it gets done), Today, Next 7 days, numbers (pay owed etc.), then folded: edits due, past or undated jobs, new ticket, sync, crew last seen. Sales/pipeline stay in the Command Center artifact for now. |
+| Creative (`creative`) | owner, partner | Huzaifa's home. **Needs you** (edits due in 3 days, deliverables in revisions, creative requests), then edit queue (step, holder, due, revisions), crew workload in hours (booked + quoted, next 14 days), schedule next 30 days (Confirmed / Quoted), creative requests with replies, deliverables tracker. **No money anywhere.** |
 | Crew hub (`crewhub`) | owner | Approvals, everyone's pages, Ask Zuhayr inbox with replies, shoot check-ins, hours waiting, feedback, edit queues, board pins, gear. Links to People / Pay / Shoots for the full screens. |
 | Hub (`hub`) | everyone | Team HUB: posts (pinned first), open tickets to grab, confirmed shoots next 14 days, who has what, the team, Links / How a shoot runs / Ground rules (owner + partner edit). |
 | Shoots, Availability, Edits, Deliveries, Hours, Me | everyone | Each person's own page. |
@@ -154,6 +163,22 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 **Default rate for new crew (0016).** `pay_settings.default_rate`, set in **Settings → Pay**. Money: owner reads/writes, partner reads only with `partner_money`, crew never. Empty by default. When set, approving a crew name claim adds a `pay_rates` row at that rate from that day, if the person has no rate yet.
 
 **Private clients.** `clients.private = true` (set it in the SQL editor for now): crew see the job type only (no client name, no address) on the Hub.
+
+## Navigation (0019)
+
+- Opening the app always lands on the role's home: Zuhayr → Command, partner → Creative, crew → Hub, editor-only crew → Edits (`src/lib/nav.ts`). The open tab is remembered for the session only, and only if the app was used in the last 30 minutes. Links win: `/link-slack`, and `?tab=<module key>&section=<name>` (e.g. `?tab=crewhub&section=approvals`).
+- Phone (under 900px): bottom bar with 4 tabs + More. More opens a sheet with the rest, grouped. Laptop: left sidebar with every tab.
+- Which 4 tabs: `modules.config.primary`, e.g. `{"owner":1,"partner":3,"crew":2}` (slot per role; `editor` = crew who only edit or design). Group: `modules.config.group` (`Work`, `Team`, `Admin`, `You`). Defaults for both are in `src/modules/index.ts`; 0019 writes them to the table once and never overwrites a changed value.
+- Badges: Crew hub = name claims + open requests (owner). Hub = open jobs to grab (crew).
+- First paint uses what the phone already has (saved module list, a read-only snapshot of the screen from last time, or skeleton rows), then fresh data replaces it. Snapshots live in the same IndexedDB store as the offline reads and are cleared on sign-out.
+- Screens add `id="sec-<name>"` to sections that links and "Needs you" rows jump to.
+
+## Time and pay (0022)
+
+- **Clock in / out** (Hours, and on a shoot you hold on its day). The start time is stored in `time_clock`, so the timer keeps going if the app closes. One running clock per person. Clock out adds a **pending** hours entry rounded to the nearest 15 minutes (under 8 minutes logs nothing), with the clock times in the note. Crew only write clocks through `clock_in()`, `clock_out()`, `clock_cancel()`.
+- **Timesheet** (Hours): Mon–Sun with status chips and estimated pay from `my_week()`, plus pay statements from `my_pay_statements()`. Both return only the caller's rows. Rate: `pay_rates`, else `pay_settings.default_rate`, else $25 (`pay_rate_on()`, server only).
+- **Payroll** tab (owner; partner read only with `partner_money`): add a period, close it (approved hours up to the end date that aren't in a period yet become `pay_lines` per person and rate, rates locked), export CSV, mark paid for everyone or one person (lines and hours flip to paid; one `pay` notification per person with dates and hours, no dollars). A closed period with nothing paid can be reopened. Hours in a closed period can't be changed outside Payroll (`PERIOD_LOCKED`).
+- Money rules: `pay_periods` and `pay_lines` are owner-only, partner with `partner_money`, crew never (they use the two functions above). Command shows "pay period ready to close" when a period has ended with approved hours not yet in a period.
 
 ## How to add a module
 
@@ -187,4 +212,91 @@ and its registry line: `invoices: { label: 'Invoices', roles: ['owner'], sort: 3
 
 **Toggles are UI only.** Switching a module on, or giving a role access to it in Settings, only changes which tabs show. It never changes what data anyone can read: money and private tables are protected by row-level security on the tables themselves, whatever the toggles say. If the `modules` table is empty or can't be read, the app uses the defaults in `src/modules/index.ts`.
 
-Stubs already in the table, switched off: `sales` (owner), `quote` (owner + partner; will read `Pricing/price-book.json` from the brain, never a copy), `booking` (Booking Intake), `brain` (read-only brain views).
+Stubs already in the table, switched off: `sales` (owner). The old `brain` stub is hidden for everyone since 0025 (Office replaces it; the row is kept).
+
+## Office and Booking intake (0025)
+
+**Office** (owner only, Admin): the brain, read in the app. One page with jump chips:
+- **Today:** Zuhayr's tasks (open handoffs to Syed/Zuhayr, unticked items in `Systems/CrewHub App/Needs Zuhayr.md`, and `dash_inputs.json` `tasks` if Chief of Staff adds them) with a check box (`office_task_done`); Claude's tasks read only (dash_inputs `tasks` owner Claude, else open handoffs to chats due today or earlier).
+- **Decisions:** `dash_inputs.json` `decisions` with one-tap options (split on " · ", text in brackets is the hint) and an "Other answer" box. Taps go to `office_answers` (audited). Command's "Needs you" shows the count still waiting.
+- **Handoffs:** open `Handoffs/` notes, filter by role, late and due-today highlighted. Read only.
+- **Chats:** each role in `Roles.md` with its newest `Logs/<date>.md` section line and time (CrewHub App Builder from its Progress.md), plus when the brain last synced.
+
+Data: `brain_snapshot` (one row), built by `scripts/brain-snapshot.mjs` and written by `brain-sync.yml` / `scripts/brain-sync.mjs` after a shape check (a broken snapshot never replaces a good one). The workflow runs hourly 8 AM–11 PM Central with no npm install and a 3-minute cap; when the brain commit, day, ticks and answers hash matches `brain_snapshot.input_hash`, it writes nothing. **Expected cost: about 17 runs a day, each billed as 1 minute, so ~520 GitHub Actions minutes a month at most.** **Write-back is prod only:** staging is a test database, so a staging run reads the brain into staging's snapshot and writes nothing to the brain (`tests/brain/sync_test.ts` checks this). A prod run (`BRAIN_SYNC_TARGET=prod` or `both`) writes ticks to `.tools/state/crewhub-task-done.json` and answers to `.tools/state/crewhub-answers.json`, and adds one `Handoffs/<date> Zuhayr answered ... via CrewHub.md` note to Chief of Staff per new or changed answer. It never edits or deletes any other brain file; the workflow refuses to commit if anything else changed. All four tables are owner only.
+
+**Command in Slate data** (0034, owner only): `command_center()` returns Zuhayr's whole command view in one call (shapes in `src/lib/command-types.ts`; crew, partner, even with `partner_money`, and service_role get null). Sources: `leads_mirror` (Notion Leads, mirrored every 5 minutes by `notion-sync`, `_shared/leads.ts` + `_shared/leads_map.ts`; only live deals, the warm pipeline and stage 4+, no contact details; needs the Leads database shared with the CrewHub Notion connection), the brain snapshot's `cc` part (`scripts/brain-command.mjs`: retainers, channels, hours saved, Claude's board, weather, brain map), `schedule_lanes()` and `crew_workload()`. Writes: `cc_decide` → `office_answers`, `cc_task_done` → `office_task_done`, `cc_personal_todo` → `office_todos`, `cc_deal_paid` → `deal_paid_marks` ("Got it"); brain-sync copies the last two to `.tools/state/crewhub-todos.json` and `crewhub-paygot.json` (prod only), and the notion-sync clears a mark once Deal Desk has moved that lead's Pay status on. Staging and local fixture rows: `supabase/fixtures/0034_command_center.sql` (made-up businesses; refuses to run where real leads exist).
+
+**Booking intake** (owner + partner, Work): read-only list of the Notion Booking Intake form, mirrored every 5 minutes by `notion-sync` (`_shared/booking.ts`, mapping in `_shared/booking_map.ts`). `booking_intake` has no money or contact details (owner + partner read); budget, Deal Desk notes, email, phone and extra notes are in `booking_intake_private` (owner only, even with `partner_money` on). "Make quote" opens Quotes filled in from the request (shown to the partner only with `partner_money`). Nothing is written to Notion.
+
+## Quotes (0024)
+
+The Quotes tab prices a lead from the brain's price book. Owner; partner only while `partner_money` is on; crew never.
+- **Prices come from the brain only.** `price-book.yml` mirrors `Pricing/price-book.json` into `price_book` (one row). Nobody edits prices in the app.
+- **Engine:** `src/lib/quote.ts` is a port of the brain's `.tools/scripts/systems/quote.py`. If quote.py changes, change quote.ts the same way and run `python3 scripts/quote-cases.py <brain clone>` to refresh `tests/quote/` (cases come from quote.py's own output). `deno test --node-modules-dir=none tests/` checks they match to the cent (CI runs it).
+- **Screen:** paste the lead's message and/or fill the fields → options with line items, Zuhayr-only cost/profit, OK / Needs Zuhayr → client text to copy → Save quote (`quotes`) → Create shoot draft (`quote_bookings`, pending until Zuhayr confirms). Nothing is sent to a client and nothing is written to Notion.
+
+
+## Shoot pages and Schedule (0020)
+
+- **Shoot page**: `?tab=shoots&shoot=<id>` (`src/screens/shoot.ts`, link state in `src/lib/shootlink.ts`). Opens from Shoots, Schedule, Hub (open jobs, confirmed shoots, offers) and Command (Today, Next 7 days). Shows title, date, call time, time, place with Apple / Google Maps, crew (color, what they're doing), open spots, shot list, gear held by the crew on it, notes, delivered MEGA links and a thread. Switching tabs closes it. Everything comes from `shoot_page()`, shaped per person: crew get private clients by job type (`public_title()`, same rule as `publicTitle()` in `_shared/mapping.ts`), first names, no phone numbers, and only their own check-in. No prices anywhere.
+- **Check-in**: "I'm here" on the shoot day calls `check_in()`: RSVP "here" with the time (`rsvps.checked_in_at`, crew can't write it directly), and their shoot part moves to started. Zuhayr and Huzaifa see the time next to each name.
+- **Call time and notes**: owner/partner edit them on the page (`set_shoot_info()`, `shoots.call_time` + `notes_for_crew`). The Notion sync never writes either.
+- **Thread** (`shoot_comments`): read and write only by people on the shoot, Zuhayr and Huzaifa. Crew can't read threads of shoots they're not on (RLS).
+- **Offers** (`ticket_offers`): from an open spot on a shoot page, owner/partner pick a person (free people that day first, from Availability) and tap Offer (`offer_ticket()`). The person gets an `offer` notification (Inbox + push + Slack DM if linked, through `notify()`, 0021) and sees it at the top of Hub. Accept grabs it through `grab_ticket()`, the same path as the Grab button (`respond_offer()`); Decline frees it. Offers expire when the shoot starts (`shoot_start_at()`: start time in Central, end of the day if there's no time); the 5-minute sync marks them expired (`_shared/offers.ts`). Not for Quoted shoots.
+- **Schedule** tab (`schedule`, all roles, group Work, in More on phones): Agenda (default on phones), Week, Month (default on laptops). Crew see their shoots plus confirmed ones they can grab; owner/partner see all with crew colors and, in Week/Month, "Who's free" for the picked day (`who_is_free()`, partner doesn't get Zuhayr's row).
+
+## MEGA folders (0035, folder sorter 0037)
+
+When a job is booked, the app makes its MEGA folders and puts the right links on each ticket, so crew upload and deliver in the right place and the link reaches Zuhayr. The app never reads files.
+
+**Account:** Zuhayr's main MEGA account (56 TB, 2-step off). `Ninety9 Crew` sits in its own Cloud Drive and he shares it once with each crew member's MEGA account (read and write). The F18 helper path still works if ever needed: the worker looks for `Ninety9 Crew` in the account's own drive first, then among its incoming shares.
+
+**Layout** (`placeOf()` in `supabase/functions/_shared/mega.ts`):
+
+```
+/Ninety9 Crew/Retainers/<Client>/<YYYY-MM>/<YYYY-MM-DD> <Job>/     retainer clients
+/Ninety9 Crew/Marketplace jobs/<Client>/<YYYY-MM-DD> <Job>/        marketplace clients (real client name)
+/Ninety9 Crew/_Inbox/<YYYY-MM-DD> <Job>/                           no client yet (Move to client)
+/Ninety9 Crew/_Tasks/<YYYY-MM-DD> <title>/                         tasks with "Needs a folder"
+
+inside every job folder:
+  Raw/                      footage, flat, don't rename
+  Delivery/Photos/
+  Delivery/Video/Short form/
+  Delivery/Video/Long form/
+  Delivery/Graphics/
+```
+
+Edit tickets on a shoot use the shoot's folder. Edit-only tickets get `<YYYY-MM-DD> <Project>` under the same client (and month) with the same tree. Private clients use their real name in MEGA (only Zuhayr and the crew on the job get links); the app still shows public titles to other crew.
+
+**Client kind:** `clients.kind` is `retainer` or `marketplace` (0037). The 5-minute sync works it out (`_shared/client_kind.ts`): it finds the client's Notion lead by business name (best effort; the match is kept in `lead_id` / `lead_match`). The lead's **Deal type** comes first when set (Retainer → retainer, One-off → marketplace; mirrored as `leads_mirror.deal_type`), then its Source: Thumbtack, Craigslist, GigSalad, Yelp, Nextdoor, Eventective, Bark, Google LSA and Facebook Marketplace mean marketplace; any other source means retainer. With neither, private clients are marketplace and the rest retainer. Zuhayr can set it on **Clients** (Office, owner only, `set_client_kind()`); his pick wins over the sync, and **Auto** hands it back. Changing a client's kind moves its folders on the next MEGA run.
+
+**Links on the ticket:** every ticket card (Jobs → To shoot / To edit, All tickets) and the shoot page show **Open Raw** and **Open Delivery/<folder>**. Which Delivery folder is picked from the ticket (`delivery_slot()` in SQL, `deliverySlot()` in TS, same rule): photo shoots and photo edits → Photos; reels, shorts, TikToks → Video/Short form; long videos and recaps → Video/Long form; graphics and flyers (and design tickets) → Graphics; anything else → Delivery. Crew get links for their own tickets only (`ticket_links()`, `shoot_folder()`). Steps on the card: "Footage → Raw (flat, don't rename)" and "Finished work → Delivery/<folder>, then tap Delivered."
+- **Done uploading** (shoot tickets) is as before (`done_uploading()`).
+- **Delivered** (edit and design tickets, `mark_delivered()`): sets `tickets.delivered_at`, fills the edit's review link with the Delivery link (the edit moves to In review), and tells Zuhayr (and Huzaifa for crew edits) with the link (`delivered` notification). "Send another link instead" stays for Frame.io / Drive.
+
+**Who does the MEGA work: a GitHub Actions worker, not an Edge Function.** megajs loads and decrypts the whole account tree at login, and the main 56 TB account is too big for the Edge Functions' 2 s CPU / 256 MB limits.
+- `.github/workflows/mega-sorter.yml` runs `scripts/mega-sorter/run.ts` (Node 22, `--experimental-strip-types`, megajs 1.3.10 pinned in `scripts/mega-sorter/package.json`). It reuses `_shared/mega.ts` and `_shared/mega_worker.ts`, which Deno tests with a fake MEGA account.
+- Started by `repository_dispatch` (`mega-sorter`). The `mega-folders` Edge Function is now only a dispatcher: `mega_kick()` in the 5-minute sync calls it only when jobs are queued (`mega_pending()`), at most every 10 minutes; **Make folders now**, **Rename folder**, **Move to client** and a client kind change call it at once. Fallback cron every 2 hours, 8 AM to 10 PM Central.
+- Cheap on minutes: the first step checks the queue with plain fetch (no npm install, no MEGA login) and the job ends there when nothing waits. 8 fallback runs a day at 1 billed minute each (about 225-240 minutes a month), plus one run per batch of work.
+- Each run that does work logs one `mega_runs` row: ok / failed, login time, total time, memory, item count. Zuhayr sees "MEGA last run: ok, 42s" on **Clients** and on each shoot page (owner only, RLS).
+- **Old folders:** F17/F18 folders (01 Raw ... 04 Final) are moved once, by handle, into the new path (`layout` 1 → 2). Their links keep working; the old 01-04 subfolders stay inside, untouched. Nothing outside `Ninety9 Crew` is ever moved, and nothing is deleted.
+- **Idempotent:** the saved folder handle is reused first, then a folder with the same name; nothing is made twice. Two jobs with the same name get `(2)`. Rows are locked while a run works on them, so two runs never make the same folder.
+- **Errors:** one job failing is marked `error` with the text and the rest go on; errors retry hourly, 5 times, or when queued again. A re-sort that fails keeps the old links working and shows "Not re-sorted: ..." to Zuhayr.
+- **Secrets:** GitHub → Settings → Secrets → Actions: `MEGA_EMAIL`, `MEGA_PASSWORD` (typed in by Zuhayr; never printed, error text has them blanked out). `SUPABASE_ACCESS_TOKEN` (already there) lets the worker find each project's service key, which is masked in the log. Supabase → Edge Functions → Secrets: `GH_DISPATCH_TOKEN`, a fine-grained GitHub token for `syed975/ninety9-crewhub` with **Contents: read and write** (what `repository_dispatch` needs). Without the MEGA secrets every run is a dry run (logs what it would make, makes nothing).
+- **Uploading:** MEGA export links are view only. Crew upload through the shared `Ninety9 Crew` folder in their own MEGA app. megajs can't make MEGA "file requests" (upload-only links).
+
+## Look (Slate)
+
+Slate has 12 looks: 4 styles (Slate, Glass, Grid, Call Sheet) x 3 palettes each, plus Auto (Call Sheet / Paper & Red when the phone is in light mode, Slate / Ink & Red when dark). Default: Slate / Ink & Red. Everyone picks theirs on **Me → Appearance**; it is saved on the phone and on their own profile row (`profiles.ui_style` + `ui_palette`, 0033), so it follows them. Zuhayr sets the team default in **Settings → Team look** (`settings.ui_style` + `ui_palette`, read by `team_look()`).
+
+- `<html data-style="slate|glass|grid|callsheet" data-palette="...">`, set by `src/lib/theme.ts`. No inline styles (CSP).
+- `src/styles/themes.css` (from the Slate design package in the brain) holds every color, font and radius token: `--bg --surface --surface2 --border --control-border --text --text2 --text3 --accent --accent-text --on-accent --success --warning --danger --info`, motion `--dur-* --ease-*`, `--touch-min` (44px, 52px in Call Sheet). It is the only CSS file with color values. Old names (`--panel --line --muted --err --radius`) are aliased.
+- `src/styles/slate.css` draws the shared classes (`.card`, `.row`, `.job`, `.btn`, `.chip`, `.tabs`, nav, sheet, toast, skeletons) and each style's texture (Slate: clapper band on `.hero`; Glass: frosted bars; Grid: chamfers and `[ ]` labels; Call Sheet: 2px rules, outlined status chips). Screens use the tokens; no hex values in screen CSS or `src/screens/*.ts`.
+- Status is a word plus a color: `.chip.ok` / `.wn` / `.dg` / `.in` (and `.chip.on` for done states).
+- Loading uses stripe-shimmer skeletons (`.skel-row`, `.skel-block`), never spinners. Reduced motion turns them off.
+- Fonts are self-hosted in `public/fonts` (Inter, Archivo, JetBrains Mono). No Google Fonts; the CSP allows `'self'` only.
+
+## Home: Now, Next, Needs you
+
+Home (`src/screens/homepage.ts` + `homeframe.ts`) opens first. Same frame for every role: glance header (date, Synced / Offline · saved, greeting, avatar), one hero card, three shortcuts, **Needs you** (max 3 rows by urgency, "See all (n)"), a context block (week strip for crew and owner, edit queue for the partner) and a smart button pinned above the tab bar. Crew's smart button follows the day: Call sheet → Directions (2h before call) → Check in (15 min before) → Upload footage (after wrap) → Log hours, else the top Needs you item or Grab a job. Every other Home card draws under the frame and keeps Edit home layout. Data: `home_dashboard()` (0030) and `home_frame()` (0033: 7-day strip, owner-only booked $, my next shoot's shot count / upload / hours state, empty availability, edit queue and next delivery for owner/partner).

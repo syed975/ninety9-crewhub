@@ -20,6 +20,7 @@ import { closeShoot } from '../lib/shootlink';
 import type { Ctx } from '../modules/types';
 import '../styles/shoots.css';
 import '../styles/field.css';
+import { shootStatus } from '../lib/status';
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const RSVP: Record<string, string> = { yes: 'Yes', no: 'No', maybe: 'Maybe', here: "I'm here", wrapped: 'Wrapped' };
@@ -50,7 +51,7 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   const root = h('div', { class: 'shoot' }, back);
 
   // ---- head: title, status, when, where
-  const status = p.status === 'tentative' ? 'Quoted' : p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Cancelled' : 'Confirmed';
+  const status = shootStatus(p.status, p.crew.length > 0);
   root.append(h('h2', { class: 'shoot-title' }, p.title),
     h('div', { class: 'actions' }, h('span', { class: 'chip on' }, status), p.kind ? h('span', { class: 'chip' }, p.kind) : null,
       p.client ? h('span', { class: 'chip' }, p.client) : null));
@@ -266,7 +267,7 @@ function openRow(s: OpenSlot, p: ShootPage, team: { id: string; name: string; ro
       h('span', { class: 'meta' }, `Offered to ${o.name}, waiting`),
       h('button', { type: 'button', class: 'btn small', onclick: (async () => ctx.refresh((await withdrawOffer(o.id)) ?? 'Offer taken back.')) as EventListener }, 'Take back'))))
       : null,
-    p.status === 'tentative' ? h('p', { class: 'meta muted mt8' }, 'Quoted shoots can be offered once they are confirmed.')
+    p.status === 'tentative' ? h('p', { class: 'meta muted mt8' }, 'Inquiry shoots can be offered once they are booked.')
       : h('div', { class: 'actions mt8' }, pick, send),
     msg);
 }

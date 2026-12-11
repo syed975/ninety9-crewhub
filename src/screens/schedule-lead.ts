@@ -11,6 +11,9 @@ import { addDays, centralToday, longDay, scheduleLanes, type LaneRow } from '../
 import { openShoot } from '../lib/shootlink';
 import type { Ctx } from '../modules/types';
 import '../styles/lanes.css';
+import { shootStatus } from '../lib/status';
+
+const INQUIRY = shootStatus('tentative'); // Notion Tentative (quoted), same word everywhere
 
 export type LeadView = 'master' | 'lanes' | 'load';
 
@@ -57,7 +60,7 @@ function bar(color: string, square = false): SVGSVGElement {
   return svg;
 }
 
-const tip = (r: LaneRow) => [who(r) + ': ' + r.title, r.start_time, r.place, quoted(r) ? 'Quoted' : 'Confirmed',
+const tip = (r: LaneRow) => [who(r) + ': ' + r.title, r.start_time, r.place, quoted(r) ? INQUIRY : 'Confirmed',
   r.est_hours ? r.est_hours + 'h' : null, r.clash ? 'Double-booked' : null].filter(Boolean).join(' · ');
 
 // One event. A button where it's big enough to tap (Lanes); a span inside a day button (Master).
@@ -78,7 +81,7 @@ function ev(r: LaneRow, open: (id: string) => void, tag: 'button' | 'span'): HTM
 function key3(): HTMLElement {
   const sw = (isQuoted: boolean, clash: boolean) => h('span', { class: 'ev key-ev' + (isQuoted ? ' q' : '') + (clash ? ' x' : '') }, evBack(NOBODY, isQuoted));
   return h('p', { class: 'lane-key' },
-    h('span', {}, sw(false, false), 'Confirmed'), h('span', {}, sw(true, false), 'Quoted'), h('span', {}, sw(false, true), 'Double-booked'));
+    h('span', {}, sw(false, false), 'Confirmed'), h('span', {}, sw(true, false), INQUIRY), h('span', {}, sw(false, true), 'Double-booked'));
 }
 
 const failed = () => h('p', { class: 'empty' }, "The schedule didn't load. Pull down to try again.");
@@ -141,7 +144,7 @@ function personRow(r: LaneRow, open: (id: string) => void): HTMLElement {
     h('span', { class: 'when' }, r.start_time || 'All day'),
     h('span', { class: 'grow' }, h('b', {}, r.title),
       h('span', { class: 'meta block' }, bar(safe(r.color), true), ' ', [who(r), r.place, r.est_hours ? r.est_hours + 'h' : null].filter(Boolean).join(' · '))),
-    h('span', { class: 'chip' + (r.clash || !r.person_id ? ' on' : '') }, r.clash ? 'Double-booked' : quoted(r) ? 'Quoted' : 'Confirmed'));
+    h('span', { class: 'chip' + (r.clash || !r.person_id ? ' on' : '') }, r.clash ? 'Double-booked' : quoted(r) ? INQUIRY : 'Confirmed'));
 }
 
 // ---------------------------------------------------------------- Lanes
@@ -227,12 +230,12 @@ function load(root: HTMLElement, today: string, rows: LaneRow[], people: Workloa
       return h('div', { class: 'wk-day' + (i === 0 ? ' today' : '') },
         h('h4', {}, h('span', {}, i === 0 ? 'TODAY' : dt.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase()), h('span', {}, String(dt.getDate()))),
         ...list.map((s) => h('button', { type: 'button', class: 'wk-sh' + (quoted(s) ? ' q' : ' c') + (s.anyClash ? ' x' : ''),
-          title: [s.title, s.start_time, quoted(s) ? 'Quoted' : 'Confirmed', s.anyClash ? 'Clash' : null].filter(Boolean).join(' · '),
+          title: [s.title, s.start_time, quoted(s) ? INQUIRY : 'Confirmed', s.anyClash ? 'Clash' : null].filter(Boolean).join(' · '),
           onclick: (() => open(s.shoot_id)) as EventListener }, (s.anyClash ? '! ' : '') + (shortTime(s.start_time) ? shortTime(s.start_time) + ' ' : '') + s.title)),
         list.length ? null : h('span', { class: 'wk-none' }, '—'),
         loadBar);
     })),
-    h('p', { class: 'lane-key' }, h('span', {}, h('i', { class: 'k-c' }), 'Confirmed'), h('span', {}, h('i', { class: 'k-q' }), 'Quoted'),
+    h('p', { class: 'lane-key' }, h('span', {}, h('i', { class: 'k-c' }), 'Confirmed'), h('span', {}, h('i', { class: 'k-q' }), INQUIRY),
       h('span', {}, h('i', { class: 'k-x' }), 'Same person, overlapping'))));
 
   // Crew load: booked vs quoted shoot hours, next 14 days (crew_workload).
@@ -255,5 +258,5 @@ function load(root: HTMLElement, today: string, rows: LaneRow[], people: Workloa
       h('span', { class: 'ld-name' }, bar(c, true), ' ', p.name), svg,
       h('span', { class: 'ld-v' }, h('b', {}, b + 'h'), h('span', {}, q + 'h')));
     })) : h('p', { class: 'empty' }, 'No one to show.'),
-    h('p', { class: 'lane-key' }, h('span', {}, h('i', { class: 'k-c' }), 'Booked'), h('span', {}, h('i', { class: 'k-q' }), 'Quoted, not booked'))));
+    h('p', { class: 'lane-key' }, h('span', {}, h('i', { class: 'k-c' }), 'Booked'), h('span', {}, h('i', { class: 'k-q' }), INQUIRY))));
 }

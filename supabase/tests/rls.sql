@@ -379,8 +379,8 @@ do $$
 begin
   update public.modules set enabled = true where key = 'sales';
   if not exists (select 1 from public.modules where key = 'sales' and enabled) then raise exception 'FAIL: owner cannot toggle a module'; end if;
-  -- 0030 moves Command off slot 1 (Home takes it); the group from 0019 stays.
-  if not exists (select 1 from public.modules where key = 'dash' and config->>'group' = 'Admin' and config ? 'primary') then raise exception 'FAIL: 0019 bottom bar slots missing'; end if;
+  -- 0030 moves Command off slot 1 (Home takes it); 0032 moves its group from Admin to Office.
+  if not exists (select 1 from public.modules where key = 'dash' and config->>'group' = 'Office' and config ? 'primary') then raise exception 'FAIL: 0019 bottom bar slots missing'; end if;
   if not exists (select 1 from public.modules where key = 'home' and config->'primary'->>'crew' = '1' and config->'primary'->>'owner' = '1') then raise exception 'FAIL: 0030 Home is not slot 1'; end if;
   if exists (select 1 from public.modules where key = 'hub' and 'crew' = any (roles)) then raise exception 'FAIL: 0030 Hub still a crew tab'; end if;
   if not exists (select 1 from public.crew_workload(14) where name = 'Test Owner') then raise exception 'FAIL: owner workload misses own row'; end if;
@@ -2632,7 +2632,9 @@ begin
   if j is null or j->>'role' <> 'crew' then raise exception 'FAIL: crew Home is empty'; end if;
   if j ?| array['needs', 'nums', 'decisions', 'intake', 'sync', 'crewnow', 'creative', 'load', 'sched', 'days'] then
     raise exception 'FAIL: crew Home has owner/partner cards (needs, numbers, decisions, intake, sync ...)'; end if;
-  if j::text ~* '(zedprivate|private person|secret st|1 home st|smith proposal|rls intake client|rls search decision|rls quote lead|rls search note b|b edit|995|777|\$500)' then
+  -- 995 (quote price) and 777 (decision dollars) as whole numbers only: random uuids and
+  -- microsecond timestamps in the payload can contain those digits (flaky before).
+  if j::text ~* '(zedprivate|private person|secret st|1 home st|smith proposal|rls intake client|rls search decision|rls quote lead|rls search note b|b edit|\m995\M|\m777\M|\$500)' then
     raise exception 'FAIL: crew Home leaks a private client, someone else''s row, a price or decision dollars'; end if;
   if (j->'week'->>'est_pay')::numeric is distinct from
      (select round(coalesce(sum(est_pay), 0), 2) from public.my_week((j->'week'->>'start')::date)) then
@@ -2675,7 +2677,7 @@ begin
   if not (j ?& array['creative', 'load', 'sched', 'intake', 'week']) then raise exception 'FAIL: partner Home misses its cards'; end if;
   if j ?| array['needs', 'nums', 'decisions', 'sync', 'crewnow'] then raise exception 'FAIL: partner Home has owner-only cards'; end if;
   if (j->>'pay')::boolean or j->'week'->>'est_pay' is not null then raise exception 'FAIL: partner without partner_money gets $ on Home'; end if;
-  if j::text ~* '(\$500|rls-intake@|995|777)' then raise exception 'FAIL: partner Home has a budget, contact, price or decision dollars'; end if;
+  if j::text ~* '(\$500|rls-intake@|\m995\M|\m777\M)' then raise exception 'FAIL: partner Home has a budget, contact, price or decision dollars'; end if;
   if not exists (select 1 from jsonb_array_elements(j->'intake'->'list') x where x->>'id' = 'rls-test-intake') then
     raise exception 'FAIL: partner Home misses booking intake'; end if;
   update public.profiles set home_layout = '{"order":["x"]}' where person_id = '00000000-0000-0000-0000-0000000000c1';
@@ -2978,6 +2980,151 @@ do $$
 begin
   perform pg_temp.rls_expect('select public.team_look()', 'permission denied');
   perform pg_temp.rls_expect('select public.home_frame()', 'permission denied');
+end $$;
+
+-- 32. Hubs and bars (0032). Own rows by fixed id, 20 days out so earlier sections' shoots
+-- never overlap: crew A holds "RLS 32 held" (10 AM–12 PM); 32f2 is an open 11 AM shoot
+-- (clash), 32f3 an open 3 PM shoot (no clash).
+reset role;
+update public.settings set partner_money = false where id = 1;
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, status) values
+  ('00000000-0000-0000-0000-0000000032a1', '00000000-0000-0000-0000-00000000c11e', 'RLS 32 held', 'Video', public.central_today() + 20, '10 AM', '12 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-0000000032a2', '00000000-0000-0000-0000-00000000c11e', 'RLS 32 clash', 'Video', public.central_today() + 20, '11 AM', null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000000032a3', '00000000-0000-0000-0000-00000000c11e', 'RLS 32 later', 'Video', public.central_today() + 20, '3 PM', null, 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, start_time, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000032f1', '00000000-0000-0000-0000-0000000032b1', '00000000-0000-0000-0000-0000000032a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 32 held', public.central_today() + 20, '10 AM', 'grabbed', '00000000-0000-0000-0000-0000000000c1', 2),
+  ('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000032b2', '00000000-0000-0000-0000-0000000032a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 32 clash', public.central_today() + 20, '11 AM', 'open', null, 2),
+  ('00000000-0000-0000-0000-0000000032f3', '00000000-0000-0000-0000-0000000032b3', '00000000-0000-0000-0000-0000000032a3', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 32 later', public.central_today() + 20, '3 PM', 'open', null, 2);
+set local role authenticated;
+
+-- Crew A: grab of an overlapping shoot is refused with "Clashes with ..."; a later one goes through.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    perform public.grab_ticket('00000000-0000-0000-0000-0000000032f2', false);
+    raise exception 'FAIL: crew grabbed a shoot that clashes with their own';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+    if sqlerrm <> 'Clashes with RLS 32 held' then raise exception 'FAIL: clash refusal has the wrong text (%)', sqlerrm; end if;
+  end;
+  perform public.grab_ticket('00000000-0000-0000-0000-0000000032f3', false);
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000032f3' and person_id = public.my_person_id()) then
+    raise exception 'FAIL: crew could not grab a shoot that does not clash'; end if;
+  begin
+    perform public.assign_ticket('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000000c2');
+    raise exception 'FAIL: crew can call assign_ticket';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+  begin
+    perform public.grab_clash('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000032f2');
+    raise exception 'FAIL: crew can call grab_clash';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- Hub counts: crew get their own counts, no money, no lead or owner counts.
+do $$
+declare j jsonb := public.hub_counts();
+begin
+  if j is null or j->'money' <> 'null'::jsonb then raise exception 'FAIL: crew hub_counts has money counts (%)', j->'money'; end if;
+  if j ?| array['people', 'onboarding', 'booking', 'on_now', 'crewhub', 'office', 'sync_errors'] then
+    raise exception 'FAIL: crew hub_counts has lead or owner counts'; end if;
+  if (j->>'inbox')::int <> (select count(*) from public.notifications where person_id = public.my_person_id() and read_at is null) then
+    raise exception 'FAIL: crew hub_counts inbox is not their own'; end if;
+end $$;
+
+-- Slack grab (service role, grab_ticket_as): the same clash refusal.
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  begin
+    perform public.grab_ticket_as('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000032f2', false);
+    raise exception 'FAIL: Slack grab of a clashing shoot went through';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+    if sqlerrm not like 'Clashes with %' then raise exception 'FAIL: Slack clash refusal has the wrong text (%)', sqlerrm; end if;
+  end;
+end $$;
+reset role;
+
+-- Partner: no money counts with partner_money off; money counts with it on.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.hub_counts();
+begin
+  if j->'money' <> 'null'::jsonb then raise exception 'FAIL: partner without partner_money gets Money hub counts'; end if;
+  if not (j ? 'people' and j ? 'on_now') then raise exception 'FAIL: partner hub_counts misses the Crew hub counts'; end if;
+  if j ?| array['crewhub', 'office', 'sync_errors'] then raise exception 'FAIL: partner hub_counts has owner-only counts'; end if;
+  begin
+    perform public.assign_ticket('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000000c1');
+    raise exception 'FAIL: partner can assign directly';
+  exception when others then
+    if sqlerrm like 'FAIL%' then raise; end if;
+  end;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if jsonb_typeof(public.hub_counts()->'money') <> 'object' then raise exception 'FAIL: partner with partner_money gets no Money hub counts'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+
+-- Owner: can still assign the clashing shoot; gets the clash back as a warning. Money counts on.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare w text;
+begin
+  w := public.assign_ticket('00000000-0000-0000-0000-0000000032f2', '00000000-0000-0000-0000-0000000000c1');
+  if w is distinct from 'RLS 32 held' then raise exception 'FAIL: owner assign did not warn about the clash (%)', w; end if;
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000032f2'
+                  and person_id = '00000000-0000-0000-0000-0000000000c1' and status = 'grabbed') then
+    raise exception 'FAIL: owner could not assign a clashing shoot'; end if;
+  if jsonb_typeof(public.hub_counts()->'money') <> 'object' or not (public.hub_counts() ? 'crewhub') then
+    raise exception 'FAIL: owner hub_counts misses money or owner counts'; end if;
+end $$;
+
+-- Bars: rows at the old value get the new bar; a row Zuhayr changed by hand is left alone.
+reset role;
+update public.modules set config = jsonb_set(config, '{primary}', '{"owner":2}') where key = 'pay';
+update public.modules set config = jsonb_set(config, '{primary}', '{"partner":4,"crew":3,"editor":2}') where key = 'edits';
+update public.modules set config = jsonb_set(config, '{group}', '"My stuff"') where key = 'gear';
+select public.nav_bars_0032();
+do $$
+begin
+  if (select config->'primary' from public.modules where key = 'pay') <> '{"owner":2}'::jsonb then
+    raise exception 'FAIL: 0032 bars overwrote a bar slot changed by hand'; end if;
+  if (select config->>'group' from public.modules where key = 'gear') <> 'My stuff' then
+    raise exception 'FAIL: 0032 overwrote a group changed by hand'; end if;
+  if (select config->'primary' from public.modules where key = 'edits') <> '{"partner":3,"editor":2}'::jsonb then
+    raise exception 'FAIL: 0032 bars did not update a row still at the 0030 value'; end if;
+  if (select config->'primary' from public.modules where key = 'home') <> '{"owner":1,"partner":1,"crew":1,"editor":1}'::jsonb
+     or (select config->'primary' from public.modules where key = 'jobs') <> '{"owner":3,"crew":3,"editor":3}'::jsonb then
+    raise exception 'FAIL: 0032 bars missing on home or jobs'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  begin
+    perform public.nav_bars_0032();
+    raise exception 'FAIL: crew can run nav_bars_0032';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 reset role;

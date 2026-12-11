@@ -13,6 +13,7 @@ import type { Ctx } from '../modules/types';
 import { clockLine } from './clock';
 import { centralToday, myClock } from '../lib/pay';
 import { when } from './tickets';
+import { ticketStatus } from '../lib/status';
 
 type Refresh = (msg?: string) => void;
 
@@ -89,7 +90,7 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
       h('button', { type: 'button', class: 'btn', onclick: (() => { if (confirm('Give this shoot back so someone else can grab it?')) void act(() => releaseTicket(t.id), 'Given back.'); }) as EventListener }, 'Give back'),
     ) : null,
     !live && me.role === 'owner' ? reviewForm(t, revs, nameOf, refresh) : null,
-    !live && me.role !== 'owner' ? h('span', { class: 'chip' }, t.status === 'done' ? 'Done' : 'Past') : null,
+    !live && me.role !== 'owner' ? h('span', { class: 'chip' }, t.status === 'done' ? ticketStatus(t.status) : 'Past') : null,
   );
 
   return h('div', {},

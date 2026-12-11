@@ -1,5 +1,5 @@
 // Where the app opens. Every open and every sign-in lands on Home (0030), everyone's own
-// dashboard (the partner: Creative). If Zuhayr switches Home off, the old home tabs are used instead
+// dashboard (the partner too, since 0032). If Zuhayr switches Home off, the old home tabs are used instead
 // (owner: Command, partner: Creative, crew: Hub, editor-only crew: Edits). The open tab is
 // remembered only for this session (sessionStorage) and only while the app is in use:
 // after 30 minutes away it opens on home again. A link with ?tab= (push, Slack) wins.
@@ -8,9 +8,30 @@ import type { NavRole } from '../modules/types';
 const KEY = 'crewhub-tab';
 const AWAY = 30 * 60 * 1000;
 
-// Partner keeps Creative as home (Home is in his bar too).
-export const HOME: Record<NavRole, string> = { owner: 'home', partner: 'creative', crew: 'home', editor: 'home' };
+// Everyone opens on Home (Slate, 0032). The partner's Creative page is under Me > Edits.
+export const HOME: Record<NavRole, string> = { owner: 'home', partner: 'home', crew: 'home', editor: 'home' };
 const FALLBACK: Record<NavRole, string> = { owner: 'dash', partner: 'creative', crew: 'hub', editor: 'edits' };
+
+// Old tab keys that now live inside another tab (0032): [tab, segment]. ?tab=shoots links,
+// openShoot() and Back from a shoot page land on Schedule, on its shoot list.
+export const ALIAS: Record<string, [string, string]> = { shoots: ['schedule', 'list'] };
+
+// A segment asked for by a link or alias, picked up once by the tab that owns it.
+let wantSeg: { tab: string; seg: string } | null = null;
+/** Resolve an old key to its tab, remembering the segment it pointed at. */
+export function resolveTab(key: string): string {
+  const a = ALIAS[key];
+  if (!a) return key;
+  wantSeg = { tab: a[0], seg: a[1] };
+  return a[0];
+}
+/** The segment a link asked for on this tab, if any (read once). */
+export function takeSeg(tab: string): string | null {
+  if (wantSeg?.tab !== tab) return null;
+  const s = wantSeg.seg;
+  wantSeg = null;
+  return s;
+}
 
 /** The tab to land on: Home, else the role's old home, else the first tab. */
 export function homeTab(role: NavRole, keys: string[]): string {

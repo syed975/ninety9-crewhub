@@ -15,6 +15,7 @@ import type { Ctx } from '../modules/types';
 import { dateTime, money, shortDate } from './fmt';
 import { jobs, when } from './tickets';
 import { openShoot } from '../lib/shootlink';
+import { editStatus, shootStatus } from '../lib/status';
 
 const COMMAND_CENTER = 'https://claude.ai/artifact/BCvK8WB89UtpNvqJ9xCytZ';
 
@@ -75,7 +76,7 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
         h('span', { class: 'when' }, x.start_time || 'All day'),
         h('span', { class: 'grow' }, h('b', {}, x.title),
           h('span', { class: 'meta block' }, [x.place, x.clients?.name].filter(Boolean).join(' · ') || 'No place set'),
-          h('span', { class: 'meta block' }, x.status === 'tentative' ? 'Quoted' : names.length ? names.join(', ') : 'Needs crew')));
+          h('span', { class: 'meta block' }, x.status === 'tentative' ? shootStatus(x.status) : names.length ? names.join(', ') : 'Needs crew')));
     })) : h('p', { class: 'empty' }, 'No shoots today.')));
 
   // Next 7 days, one line each.
@@ -83,7 +84,7 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   root.append(h('section', { class: 'section', id: 'sec-week' }, h('h3', {}, 'Next 7 days'),
     week.length ? h('div', { class: 'compact' }, ...week.map((x) => {
       const names = crewOn(x);
-      const tag = x.status === 'tentative' ? 'Quoted' : names.length ? names.join(', ') : 'Needs crew';
+      const tag = x.status === 'tentative' ? shootStatus(x.status) : names.length ? names.join(', ') : 'Needs crew';
       return h('button', { type: 'button', class: 'line tap', onclick: (() => openShoot(ctx, x.id, 'dash')) as EventListener },
         h('span', { class: 'when' }, x.day ? dayLabel(x.day) : 'No date'),
         h('span', { class: 'what' }, x.title),
@@ -102,7 +103,7 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   if (due.length) {
     root.append(fold('edits', `Edits due (${due.length})`,
       h('div', { class: 'list' }, ...due.map((e) => h('div', { class: 'row' },
-        h('div', { class: 'grow' }, h('b', {}, e.project), h('div', { class: 'meta' }, [e.people?.name, e.status].filter(Boolean).join(' · '))),
+        h('div', { class: 'grow' }, h('b', {}, e.project), h('div', { class: 'meta' }, [e.people?.name, editStatus(e.status)].filter(Boolean).join(' · '))),
         h('span', { class: e.due! < t0 ? 'chip on' : 'chip' }, (e.due! < t0 ? 'Late · ' : 'Due ') + shortDate(e.due!)))))));
   }
 

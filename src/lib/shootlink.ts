@@ -1,7 +1,7 @@
-// Which shoot page is open. The shoot page lives on the Shoots tab and is addressed by
-// ?shoot=<id> in the address bar, so a link like /?tab=shoots&shoot=<id> (push, Slack)
-// opens it straight away. Switching tabs clears it (shell.ts go()), so tapping Shoots
-// later shows the list again.
+// Which shoot page is open. The shoot page lives on the Schedule tab (0032; it was the Shoots
+// tab, and ?tab=shoots still lands there) and is addressed by ?shoot=<id> in the address bar,
+// so a link like /?tab=shoots&shoot=<id> (push, Slack) opens it straight away. Switching tabs
+// clears it (shell.ts go()), so tapping Schedule later shows the list again.
 import type { Ctx } from '../modules/types';
 
 let backTo = 'shoots';
@@ -27,7 +27,7 @@ export function clearShootLink(): void {
 /** Open a shoot page from any screen. `from` is the tab Back returns to. */
 export function openShoot(ctx: Ctx, id: string, from = 'shoots'): void {
   backTo = from;
-  ctx.go('shoots'); // clears an old ?shoot= and switches tab
+  ctx.go('schedule'); // clears an old ?shoot= and switches tab
   setParam(id);
   ctx.refresh(); // the newer draw wins (shell ignores the older one)
 }

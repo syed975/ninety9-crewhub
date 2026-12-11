@@ -1,4 +1,6 @@
 // Me: your info, Link Slack, requests to Zuhayr (gear, time off, pay questions...), edit setup, sign out.
+// Since 0032 the shell adds My hours / Inbox under the profile and "Everything else" (every
+// other page, by hub) before This phone: see everything.ts.
 import { h } from '../lib/dom';
 import { signOut, type Person } from '../lib/auth';
 import { addNeed, myNeeds, myProfile } from '../lib/data';
@@ -55,9 +57,9 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
       h('div', { class: 'list' }, ...revs.map((r) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, r.shoots?.title ?? 'Shoot'), r.note ? h('div', { class: 'meta' }, r.note) : null),
         h('span', { class: 'chip on' }, `${r.stars ?? '–'} / 5`))))) : null,
-    prefs,
-    appearanceSection(me.id),
-    h('div', { class: 'section' }, h('h2', {}, 'This phone'),
+    h('div', { id: 'sec-alerts' }, prefs),
+    h('div', { id: 'sec-appearance' }, appearanceSection(me.id)),
+    h('div', { class: 'section', id: 'sec-phone' }, h('h2', {}, 'This phone'),
       h('button', { type: 'button', class: 'btn', onclick: openInstall as EventListener }, 'Install and notifications')),
     h('button', { type: 'button', class: 'btn', onclick: (() => { void signOut(); }) as EventListener }, 'Sign out'),
   );

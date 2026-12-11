@@ -20,6 +20,7 @@ import { openShoot } from '../lib/shootlink';
 import { centralAt } from '../lib/when';
 import type { Ctx } from '../modules/types';
 import { plural } from './needs';
+import { editStatus, shootStatus } from '../lib/status';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -92,7 +93,7 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
   const mins = target === null ? null : Math.round((target - Date.now()) / 60000);
   const live = mins !== null && mins > 0 && mins < 60;
   const when = mins !== null && mins > 0 && mins < 12 * 60 ? `in ${mins < 60 ? mins + ' min' : Math.floor(mins / 60) + 'h' + (mins % 60 ? ' ' + (mins % 60) + 'm' : '')}` : dayLabel(n.day, d.today);
-  const status = n.checked_in_at ? h('span', { class: 'chip ok' }, 'Checked in') : n.is_today ? h('span', { class: 'chip in' }, 'Today') : h('span', { class: 'chip ok' }, 'Booked');
+  const status = n.checked_in_at ? h('span', { class: 'chip ok' }, 'Checked in') : n.is_today ? h('span', { class: 'chip in' }, 'Today') : h('span', { class: 'chip ok' }, shootStatus('scheduled', true));
   const big = n.call_time ?? n.start_time ?? 'Time TBD';
   const sub = [n.place, m?.hours ? `${m.hours} hrs` : null, n.crew.length ? 'with ' + n.crew.join(', ') : 'just you so far'].filter(Boolean).join(' · ');
   const hero = h('section', { class: 'card hero', id: 'sec-hero' },
@@ -129,7 +130,7 @@ function ownerHero(d: HomeData, ctx: Ctx): HTMLElement[] {
     nextShoot ? h('button', { type: 'button', class: 'hero-sub hero-next', onclick: (() => openShoot(ctx, nextShoot.id, 'home')) as EventListener },
       'Next: ' + [nextShoot.title, nextShoot.day === d.today ? nextShoot.start_time : dayLabel(nextShoot.day, d.today), nextShoot.crew.join(' + ') || 'needs crew'].filter(Boolean).join(' · '))
       : h('p', { class: 'hero-sub muted' }, 'No shoots in the next 7 days.'));
-  return [hero, shortcuts([['Team map', () => ctx.go('team')], ['Schedule', () => ctx.go('schedule')], ['Money', () => ctx.go('pay')]])];
+  return [hero, shortcuts([['Team map', () => ctx.go('teamhub')], ['Schedule', () => ctx.go('schedule')], ['Money', () => ctx.go('teamhub', 'money')]])];
 }
 
 function partnerHero(d: HomeData, ctx: Ctx): HTMLElement[] {
@@ -139,7 +140,7 @@ function partnerHero(d: HomeData, ctx: Ctx): HTMLElement[] {
     ? h('section', { class: 'card hero', id: 'sec-hero' },
       h('div', { class: 'hero-top' },
         h('span', { class: 'klbl hero-lbl' + (late || v.due === d.today ? ' live' : '') }, `Next delivery · ${v.due ? (late ? 'late' : 'due ' + dayLabel(v.due, d.today).toLowerCase()) : 'no due date'}`),
-        h('span', { class: v.status === 'In review' ? 'chip wn' : late ? 'chip dg' : 'chip in' }, late ? 'Late' : v.status)),
+        h('span', { class: v.status === 'In review' ? 'chip wn' : late ? 'chip dg' : 'chip in' }, late ? 'Late' : editStatus(v.status))),
       h('button', { type: 'button', class: 'hero-title disp', onclick: (() => ctx.go('edits')) as EventListener }, v.title),
       h('p', { class: 'hero-big disp' }, v.due ? dayLabel(v.due, d.today) : 'No date'),
       h('p', { class: 'hero-sub muted' }, [`Cut by ${v.who}`, v.version ? `v${v.version}` : 'not sent yet'].join(' · ')))
@@ -168,7 +169,7 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
     if (!e.due || e.due > soon) continue;
     const late = e.due < d.today;
     out.push({ rank: late ? 0 : e.due === d.today ? 1 : 1.5, chip: [late ? 'Late' : e.due === d.today ? 'Today' : dayLabel(e.due, d.today).split(',')[0], late || e.due === d.today ? 'dg' : 'wn'],
-      title: e.title, detail: `Edit · ${e.status}`, actions: [go('Open', () => ctx.go('edits'))] });
+      title: e.title, detail: `Edit · ${editStatus(e.status)}`, actions: [go('Open', () => ctx.go('edits'))] });
   }
   for (const x of d.deliv ?? []) {
     out.push({ rank: x.due && x.due < d.today ? 0 : 1.6, chip: [x.due && x.due < d.today ? 'Late' : x.due ? dayLabel(x.due, d.today).split(',')[0] : 'Link', 'wn'],

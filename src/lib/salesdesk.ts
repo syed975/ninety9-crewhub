@@ -4,7 +4,7 @@
 import { supabase } from './supabase';
 import { centralHour, clock } from './when';
 
-export type AgentKind = 'sales' | 'research' | 'desk';
+export type AgentKind = 'sales' | 'research' | 'desk' | 'ops' | 'build';
 export interface SdAgent { id: string; name: string; kind: AgentKind; channel: string | null; match: string[]; active: boolean; sort: number }
 export interface SdLead {
   id: string; business: string; stage: number | null; status: string | null; warm: boolean; value: number | null; deposit: number | null;
@@ -36,6 +36,7 @@ export async function fetchSalesDesk(): Promise<SalesDesk | null> {
 function why(msg: string): string {
   if (/OWNER_ONLY/.test(msg)) return 'Only Zuhayr can do this.';
   if (/NO_AGENT/.test(msg)) return 'That agent is off or gone. Pull down to refresh.';
+  if (/BAD_KIND/.test(msg)) return 'Pick a kind.';
   if (/NOT_FOUND/.test(msg)) return 'That lead is gone from the mirror. Pull down to refresh.';
   if (/ALREADY/.test(msg)) return 'This lead is already finalized. If it failed, use Try again under Finalized.';
   if (/NAME_TAKEN/.test(msg)) return 'Another agent has that name.';
@@ -55,6 +56,12 @@ function why(msg: string): string {
 export async function sendCommand(agent: string, kind: CmdKind, body: string, lead: string | null = null, urgent = false): Promise<string | null> {
   const { error } = await supabase.rpc('cc_agent_command', { agent, kind, body, lead, urgent });
   return error ? why(error.message) : null;
+}
+
+/** Tell everyone (0042): one command row per agent in `ids` (still active). Returns how many got it, or an error. */
+export async function broadcast(body: string, ids: string[], urgent = false): Promise<{ n?: number; error?: string }> {
+  const { data, error } = await supabase.rpc('cc_agent_broadcast', { body, agents: ids, urgent });
+  return error ? { error: why(error.message) } : { n: data as number };
 }
 
 export async function saveAgent(a: { id: string | null; name: string; kind: AgentKind; channel: string; match: string[]; active: boolean; sort: number }): Promise<string | null> {

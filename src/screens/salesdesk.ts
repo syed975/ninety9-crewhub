@@ -1,17 +1,21 @@
 // Sales desk (0039, owner only): Zuhayr runs the sales and research agents from Slate.
 //
 // Tabs: Warming (live convos by agent), Finalize (deals → a Notion Shoot → open tickets),
-// Agents (one card per agent: open handoffs, last log, a command box, Outreach now) and Log
-// (the last 50 commands). Every tab is drawn from sales_agents, so a new agent (Agents → Add)
+// Agents (every Ninety9 agent since 0042, grouped Sales / Research / Deals desk / Ops / Build:
+// open handoffs, last log, a command box, Outreach now / Research round now / Status check, and
+// Tell everyone at the top) and Log (the last 50 commands). Command's "Agents" chip and the
+// #/command/agents link open the Agents tab (src/lib/agentslink.ts). Every tab is drawn from sales_agents, so a new agent (Agents → Add)
 // shows up everywhere with no code change.
 //
 // Nothing here talks to an agent directly. A command is a row; brain-sync writes it into the
 // brain as a handoff note to that agent, which acts on it at its own next run. Agents'
 // scheduled tasks are never edited, fired or moved from here.
 import '../styles/salesdesk.css';
+import '../styles/agents.css';
 import { h } from '../lib/dom';
+import { takeAgents } from '../lib/agentslink';
 import {
-  fetchSalesDesk, finalizeLead, finalStatus, retryFinalize, saveAgent, sendCommand, whenText,
+  broadcast, fetchSalesDesk, finalizeLead, finalStatus, retryFinalize, saveAgent, sendCommand, whenText,
   type AgentKind, type CmdKind, type SalesDesk, type SdAgent, type SdLead,
 } from '../lib/salesdesk';
 import { toast } from '../lib/undo';
@@ -23,19 +27,24 @@ let tab: Tab = 'warming';
 
 const OUTREACH = 'Zuhayr asked for an outreach push now: do your outreach step first this run, max volume within your daily caps and Rules.md';
 const RESEARCH = 'Zuhayr asked for a research round now: do your research step first this run, max volume within your daily caps and Rules.md';
-const KIND_LABEL: Record<AgentKind, string> = { sales: 'Sales', research: 'Research', desk: 'Deals desk' };
+const STATUS = 'Zuhayr asked for a status line: reply in your next log with Done / Blocked / Next in 3 lines';
+const KINDS: AgentKind[] = ['sales', 'research', 'desk', 'ops', 'build'];
+const KIND_LABEL: Record<AgentKind, string> = { sales: 'Sales', research: 'Research', desk: 'Deals desk', ops: 'Ops', build: 'Build' };
+const KIND_CHIP: Record<AgentKind, string> = { sales: 'on', research: 'in', desk: 'ok', ops: '', build: '' };
 const CMD_STATUS: Record<string, [string, string]> = { queued: ['Queued', 'wn'], exported: ['In the brain', 'in'], done: ['Done', 'ok'] };
 
 const usd = (n: number | null | undefined) => (n == null ? '—' : '$' + Math.round(n).toLocaleString('en-US'));
 const link = (name: string, url: string | null) => (url && /^https:\/\//.test(url)
   ? h('a', { class: 'sd-nm', href: url, target: '_blank', rel: 'noopener' }, name) : h('b', { class: 'sd-nm' }, name));
 const btn = (label: string, on: () => void, cls = 'btn small') => h('button', { type: 'button', class: cls, onclick: on as EventListener }, label);
+const agentsN = (n: number) => `${n} agent${n === 1 ? '' : 's'}`;
 const desk = (d: SalesDesk) => d.agents.find((a) => a.active && a.kind === 'desk') ?? null;
 
 export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   const root = h('div', { class: 'salesdesk' });
   if (ctx.me.role !== 'owner') { root.append(h('p', { class: 'empty' }, 'Sales desk is for Zuhayr.')); return root; }
   let data: SalesDesk | null = null;
+  if (takeAgents()) tab = 'agents';
 
   const draw = () => {
     if (!data) {
@@ -55,7 +64,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
       : tab === 'agents' ? agentsTab(env) : logTab(env);
     const asof = [d.leads_synced_at ? `Leads synced ${ago(d.leads_synced_at).toLowerCase()}` : 'Leads not synced yet',
       d.brain_at ? `brain ${ago(d.brain_at).toLowerCase()}` : null].filter(Boolean).join(' · ');
-    root.replaceChildren(h('div', { class: 'sd-head' }, h('h2', {}, 'Sales desk'), h('p', { class: 'meta muted' }, asof)), tabs, h('div', { id: 'sec-' + tab }, body));
+    root.replaceChildren(h('div', { class: 'sd-head' }, h('h2', {}, tab === 'agents' ? 'Agents' : 'Sales desk'), h('p', { class: 'meta muted' }, asof)), tabs, h('div', { id: 'sec-' + tab }, body));
   };
 
   async function load(): Promise<void> {
@@ -127,43 +136,88 @@ function finalizeTab(env: Env, leads: SdLead[]): HTMLElement {
 
 function agentsTab(env: Env): HTMLElement {
   const { d } = env;
-  const cards = d.agents.map((a) => {
-    const hand = d.handoffs.filter((x) => x.to.toLowerCase() === a.name.toLowerCase());
-    const pending = d.commands.filter((c) => c.agent_id === a.id && c.status !== 'done');
-    const chat = d.chats.find((c) => c.role.toLowerCase() === a.name.toLowerCase());
-    const warm = d.leads.filter((l) => l.warming && l.agent_id === a.id).length;
-    const box = h('textarea', { rows: '2', maxlength: '2000', placeholder: `Tell ${a.name} what to do`, 'aria-label': `Command for ${a.name}` }) as HTMLTextAreaElement;
-    const send = btn('Send', async () => {
-      if (!box.value.trim()) { toast('Write what the agent should do.'); return; }
-      (send as HTMLButtonElement).disabled = true;
-      const e = await sendCommand(a.name, 'command', box.value);
-      (send as HTMLButtonElement).disabled = false;
-      if (e) { toast(e); return; }
-      box.value = '';
-      toast(whenText(d, a.name));
-      await env.reload();
-    }, 'btn small primary');
-    const push = a.kind !== 'desk' && a.active ? btn(a.kind === 'research' ? 'Research round now' : 'Outreach now', async () => {
-      const e = await sendCommand(a.name, 'outreach', a.kind === 'research' ? RESEARCH : OUTREACH, null, true);
-      toast(e ?? whenText(d, a.name));
-      if (!e) await env.reload();
-    }, 'btn small sd-push') : null;
-    return h('section', { class: 'sd-agent' + (a.active ? '' : ' off') },
-      h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, a.name), h('span', { class: 'chip ' + (a.kind === 'desk' ? 'ok' : a.kind === 'research' ? 'in' : 'on') }, KIND_LABEL[a.kind]),
-        a.active ? null : h('span', { class: 'chip' }, 'Off'), h('span', { class: 'grow' }), btn('Edit', () => agentSheet(env, a))),
-      h('p', { class: 'meta muted' }, [a.channel, a.match.length ? 'matches ' + a.match.join(', ') : 'no Owner chat match'].filter(Boolean).join(' · ')),
-      h('dl', { class: 'sd-stats' },
-        h('div', {}, h('dt', {}, 'Open handoffs'), h('dd', {}, d.brain_at ? String(hand.length) : '—')),
-        h('div', {}, h('dt', {}, 'From Slate, open'), h('dd', {}, String(pending.length))),
-        h('div', {}, h('dt', {}, 'Warm leads'), h('dd', {}, String(warm))),
-        h('div', {}, h('dt', {}, 'Last log'), h('dd', {}, chat?.last_at ? ago(chat.last_at) : '—'))),
-      chat?.last_line ? h('p', { class: 'meta sd-log' }, chat.last_line) : null,
-      hand.length ? h('ul', { class: 'sd-hand' }, ...hand.slice(0, 3).map((x) => h('li', { class: x.overdue ? 'late' : '' }, x.title, x.due ? ` · due ${dayShort(x.due)}` : ''))) : null,
-      a.active ? h('div', { class: 'sd-cmd' }, box, h('div', { class: 'sd-acts' }, send, push)) : null);
-  });
-  return h('div', {}, h('div', { class: 'sd-acts sd-addrow' }, btn('Add agent', () => agentSheet(env, null))),
-    cards.length ? h('div', { class: 'sd-agents' }, ...cards) : h('p', { class: 'empty' }, 'No agents yet. Add one.'),
+  const groups = KINDS.map((k) => ({ k, list: d.agents.filter((a) => a.kind === k) })).filter((g) => g.list.length);
+  return h('div', { class: 'sd-agentstab' }, tellEveryone(env),
+    h('div', { class: 'sd-acts sd-addrow' }, btn('Add agent', () => agentSheet(env, null))),
+    groups.length ? h('div', { class: 'sd-groups' }, ...groups.map((g) => h('section', { class: 'sd-group', 'aria-label': KIND_LABEL[g.k] },
+      h('div', { class: 'sd-ghead' }, h('h3', {}, KIND_LABEL[g.k]), h('span', { class: 'chip' }, String(g.list.filter((a) => a.active).length))),
+      h('div', { class: 'sd-agents' }, ...g.list.map((a) => agentCard(env, a))))))
+      : h('p', { class: 'empty' }, 'No agents yet. Add one.'),
     h('p', { class: 'meta muted' }, 'Commands go into the brain as a handoff note to the agent. It acts on it at its next run and marks it done there.'));
+}
+
+function agentCard(env: Env, a: SdAgent): HTMLElement {
+  const { d } = env;
+  const hand = d.handoffs.filter((x) => x.to.toLowerCase() === a.name.toLowerCase());
+  const pending = d.commands.filter((c) => c.agent_id === a.id && c.status !== 'done');
+  const chat = d.chats.find((c) => c.role.toLowerCase() === a.name.toLowerCase());
+  const leadsToo = a.kind === 'sales' || a.kind === 'desk'; // ops, build and research agents own no leads
+  const warm = d.leads.filter((l) => l.warming && l.agent_id === a.id).length;
+  const box = h('textarea', { rows: '2', maxlength: '2000', placeholder: `Tell ${a.name} what to do`, 'aria-label': `Command for ${a.name}` }) as HTMLTextAreaElement;
+  const send = btn('Send', async () => {
+    if (!box.value.trim()) { toast('Write what the agent should do.'); return; }
+    (send as HTMLButtonElement).disabled = true;
+    const e = await sendCommand(a.name, 'command', box.value);
+    (send as HTMLButtonElement).disabled = false;
+    if (e) { toast(e); return; }
+    box.value = '';
+    toast(whenText(d, a.name));
+    await env.reload();
+  }, 'btn small primary');
+  // One quick button per kind: Outreach now (sales), Research round now (research), Status check (ops, build).
+  const quick: [string, CmdKind, string, boolean] | null = a.kind === 'sales' ? ['Outreach now', 'outreach', OUTREACH, true]
+    : a.kind === 'research' ? ['Research round now', 'outreach', RESEARCH, true]
+    : a.kind === 'ops' || a.kind === 'build' ? ['Status check', 'command', STATUS, false] : null;
+  const push = quick && a.active ? btn(quick[0], async () => {
+    const e = await sendCommand(a.name, quick[1], quick[2], null, quick[3]);
+    toast(e ?? whenText(d, a.name));
+    if (!e) await env.reload();
+  }, 'btn small sd-push') : null;
+  const stat = (label: string, v: string) => h('div', {}, h('dt', {}, label), h('dd', {}, v));
+  return h('section', { class: 'sd-agent' + (a.active ? '' : ' off') },
+    h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, a.name), h('span', { class: ('chip ' + KIND_CHIP[a.kind]).trim() }, KIND_LABEL[a.kind]),
+      a.active ? null : h('span', { class: 'chip' }, 'Off'), h('span', { class: 'grow' }), btn('Edit', () => agentSheet(env, a))),
+    h('p', { class: 'meta muted' }, [a.channel, leadsToo ? (a.match.length ? 'matches ' + a.match.join(', ') : 'no Owner chat match') : null].filter(Boolean).join(' · ')),
+    h('dl', { class: 'sd-stats' + (leadsToo ? '' : ' three') },
+      stat('Open handoffs', d.brain_at ? String(hand.length) : '—'),
+      stat('From Slate, open', String(pending.length)),
+      leadsToo ? stat('Warm leads', String(warm)) : null,
+      stat('Last log', chat?.last_at ? ago(chat.last_at) : '—')),
+    h('p', { class: 'meta sd-log' }, chat?.last_line ?? (d.brain_at ? 'No log in the last 3 days.' : 'Brain not synced yet.')),
+    hand.length ? h('ul', { class: 'sd-hand' }, ...hand.slice(0, 3).map((x) => h('li', { class: x.overdue ? 'late' : '' }, x.title, x.due ? ` · due ${dayShort(x.due)}` : '')),
+      hand.length > 3 ? h('li', { class: 'muted' }, `${hand.length - 3} more`) : null) : null,
+    a.active ? h('div', { class: 'sd-cmd' }, box, h('div', { class: 'sd-acts' }, send, push)) : null);
+}
+
+// Tell everyone: one command, one handoff note per active agent. The sheet lists who gets it.
+function tellEveryone(env: Env): HTMLElement {
+  const box = h('textarea', { rows: '2', maxlength: '2000', placeholder: 'One command for every agent', 'aria-label': 'Command for every agent' }) as HTMLTextAreaElement;
+  const go = btn('Tell everyone', () => {
+    if (!box.value.trim()) { toast('Write what every agent should do.'); return; }
+    everyoneSheet(env, box);
+  }, 'btn small primary');
+  return h('section', { class: 'sd-everyone' }, h('h3', {}, 'Tell everyone'), box, h('div', { class: 'sd-acts' }, go));
+}
+
+function everyoneSheet(env: Env, box: HTMLTextAreaElement): void {
+  const on = env.d.agents.filter((a) => a.active);
+  if (!on.length) { toast('No agents are on.'); return; }
+  const urgent = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const list = h('ul', { class: 'sd-who' }, ...KINDS.map((k) => ({ k, names: on.filter((a) => a.kind === k).map((a) => a.name) })).filter((g) => g.names.length)
+    .map((g) => h('li', {}, h('span', { class: 'klbl' }, KIND_LABEL[g.k]), g.names.join(', '))));
+  const body = box.value.trim();
+  sheet(`Send to ${agentsN(on.length)}`, [
+    h('p', { class: 'sd-body sd-quote' }, body), list,
+    h('label', { class: 'cbx' }, urgent, 'Urgent: do it first on the next run'),
+    h('p', { class: 'meta muted' }, 'Each agent gets its own handoff note in the brain and acts on it at its next run.'),
+  ], `Send to ${agentsN(on.length)}`, async (msg) => {
+    const r = await broadcast(body, on.map((a) => a.id), urgent.checked);
+    if (r.error) return err(msg, r.error);
+    box.value = '';
+    toast(`Sent to ${agentsN(r.n ?? 0)}. Each gets it at its next run.`);
+    void env.reload();
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------- Log
@@ -261,7 +315,7 @@ function lostSheet(env: Env, l: SdLead): void {
 
 function agentSheet(env: Env, a: SdAgent | null): void {
   const name = h('input', { type: 'text', maxlength: '60', placeholder: 'Same name the agent uses in handoffs' }) as HTMLInputElement;
-  const kind = h('select', {}, ...(['sales', 'research', 'desk'] as AgentKind[]).map((k) => { const o = h('option', { value: k }, KIND_LABEL[k]) as HTMLOptionElement; o.selected = (a?.kind ?? 'sales') === k; return o; })) as HTMLSelectElement;
+  const kind = h('select', {}, ...KINDS.map((k) => { const o = h('option', { value: k }, KIND_LABEL[k]) as HTMLOptionElement; o.selected = (a?.kind ?? 'sales') === k; return o; })) as HTMLSelectElement;
   const channel = h('input', { type: 'text', maxlength: '80', placeholder: 'Email, Instagram, Nextdoor…' }) as HTMLInputElement;
   const match = h('input', { type: 'text', maxlength: '300', placeholder: 'Instagram Closer, Instagram' }) as HTMLInputElement;
   const sort = h('input', { type: 'number', min: '0', max: '9999', step: '1' }) as HTMLInputElement;

@@ -13,6 +13,8 @@ import type { Role } from '../lib/auth';
 import type { ModuleRow } from '../lib/hub';
 import type { Ctx, ModuleDef, NavRole } from './types';
 import { auditScreen } from '../screens/audit';
+import { bookingScreen } from '../screens/booking';
+import { officeScreen } from '../screens/office';
 import { availabilityScreen } from '../screens/availability';
 import { commandScreen } from '../screens/dashboard';
 import { creativeScreen } from '../screens/creative';
@@ -69,8 +71,8 @@ export const MODULES: Record<string, ModuleDef> = {
   sales:    { label: 'Sales', roles: ['owner'], sort: 200, off: true, load: (c) => stubScreen(c) },
   // Client prices: partner only with partner_money (like Pay). RLS on price_book/quotes enforces it anyway.
   quote:    { label: 'Quotes', roles: LEADS, sort: 210, group: 'Work', noLiveRedraw: true, visible: (c) => c.me.role !== 'partner' || c.partnerMoney, load: (c) => quoteScreen(c) },
-  booking:  { label: 'Booking intake', roles: ['owner'], sort: 220, off: true, load: (c) => stubScreen(c) },
-  brain:    { label: 'Brain', roles: ['owner'], sort: 230, off: true, load: (c) => stubScreen(c) },
+  booking:  { label: 'Booking intake', roles: LEADS, sort: 220, group: 'Work', load: (c) => bookingScreen(c) },
+  office:   { label: 'Office', roles: ['owner'], sort: 8, group: 'Admin', noLiveRedraw: true, load: (c) => officeScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

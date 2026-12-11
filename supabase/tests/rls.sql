@@ -2028,6 +2028,108 @@ begin
   end;
 end $$;
 
+-- 24. Office + Booking intake (0025). brain_snapshot, office_task_done, office_answers and
+-- booking_intake_private are owner only; booking_intake (no money, no contacts) is owner +
+-- partner. Crew and anon get nothing. Only the sync (service_role) writes the snapshot/intake.
+reset role;
+insert into public.brain_snapshot (id, data, brain_sha) values (1, '{"rls":"test"}', 'rls-test')
+  on conflict (id) do nothing;
+insert into public.office_task_done (task_key, title, done_by) values
+  ('rls-test-task', 'RLS task', '00000000-0000-0000-0000-0000000000a1') on conflict (task_key) do nothing;
+insert into public.office_answers (decision_key, decision, answer, answered_by) values
+  ('rls-test-decision', 'RLS decision', 'Yes', '00000000-0000-0000-0000-0000000000a1') on conflict (decision_key) do nothing;
+insert into public.booking_intake (notion_id, client, service, status) values
+  ('rls-test-intake', 'RLS Intake Client', 'Video', 'New') on conflict (notion_id) do nothing;
+insert into public.booking_intake_private (notion_id, budget, email) values
+  ('rls-test-intake', '$500 to $1000', 'rls-intake@example.test') on conflict (notion_id) do nothing;
+update public.settings set partner_money = true where id = 1; -- even with money on, the partner gets no budgets
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.brain_snapshot) then raise exception 'FAIL: crew reads brain_snapshot'; end if;
+  if exists (select 1 from public.office_task_done) then raise exception 'FAIL: crew reads office_task_done'; end if;
+  if exists (select 1 from public.office_answers) then raise exception 'FAIL: crew reads office_answers'; end if;
+  if exists (select 1 from public.booking_intake) then raise exception 'FAIL: crew reads booking_intake'; end if;
+  if exists (select 1 from public.booking_intake_private) then raise exception 'FAIL: crew reads booking_intake_private'; end if;
+  begin
+    insert into public.office_answers (decision_key, answer) values ('crew-answer', 'No');
+    raise exception 'FAIL: crew answered a decision';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.office_task_done (task_key) values ('crew-task');
+    raise exception 'FAIL: crew ticked an Office task';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.brain_snapshot) then raise exception 'FAIL: partner reads brain_snapshot'; end if;
+  if exists (select 1 from public.office_task_done) then raise exception 'FAIL: partner reads office_task_done'; end if;
+  if exists (select 1 from public.office_answers) then raise exception 'FAIL: partner reads office_answers'; end if;
+  if exists (select 1 from public.booking_intake_private) then raise exception 'FAIL: partner reads intake budgets/contacts'; end if;
+  if not exists (select 1 from public.booking_intake where notion_id = 'rls-test-intake') then
+    raise exception 'FAIL: partner cannot read booking_intake'; end if;
+  begin
+    insert into public.office_answers (decision_key, answer) values ('partner-answer', 'No');
+    raise exception 'FAIL: partner answered a decision';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.booking_intake set status = 'Booked' where notion_id = 'rls-test-intake';
+    raise exception 'FAIL: partner changed booking_intake';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.brain_snapshot where id = 1) then raise exception 'FAIL: owner cannot read brain_snapshot'; end if;
+  if not exists (select 1 from public.booking_intake_private where notion_id = 'rls-test-intake') then
+    raise exception 'FAIL: owner cannot read intake budgets'; end if;
+  if not exists (select 1 from public.booking_intake where notion_id = 'rls-test-intake') then
+    raise exception 'FAIL: owner cannot read booking_intake'; end if;
+  insert into public.office_answers (decision_key, decision, answer) values ('rls-test-decision-2', 'RLS decision 2', 'Wait');
+  update public.office_answers set answer = 'No' where decision_key = 'rls-test-decision';
+  if (select answer from public.office_answers where decision_key = 'rls-test-decision') <> 'No' then
+    raise exception 'FAIL: owner cannot change an answer'; end if;
+  if (select answered_by from public.office_answers where decision_key = 'rls-test-decision-2') is distinct from '00000000-0000-0000-0000-0000000000a1' then
+    raise exception 'FAIL: answer not saved as the owner'; end if;
+  if not exists (select 1 from public.audit_log where table_name = 'office_answers' and action = 'UPDATE') then
+    raise exception 'FAIL: answers not audited'; end if;
+  insert into public.office_task_done (task_key, title) values ('rls-test-task-2', 'RLS task 2');
+  update public.office_task_done set done = false where task_key = 'rls-test-task';
+  begin
+    update public.brain_snapshot set data = '{}' where id = 1;
+    raise exception 'FAIL: the app can write brain_snapshot (only the sync may)';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.booking_intake (notion_id) values ('owner-made-intake');
+    raise exception 'FAIL: the app can write booking_intake (only the sync may)';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+declare t text;
+begin
+  foreach t in array array['brain_snapshot', 'office_task_done', 'office_answers', 'booking_intake', 'booking_intake_private'] loop
+    begin
+      execute format('select 1 from public.%I limit 1', t);
+      raise exception 'FAIL: anon can query %', t;
+    exception when insufficient_privilege then null;
+    end;
+  end loop;
+end $$;
+
 reset role;
 select 'RLS OK' as result;
 rollback;

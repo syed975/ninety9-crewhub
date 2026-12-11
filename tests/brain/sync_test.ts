@@ -1,0 +1,95 @@
+// deno test: who may write to the brain. Staging is a test database, so a staging sync reads the
+// brain into staging's snapshot and writes NOTHING to the brain; only prod answers/ticks go back.
+// Runs scripts/brain-sync-core.mjs on a temp copy of tests/brain/fixture with a fake database.
+import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
+import { cp, readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { plan, syncOnce } from '../../scripts/brain-sync-core.mjs';
+
+const fixture = new URL('./fixture', import.meta.url).pathname;
+const now = new Date('2026-12-10T22:00:00Z');
+
+// A fake Management API: per-project office rows, stored hashes, and a log of every call.
+function fakeDb() {
+  const calls: { project: string; sql: string }[] = [];
+  const hash: Record<string, string | null> = { staging: null, prod: null };
+  const rows = {
+    staging: { ticks: [{ task_key: 'needs:x', title: 'Seeded test tick', done: true, done_at: '2026-12-10T20:00:00Z' }],
+               answers: [{ decision_key: 'package-300', decision: 'Seeded test decision', answer: 'Fake answer', answered_at: '2026-12-10T20:00:00Z' }] },
+    prod: { ticks: [{ task_key: 'needs:y', title: 'Real tick', done: true, done_at: '2026-12-10T21:00:00Z' }],
+            answers: [{ decision_key: 'package-300', decision: '$300 package?', answer: 'Test on 3 leads', answered_at: '2026-12-10T21:05:00Z' }] },
+  } as Record<string, { ticks: unknown[]; answers: unknown[] }>;
+  const query = (project: string, sql: string) => {
+    calls.push({ project, sql });
+    if (sql.includes('json_agg')) return Promise.resolve([rows[project]]);
+    if (sql.startsWith('select input_hash')) return Promise.resolve([{ input_hash: hash[project] }]);
+    if (sql.includes('insert into public.brain_snapshot')) hash[project] = /'([0-9a-f]{64})'/.exec(sql)![1];
+    return Promise.resolve([]);
+  };
+  return { calls, query };
+}
+
+async function tree(dir: string, base = ''): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const e of await readdir(join(dir, base), { withFileTypes: true })) {
+    const rel = base ? `${base}/${e.name}` : e.name;
+    if (e.isDirectory()) Object.assign(out, await tree(dir, rel));
+    else out[rel] = await readFile(join(dir, rel), 'utf8');
+  }
+  return out;
+}
+async function copyBrain(): Promise<string> {
+  const dir = await Deno.makeTempDir({ dir: '/tmp', prefix: 'brain-sync-test-' });
+  await cp(fixture, dir, { recursive: true });
+  return dir;
+}
+const quiet = () => {};
+
+Deno.test('plan: only prod answers go back to the brain', () => {
+  assertEquals(plan('staging'), { targets: ['staging'], writeBackFrom: null });
+  assertEquals(plan('prod'), { targets: ['prod'], writeBackFrom: 'prod' });
+  assertEquals(plan('both'), { targets: ['staging', 'prod'], writeBackFrom: 'prod' });
+});
+
+Deno.test('staging: snapshot goes to staging, nothing is written to the brain', async () => {
+  const brain = await copyBrain();
+  const before = await tree(brain);
+  const db = fakeDb();
+  const r = await syncOnce({ brain, sha: 'abc1234', target: 'staging', query: db.query, now, log: quiet });
+  assertEquals(r.changed, []);
+  assertEquals(r.writeBack, false);
+  assertEquals(await tree(brain), before); // not one file added, changed or removed
+  assert(!db.calls.some((c) => /office_(answers|task_done)/.test(c.sql)), 'staging answers/ticks were read');
+  assert(db.calls.every((c) => c.project === 'staging'), 'prod was touched');
+  assert(db.calls.some((c) => c.sql.includes('insert into public.brain_snapshot')), 'staging snapshot not written');
+  await Deno.remove(brain, { recursive: true });
+});
+
+Deno.test('prod: ticks and answers go back; an unchanged second run writes nothing', async () => {
+  const brain = await copyBrain();
+  const db = fakeDb();
+  const r = await syncOnce({ brain, sha: 'abc1234', target: 'prod', query: db.query, now, log: quiet });
+  assertEquals(r.changed.sort(), [
+    '.tools/state/crewhub-answers.json',
+    '.tools/state/crewhub-task-done.json',
+    'Handoffs/2026-12-10 Zuhayr answered 300 package via CrewHub.md',
+  ]);
+  const note = await readFile(join(brain, 'Handoffs/2026-12-10 Zuhayr answered 300 package via CrewHub.md'), 'utf8');
+  assert(note.includes('to: Chief of Staff') && note.includes('Test on 3 leads'));
+  const again = await syncOnce({ brain, sha: 'abc1234', target: 'prod', query: db.query, now, log: quiet });
+  assertEquals(again.skipped, true);
+  await Deno.remove(brain, { recursive: true });
+});
+
+Deno.test('both: answers are read from prod only, never staging', async () => {
+  const brain = await copyBrain();
+  const db = fakeDb();
+  await syncOnce({ brain, sha: 'abc1234', target: 'both', query: db.query, now, log: quiet });
+  assert(!db.calls.some((c) => c.project === 'staging' && /office_(answers|task_done)/.test(c.sql)), 'staging answers were read');
+  const state = JSON.parse(await readFile(join(brain, '.tools/state/crewhub-answers.json'), 'utf8'));
+  assertEquals(state.answers.map((a: { answer: string }) => a.answer), ['Test on 3 leads']);
+  const all = Object.values(await tree(brain)).join('\n');
+  assert(!all.includes('Fake answer') && !all.includes('Seeded test tick'), 'staging data reached the brain');
+  assertEquals(db.calls.filter((c) => c.sql.includes('insert into public.brain_snapshot')).map((c) => c.project).sort(), ['prod', 'staging']);
+  await Deno.remove(brain, { recursive: true });
+});

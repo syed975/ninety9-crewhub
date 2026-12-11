@@ -22,7 +22,7 @@
 // and seeded shoots have no Notion id, so the 5-minute sync never posts or DMs about them.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -327,6 +327,9 @@ async function main() {
     delete from public.edits where project like 'E2E edit %';
     delete from public.tickets where title like 'E2E job %' or title like 'E2E edit %';
     delete from public.gear where name like 'E2E gear %';
+    delete from public.office_task_done where task_key in (select 'todo:' || id from public.office_todos where title like 'E2E todo %');
+    delete from public.office_todos where title like 'E2E todo %';
+    delete from public.office_answers where decision_key like 'e2e-dec-%';
     delete from public.shoots where title like 'E2E job %';
     delete from public.people where name like 'E2E Claim %' and role = 'crew';
     commit;`);
@@ -358,6 +361,9 @@ async function main() {
 
   // 4. Work: shoots, tickets, edits, hours, and the rest.
   await sql(workSql);
+  // Command (0034): made-up leads so Sales has something on staging. The file refuses to run
+  // where leads_mirror holds real rows.
+  await sql(await readFile(join(ROOT, 'supabase/fixtures/0034_command_center.sql'), 'utf8'));
 
   // 5. Check the links took.
   const rows = await sql(`select email, auth_user_id is not null as linked from public.people where email in (${Object.values(E2E).map((a) => lit(a.email)).join(', ')}) order by email`);

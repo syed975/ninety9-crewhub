@@ -332,6 +332,8 @@ async function main() {
   const ref = PROJECTS[target];
   const token = process.env.SUPABASE_ACCESS_TOKEN;
   if (!ref) { console.error(`Unknown project: ${target}`); process.exit(1); }
+  // Same lock as apply-migrations.mjs: staging.yml sets CREWHUB_ONLY=staging.
+  if (process.env.CREWHUB_ONLY && target !== process.env.CREWHUB_ONLY) { console.error(`CREWHUB_ONLY=${process.env.CREWHUB_ONLY}: refusing ${target}.`); process.exit(1); }
   if (!token) { console.error('SUPABASE_ACCESS_TOKEN is not set.'); process.exit(1); }
   if (dynamic.length) console.log(`Note: ${dynamic.length} dynamic call(s) not checked: ${dynamic.map((d) => d.at).join(', ')}`);
 

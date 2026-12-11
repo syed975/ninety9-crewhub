@@ -20,3 +20,8 @@ export const supabase = createClient(url || 'https://missing.supabase.co', anonK
   // Reads retried once on a network error; slow requests raise the "Still loading" notice (net.ts).
   global: { fetch: netFetch },
 });
+
+// E2E only: the staging test build (VITE_E2E=1, .github/workflows/staging.yml) puts the client
+// on window so Playwright can sign test accounts in with a password. Production builds never
+// set VITE_E2E, so Vite drops this block from them.
+if (import.meta.env.VITE_E2E === '1') (window as unknown as { __crewhubSupabase: typeof supabase }).__crewhubSupabase = supabase;

@@ -12,8 +12,10 @@
 import { admin } from './db.ts';
 import { APP_URL, claimAlertText, dm } from './slack.ts';
 import { sendPush } from './push.ts';
+import { isTestEmail } from './notify_text.ts'; // E2E logins on staging: never alerted
 
 const BATCH = 20; // per run; more just wait for the next one
+
 
 /** Set col = now() on this claim if nobody has yet. True when this run got it. */
 async function take(id: string, col: 'alerted_at' | 'decided_alerted_at'): Promise<boolean> {
@@ -35,6 +37,7 @@ export async function claimAlerts(): Promise<string> {
     const { data: owner } = await db.from('people').select('id, slack_id').eq('role', 'owner').eq('active', true).limit(1).maybeSingle();
     for (const c of fresh) {
       if (!(await take(c.id, 'alerted_at'))) continue; // another run has it
+      if (isTestEmail(c.email)) { told++; continue; } // E2E run: marked told, nothing sent
       // deno-lint-ignore no-explicit-any
       const name = (c as any).people?.name ?? 'Someone';
       let delivered = false, problem = false;

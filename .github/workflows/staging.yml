@@ -1,0 +1,101 @@
+# next → staging. Free: GitHub Actions minutes only, no Netlify deploy, never production.
+# Runs on every push to `next` and every same-repo pull request into `next`:
+#   1. typecheck + build          4. API smoke on staging       7. Playwright E2E, 3 full runs,
+#   2. migrations → STAGING ONLY  5. Edge Functions → staging     phone + desktop
+#      (every function, every run)
+#   3. RLS test on staging        6. fake data + test logins    8. report + screenshots uploaded
+# Staging only, three ways: the scripts get CREWHUB_ONLY=staging (apply-migrations and
+# api-smoke refuse anything else), seed-staging.mjs only knows the staging ref, and the
+# function deploy names the staging ref. Needs secret SUPABASE_ACCESS_TOKEN.
+name: staging
+on:
+  push:
+    branches: [next]
+  pull_request:
+    branches: [next]
+# One run at a time: every run shares the one staging database.
+concurrency: { group: staging, cancel-in-progress: false }
+permissions:
+  contents: read
+env:
+  CREWHUB_ONLY: staging
+  STAGING_REF: jvwzybnmdsnmrefdjaaj
+jobs:
+  staging:
+    # Same repo only: fork PRs never get the Supabase token.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+
+      - name: Typecheck + build
+        env: { VITE_SUPABASE_URL: 'https://example.supabase.co', VITE_SUPABASE_ANON_KEY: dummy }
+        run: bash scripts/test.sh
+
+      # Applies new migrations to staging, then runs supabase/tests/rls.sql there.
+      - name: Migrations (staging only) + RLS test
+        run: |
+          node scripts/apply-migrations.mjs --only staging | tee migrate.log
+          grep -q 'RLS OK on staging' migrate.log
+
+      # Every function folder (notify-send, claim-alerts, ...) to staging on every run: free, and
+      # staging then always runs exactly what `next` holds, whichever PR changed it.
+      - uses: supabase/setup-cli@v1
+        with: { version: latest }
+      - name: Deploy Edge Functions (staging only)
+        run: for f in supabase/functions/*/; do case "$(basename "$f")" in _*) continue;; esac; supabase functions deploy "$(basename "$f")" --project-ref "$STAGING_REF" --use-api --yes; done
+
+      - name: API smoke (staging)
+        run: node scripts/api-smoke.mjs --project staging
+
+      # Fake clients, shoots, tickets, hours... plus the E2E logins (new random passwords each run,
+      # written to e2e/.auth/accounts.json, never printed or uploaded).
+      - name: Seed staging
+        run: node scripts/seed-staging.mjs --project staging
+
+      # The test build: staging URL + publishable key, VITE_E2E=1 (password sign-in hook for tests).
+      - name: Build for E2E (staging)
+        run: |
+          key=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$STAGING_REF/api-keys" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const k=JSON.parse(s);const p=k.find(x=>x.type==="publishable")||k.find(x=>x.name==="anon");process.stdout.write(p?p.api_key:"")})')
+          [ -n "$key" ] || { echo "No publishable key for staging"; exit 1; }
+          echo "::add-mask::$key"
+          VITE_SUPABASE_URL="https://$STAGING_REF.supabase.co" VITE_SUPABASE_ANON_KEY="$key" VITE_E2E=1 npm run build
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Three full runs of every test, on phone (390x844) and desktop (1280x800).
+      - name: E2E (3 runs)
+        env: { CI: '1' }
+        # Stops after 10 failures so a broken build doesn't run for an hour.
+        run: npx playwright test --repeat-each=3 --max-failures=10
+
+      # What the page looked like when a test failed (accessibility snapshot, no screenshots in the log).
+      - name: Failed page snapshots
+        if: failure()
+        run: |
+          for f in $(ls test-results/*/error-context.md 2>/dev/null | head -8); do echo "=== $f"; head -c 6000 "$f"; echo; done
+
+      - name: Pass counts
+        if: always()
+        run: |
+          [ -f e2e-results.json ] || exit 0
+          node -e 'const r=require("./e2e-results.json").stats;console.log(`E2E: ${r.expected} passed, ${r.unexpected} failed, ${r.flaky} flaky, ${r.skipped} skipped`)' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Playwright report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-${{ github.run_id }}
+          path: |
+            playwright-report/
+            test-results/
+            e2e-results.json
+          retention-days: 14

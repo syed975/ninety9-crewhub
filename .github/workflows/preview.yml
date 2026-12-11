@@ -1,40 +1,58 @@
-# Free preview deploy for pull requests. Builds the PR in GitHub Actions and publishes it
-# as a Netlify draft deploy on ONE fixed address: https://preview--ninety9-crewhub.netlify.app
-# (one address so it can be allow-listed once in Supabase Auth redirect URLs).
-# The newest PR push wins that address. Never --prod: production only deploys from main (deploy.yml).
-# Draft deploys don't use Netlify build credits. The build reads the site's deploy-preview
-# environment variables (staging Supabase), not anything in this repo.
+# Free preview deploys (Netlify draft deploys use no build credits). Never --prod.
+# They point at STAGING (fake data, test logins), never at production:
+#   * pull request into next → https://pr--ninety9-crewhub.netlify.app      (alias "pr")
+#   * push to next           → https://preview--ninety9-crewhub.netlify.app (alias "preview")
+# Fixed addresses so they can be allow-listed once in staging Supabase Auth redirect URLs.
+# The newest run wins its address.
+#
+# Built here with the staging URL and the staging publishable key, fetched at build time from
+# the Supabase Management API (SUPABASE_ACCESS_TOKEN). Publishable keys are public by design
+# (RLS protects the data); it is still masked and never echoed. Netlify's own env vars aren't used.
 name: preview
 on:
   pull_request:
+    branches: [next]
     paths: ['src/**', 'public/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'netlify.toml', '.github/workflows/preview.yml']
-concurrency: { group: preview, cancel-in-progress: true }
+  push:
+    branches: [next]
+    paths: ['src/**', 'public/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'netlify.toml', '.github/workflows/preview.yml']
+concurrency: { group: 'preview-${{ github.event_name }}', cancel-in-progress: true }
 permissions:
   contents: read
   pull-requests: write
 jobs:
   preview:
-    # Same repo only: PRs from forks never get the Netlify token.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # Same repo only: PRs from forks never get the tokens.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     env:
       NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
       NETLIFY_SITE_ID: 05d5336d-cfcb-44fe-8fd7-a54cbc7787d7   # ninety9-crewhub only. Never the main website.
-      URL: https://preview--ninety9-crewhub.netlify.app
-      SHA: ${{ github.event.pull_request.head.sha }}
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      STAGING_REF: jvwzybnmdsnmrefdjaaj
+      ALIAS: ${{ github.event_name == 'pull_request' && 'pr' || 'preview' }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PR: ${{ github.event.pull_request.number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npx --yes netlify-cli@latest build --context deploy-preview
-      # (No "#" in a plain YAML line: it starts a comment. The PR number comes in as $PR.)
-      - run: npx --yes netlify-cli@latest deploy --dir dist --alias preview --message "PR $PR, commit ${SHA::7}"
+      - name: Build against staging
+        run: |
+          key=$(curl -sf -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$STAGING_REF/api-keys" \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const k=JSON.parse(s);const p=k.find(x=>x.type==="publishable")||k.find(x=>x.name==="anon");process.stdout.write(p?p.api_key:"")})')
+          [ -n "$key" ] || { echo "No publishable key for staging"; exit 1; }
+          echo "::add-mask::$key"
+          VITE_SUPABASE_URL="https://$STAGING_REF.supabase.co" VITE_SUPABASE_ANON_KEY="$key" npm run build
+      # Draft deploy of what was just built. --no-build: the CLI would otherwise rebuild with
+      # Netlify's env vars. No --prod, ever.
+      - run: npx --yes netlify-cli@latest deploy --no-build --dir dist --alias "$ALIAS" --message "$ALIAS ${SHA::7}"
       - name: Comment the preview link on the PR
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          body="Preview: $URL (this PR, commit ${SHA::7}). Uses staging data. The preview address is shared: the latest PR push is what it shows."
+          body="Preview: https://pr--ninety9-crewhub.netlify.app (this PR, commit ${SHA::7}). Uses staging data, not production. The address is shared: the latest PR push is what it shows."
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --body "$body" 2>/dev/null \
             || gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$body"

@@ -40,10 +40,13 @@ jobs:
 
       # Applies new migrations to staging, then runs supabase/tests/rls.sql there.
       - name: Migrations (staging only) + RLS test
+        # pipefail: a failed migration or RLS run must fail the step even though tee succeeds.
         run: |
+          set -o pipefail
           node scripts/apply-migrations.mjs --only staging | tee migrate.log
           # The prod gate: supabase/tests/rls.sql ran on staging and printed RLS OK.
-          grep 'RLS OK on staging' migrate.log | tee -a "$GITHUB_STEP_SUMMARY"
+          grep 'RLS OK on staging' migrate.log
+          echo 'RLS OK on staging' >> "$GITHUB_STEP_SUMMARY"
 
       # Every function folder (notify-send, claim-alerts, ...) to staging on every run: free, and
       # staging then always runs exactly what `next` holds, whichever PR changed it.

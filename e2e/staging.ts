@@ -118,7 +118,7 @@ export async function resetTodayShoot(): Promise<{ id: string; title: string }> 
   if (!s) throw new Error('seeded today shoot is missing: run scripts/seed-staging.mjs');
   await sql(`
     update public.shoots set day = public.central_today(), status = 'scheduled', start_time = '10 AM', end_time = '1 PM' where id = ${lit(s.id)};
-    update public.tickets set day = public.central_today(), status = 'grabbed', start_time = '10 AM', end_time = '1 PM'
+    update public.tickets set day = public.central_today(), status = 'grabbed', start_time = '10 AM', end_time = '1 PM', uploaded_at = null
      where shoot_id = ${lit(s.id)} and part = 'shoot';
     insert into public.rsvps (person_id, shoot_id, answer) values (${lit(me)}, ${lit(s.id)}, 'yes')
       on conflict (person_id, shoot_id) do update set answer = 'yes', checked_in_at = null;`);

@@ -86,7 +86,7 @@ test('owner shoot page: Make folders now, then the dry run status (no MEGA secre
     await ready(owner);
     await expect(sec.locator('.mega-status .chip')).toHaveText('Dry run');
     await expect(sec).toContainText('MEGA login is not set up yet, so nothing was made.');
-    await expect(sec).toContainText('Ninety9 Crew / ' + s!.folder_name);
+    await expect(sec).toContainText(['Ninety9 Crew', ...s!.folder_name!.split('/')].join(' / ')); // client first (0036)
     await expect(sec).toContainText('No folder yet.');
     await expect(sec.getByRole('link', { name: 'Open in MEGA' })).toHaveCount(0);
   } finally {
@@ -105,7 +105,7 @@ test('crew get the team folder link only for shoots they are on', async ({ as })
     await expect(title(crew)).toHaveText('Home');
 
     // Through the API.
-    expect((await rpc(crew, 'shoot_folder', { shoot: mine })).data).toEqual({ folder_url: a.team, final_url: null, lead: false });
+    expect((await rpc(crew, 'shoot_folder', { shoot: mine })).data).toMatchObject({ folder_url: a.team, final_url: null, lead: false });
     expect((await rpc(crew, 'shoot_folder', { shoot: other })).data, 'folder of a shoot crew1 is not on').toBeNull();
     const home = (await rpc(crew, 'my_footage_folders')).data as Record<string, string>;
     expect(home[mine]).toBe(a.team);
@@ -118,7 +118,7 @@ test('crew get the team folder link only for shoots they are on', async ({ as })
     // On the page.
     await shootPageOf(crew, mine, mineName);
     await expect(crew.locator('#sec-folder').getByRole('link', { name: 'Open in MEGA' })).toHaveAttribute('href', a.team);
-    await expect(crew.locator('#sec-folder')).toContainText('This link is view only.');
+    await expect(crew.locator('#sec-folder').getByRole('button', { name: 'Done uploading' })).toBeVisible(); // crew on the shoot (0036)
     await expect(crew.locator('#sec-folder .mega-status')).toHaveCount(0); // status is for Zuhayr and Huzaifa
     await shootPageOf(crew, other, null);
     expect(await hrefs(crew)).not.toContain(b.team);

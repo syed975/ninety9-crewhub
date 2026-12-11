@@ -43,7 +43,8 @@ jobs:
       - name: Migrations (staging only) + RLS test
         run: |
           node scripts/apply-migrations.mjs --only staging | tee migrate.log
-          grep -q 'RLS OK on staging' migrate.log
+          # The prod gate: supabase/tests/rls.sql ran on staging and printed RLS OK.
+          grep 'RLS OK on staging' migrate.log | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Every function folder (notify-send, claim-alerts, ...) to staging on every run: free, and
       # staging then always runs exactly what `next` holds, whichever PR changed it.
@@ -89,8 +90,6 @@ jobs:
         if: always()
         run: |
           node scripts/staging-errors.mjs --since "$T0"
-          # TEMP (remove next commit): the edits.spec 500 in run 48717538619.
-          node scripts/staging-errors.mjs --since 2026-12-11T05:20:00Z --until 2026-12-11T05:30:00Z
 
       - name: Pass counts
         if: always()

@@ -361,6 +361,9 @@ async function main() {
 
   // 4. Work: shoots, tickets, edits, hours, and the rest.
   await sql(workSql);
+  // Each run's tests leave Inbox rows (offers, edits, replies): start every run with an empty
+  // Inbox for the E2E logins, or it grows by a few hundred rows a week.
+  await sql(`delete from public.notifications where person_id in (${Object.values(E2E).map((a) => lit(a.id)).join(', ')})`);
   // Command (0034): made-up leads so Sales has something on staging, and two fixed tasks for
   // Zuhayr (a brain snapshot task and a personal to-do, reset to not done). The file refuses to run
   // where leads_mirror holds real rows.

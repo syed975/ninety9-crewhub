@@ -7,6 +7,7 @@
 //   Name claims    → Zuhayr (Slack DM + push), approvals → the claimant (push); claim_alerts.ts
 //   Shoot offers   → expired offers marked (offers.ts); the offer itself is a notify() row (0020)
 //   Gear           → overdue gear alerts to Zuhayr, once per item per day (gear.ts, 0028)
+//   Field          → "Still clocked in?" to crew, 8 PM not-confirmed call times to Zuhayr (field.ts, 0031)
 //
 // Never deletes Notion pages or CrewHub rows: cancelled work is marked cancelled.
 import { admin, logSync } from './db.ts';
@@ -18,6 +19,7 @@ import { syncBookingIntake } from './booking.ts';
 import { notify, resetPrefs, sendNotifications, slackAllowed, type Kind } from './notify.ts';
 import { expireOffers } from './offers.ts';
 import { overdueGear } from './gear.ts';
+import { fieldNudges } from './field.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -457,6 +459,10 @@ export async function runSync(): Promise<Record<string, string>> {
   // Overdue gear (0028): one alert to Zuhayr per item per day. Before notify so it goes out this run.
   try { out.gear = await overdueGear(); }
   catch (e) { out.gear = `error: ${(e as Error).message}`; await logSync('gear', false, out.gear); }
+
+  // Field nudges (0031): "Still clocked in?" and the 8 PM not-confirmed alert. Before notify too.
+  try { out.field = await fieldNudges(); }
+  catch (e) { out.field = `error: ${(e as Error).message}`; await logSync('field', false, out.field); }
 
   // Backup for the instant notify-send call (0021): anything not sent yet goes now.
   try { out.notify = await sendNotifications(); }

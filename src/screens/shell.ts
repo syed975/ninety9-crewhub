@@ -21,6 +21,7 @@ import { homeTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav
 import { markRead, unreadCount } from '../lib/notify';
 import { clearShootLink } from '../lib/shootlink';
 import { searchButton } from './search';
+import { startOutbox } from '../lib/outbox';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -291,6 +292,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 
   redrawCurrent = () => { void draw(); };
   await draw(undefined, link?.section);
+  // Offline taps (clock, check-in, Got it) saved on this phone go now and on reconnect (0031).
+  startOutbox(me.id, (m) => { if (!stale()) ctx.refresh(m); });
 
   // Fresh tab list (module switches, partner money, editor roles): redraw the nav if it changed.
   void fresh.then(([p, s, r]) => {

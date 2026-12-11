@@ -40,11 +40,11 @@ export async function editBoard(): Promise<BoardEdit[] | null> {
   return remember<BoardEdit[] | null>('edit_board', error ? null : (data as BoardEdit[]) ?? [], null);
 }
 
-/** Review history for some edits, newest first. */
+/** Review history for some edits, newest first. Versions (lib/versions.ts) are worked out from it. */
 export async function reviewsFor(ids: string[]): Promise<ReviewRow[]> {
   if (!ids.length) return [];
   const { data } = await supabase.from('edit_reviews').select('id, edit_id, decision, note, link, at, people!by_id(name)')
-    .in('edit_id', ids).order('at', { ascending: false }).limit(200);
+    .in('edit_id', ids).order('at', { ascending: false }).limit(1000);
   return (data as unknown as ReviewRow[]) ?? [];
 }
 

@@ -33,7 +33,7 @@ export async function hoursScreen(me: Person, refresh: (msg?: string) => void): 
 
   return h('div', {},
     h('h2', {}, 'Hours'),
-    clockCard(clock, mine, t0, refresh),
+    clockCard(me.id, clock, mine, t0, refresh),
     timesheet(week, rows, t0, go, refresh),
     logForm(me, mine, t0, refresh),
     h('section', { class: 'section', id: 'sec-month' }, h('h3', {}, 'This month'), stats ?? h('p', { class: 'empty' }, "Couldn't load this month's totals.")),

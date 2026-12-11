@@ -81,7 +81,7 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
     t.note ? h('p', { class: 'muted' }, t.note) : null,
     live ? rsvpRow(t) : null,
     // Clock in on the shoot's day (0022). The timer keeps running if the app is closed.
-    live && crew && t.day === t0 ? clockLine(t, clock, refresh) : null,
+    live && crew && t.day === t0 ? clockLine(me.id, t, clock, refresh) : null,
     live ? shotBox(t) : null,
     live && crew ? h('div', { class: 'actions mt10' },
       t.status === 'grabbed' ? h('button', { type: 'button', class: 'btn', onclick: (() => act(() => setTicketStatus(t.id, 'in_progress'), 'Marked started.')) as EventListener }, "I'm here") : null,

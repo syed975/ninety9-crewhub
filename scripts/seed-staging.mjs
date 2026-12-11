@@ -361,7 +361,8 @@ async function main() {
 
   // 4. Work: shoots, tickets, edits, hours, and the rest.
   await sql(workSql);
-  // Command (0034): made-up leads so Sales has something on staging. The file refuses to run
+  // Command (0034): made-up leads so Sales has something on staging, and two fixed tasks for
+  // Zuhayr (a brain snapshot task and a personal to-do, reset to not done). The file refuses to run
   // where leads_mirror holds real rows.
   await sql(await readFile(join(ROOT, 'supabase/fixtures/0034_command_center.sql'), 'utf8'));
   // Staging has no Notion token, so the Leads sync never runs there: mark it synced so Command

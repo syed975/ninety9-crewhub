@@ -1,8 +1,8 @@
 // Command on Zuhayr's Home (0034, F15/F16): owner-only data, Undo on decisions and tasks, the
 // master calendar's person chips, and the Focus layout.
-import { test, expect, title, ready, toast, undo, goTab } from './app';
+import { test, expect, title, ready, toast, undo, goTab, fold } from './app';
 import type { Page } from '@playwright/test';
-import { lit, sql, tag } from './staging';
+import { FIXTURE_TASKS, lit, resetFixtureTasks, sql, tag } from './staging';
 
 const SECTIONS = ['overview', 'decisions', 'tasks', 'schedule', 'crew', 'sales', 'money', 'brainmap', 'you'];
 
@@ -85,23 +85,52 @@ test('cc_decide with Undo: the decision goes back to waiting', async ({ as }) =>
   }
 });
 
+// Fixed tasks from supabase/fixtures/0034_command_center.sql (seeded, reset before each test).
+// A tick moves the row out of "Your move" into the closed "Done · n" fold at once, with Undo
+// for 5 s; the server call (cc_task_done) only goes out when the toast closes.
+const tasks = (page: Page) => page.locator('#cc-tasks');
+const openBox = (page: Page, t: string) => tasks(page).getByRole('checkbox', { name: `Done: ${t}`, exact: true });
+const doneBox = (page: Page, t: string) => tasks(page).getByRole('checkbox', { name: `Not done: ${t}`, exact: true });
+const ticked = async (key: string) =>
+  (await sql<{ done: boolean; title: string }>(`select done, title from public.office_task_done where task_key = ${lit(key)}`))[0] ?? null;
+
 test('task tick with Undo changes nothing on the server', async ({ as }) => {
-  const name = `E2E todo ${tag()}`;
-  const [{ id }] = await sql<{ id: string }>(`insert into public.office_todos (title) values (${lit(name)}) returning id`);
+  const t = FIXTURE_TASKS.todo;
+  await resetFixtureTasks();
   try {
     const page = await ownerHome(as);
-    // click, not check(): the box's name flips to "Not done: …" once ticked.
-    await page.locator('#cc-tasks').getByRole('checkbox', { name: `Done: ${name}` }).click();
-    await expect(page.locator('#cc-tasks').getByRole('checkbox', { name: `Not done: ${name}` })).toBeChecked();
-    await expect(toast(page)).toContainText(`Done: ${name}`);
-    await undo(page).click();
+    await expect(openBox(page, t.title)).not.toBeChecked();
+    await openBox(page, t.title).click();
+    await expect(toast(page)).toContainText(`Done: ${t.title}`);
+    await undo(page).click(); // well inside the 5 s window: only local checks before this
     await expect(toast(page)).toContainText('Undone.');
-    await page.waitForTimeout(7_000);
-    const [{ n }] = await sql<{ n: number }>(`select count(*)::int as n from public.office_task_done where task_key = ${lit('todo:' + id)}`);
-    expect(n).toBe(0);
-    await expect(page.locator('#cc-tasks').getByRole('checkbox', { name: `Done: ${name}` })).not.toBeChecked();
+    await expect(openBox(page, t.title)).not.toBeChecked(); // back in Your move
+    await page.waitForTimeout(7_000); // past the window: a call would have gone out by now
+    expect(await ticked(t.key), 'tick saved despite Undo').toBeNull();
+    await page.reload();
+    await ready(page);
+    await expect(openBox(page, t.title)).not.toBeChecked();
   } finally {
-    await sql(`delete from public.office_task_done where task_key = ${lit('todo:' + id)}; delete from public.office_todos where id = ${lit(id)}`);
+    await resetFixtureTasks();
+  }
+});
+
+test('task tick without Undo is saved and moves the task to Done', async ({ as }) => {
+  const t = FIXTURE_TASKS.brain;
+  await resetFixtureTasks();
+  try {
+    const page = await ownerHome(as);
+    await openBox(page, t.title).click();
+    await expect(toast(page)).toContainText(`Done: ${t.title}`);
+    await expect(openBox(page, t.title)).toHaveCount(0); // left Your move at once
+    // cc_task_done goes out when the toast closes; the title comes from the brain snapshot.
+    await expect.poll(() => ticked(t.key), { timeout: 20_000 }).toEqual({ done: true, title: t.title });
+    await page.reload();
+    await ready(page);
+    await fold(tasks(page), 'Done ·').click();
+    await expect(doneBox(page, t.title)).toBeChecked();
+  } finally {
+    await resetFixtureTasks();
   }
 });
 

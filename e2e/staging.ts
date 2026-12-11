@@ -101,3 +101,28 @@ export async function resetTodayShoot(): Promise<{ id: string; title: string }> 
       on conflict (person_id, shoot_id) do update set answer = 'yes', checked_in_at = null;`);
   return s;
 }
+
+/** Zuhayr's fixed tasks from supabase/fixtures/0034_command_center.sql (loaded by the seed). */
+export const FIXTURE_TASKS = {
+  brain: { key: 'fixture-task-01', title: 'Fixture task: send the call sheet' },
+  todo: { key: 'todo:00000000-0000-4000-8000-00000000f034', title: 'Fixture to-do: charge the batteries' },
+} as const;
+
+/** Put both fixture tasks back to not done. Throws if the seed didn't load them. */
+export async function resetFixtureTasks(): Promise<void> {
+  const [r] = await sql<{ brain: boolean; todo: boolean }>(`
+    delete from public.office_task_done where task_key in (${lit(FIXTURE_TASKS.brain.key)}, ${lit(FIXTURE_TASKS.todo.key)});
+    select exists (select 1 from public.brain_snapshot s, jsonb_array_elements(public.cc_list(s.data -> 'tasks' -> 'zuhayr')) x
+                    where s.id = 1 and x ->> 'key' = ${lit(FIXTURE_TASKS.brain.key)}) as brain,
+           exists (select 1 from public.office_todos where 'todo:' || id = ${lit(FIXTURE_TASKS.todo.key)}) as todo`);
+  if (!r?.brain || !r?.todo) throw new Error('fixture tasks are missing: run scripts/seed-staging.mjs');
+}
+
+/** Start a staging Edge Function by hand (service key, as the README allows), e.g. mega-folders. */
+export async function runFunction(name: string): Promise<unknown> {
+  const k = await serviceKey();
+  const res = await fetch(`${BASE}/functions/v1/${name}`, { method: 'POST', headers: { Authorization: `Bearer ${k}`, 'Content-Type': 'application/json' }, body: '{}' });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${name}: HTTP ${res.status} ${text.slice(0, 200)}`);
+  return text ? JSON.parse(text) : null;
+}

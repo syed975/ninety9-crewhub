@@ -35,7 +35,12 @@ export const test = base.extend<Fixtures>({
       const page = await ctx.newPage();
       const label = creds.email.split('@')[0];
       const expected = (t: string) => IGNORE.test(t) || (offline.has(page) && NETWORK.test(t)) || !!allowed.get(page)?.test(t);
-      page.on('console', (m) => { if (m.type() === 'error' && !expected(m.text())) errors.push(`${label}: ${m.text()}`); });
+      // "Failed to load resource" doesn't say which; add the request path (no query string).
+      page.on('console', (m) => {
+        if (m.type() !== 'error' || expected(m.text())) return;
+        const url = m.location().url, path = /Failed to load resource/.test(m.text()) && url ? ` (${url.split('?')[0].replace(/^https?:\/\/[^/]+/, '')})` : '';
+        errors.push(`${label}: ${m.text()}${path}`);
+      });
       page.on('pageerror', (e) => { if (!expected(e.message)) errors.push(`${label}: ${e.message}`); });
       page.on('dialog', (d) => void d.accept()); // confirm() on claim and cancel buttons
       await signIn(page, creds);

@@ -1,7 +1,9 @@
-// MEGA footage folders (0035). Staging has no MEGA_EMAIL / MEGA_PASSWORD, so the mega-folders
-// function only does dry runs there. Owner: "Make folders now" queues the shoot and the run
-// marks it Dry run. Crew: the team folder link only for shoots they hold, the client link
-// (04 Final) only once Zuhayr turns on "Crew can see the client link".
+// MEGA footage folders (0035, sorter 0037). The folders are made by the MEGA sorter in GitHub
+// Actions (mega-sorter.yml), which never runs for staging: no MEGA secrets there, so the run log
+// stays empty. Owner: "Make folders now" queues the shoot, which stays Queued, and "MEGA has not
+// run yet" shows (owner only). Crew: the team folder and its Raw / Delivery links only for
+// shoots and tickets they hold, the client link only once Zuhayr turns on "Crew can see the
+// client link".
 // Each test makes its own shoots (deleted at the end; shoot_storage goes with them).
 import { test, expect, title, toast, ready, expectConsole } from './app';
 import type { Page } from '@playwright/test';
@@ -16,8 +18,9 @@ async function makeShoot(name: string, dayOffset: number, holder: string | null,
     s as (insert into public.shoots (client_id, title, kind, day, start_time, end_time, place, status, est_hours, slack_posted_at)
           select c.id, ${lit(name)}, 'Video', ${lit(day(dayOffset))}, '10 AM', '1 PM', '880 Main St, Frisco', 'scheduled', 3, now() from c
           returning id, client_id),
-    st as (insert into public.shoot_storage (shoot_id, status, folder_url, final_url, folder_name, made_at)
-           select s.id, 'made', ${lit(made?.team ?? null)}, ${lit(made?.final ?? null)}, ${lit(name)}, now() from s where ${made ? 'true' : 'false'})
+    st as (insert into public.shoot_storage (shoot_id, status, folder_url, final_url, raw_url, delivery_url, folder_name, made_at, layout)
+           select s.id, 'made', ${lit(made?.team ?? null)}, ${lit(made?.final ?? null)}, ${lit(made?.raw ?? null)}, ${lit(made?.delivery ?? null)},
+                  ${lit(name)}, now(), 2 from s where ${made ? 'true' : 'false'})
     insert into public.tickets (shoot_id, client_id, part, kind, title, day, start_time, end_time, place, est_hours, status,
                                 person_id, grabbed_at, posted_at, grab_announced_at, reminded_at)
     select s.id, s.client_id, 'shoot', 'Video', ${lit(name)}, ${lit(day(dayOffset))}, '10 AM', '1 PM', '880 Main St, Frisco', 3,
@@ -32,14 +35,21 @@ const storage = async (id: string) =>
     `select status, folder_url, folder_name from public.shoot_storage where shoot_id = ${lit(id)}`))[0] ?? null;
 
 /** Made-up links, as the function would save them with MEGA set up. */
-interface Links { team: string; final: string }
-const links = (t: string): Links => ({ team: `https://mega.nz/folder/e2eTeam${t}#k1`, final: `https://mega.nz/folder/e2eFinal${t}#k2` });
+interface Links { team: string; final: string; raw: string; delivery: string }
+const links = (t: string): Links => ({ team: `https://mega.nz/folder/e2eTeam${t}#k1`, final: `https://mega.nz/folder/e2eFinal${t}#k2`,
+  raw: `https://mega.nz/folder/e2eRaw${t}#k3`, delivery: `https://mega.nz/folder/e2eDelivery${t}#k4` });
 
 const rpc = (page: Page, fn: string, args: Record<string, unknown> = {}) => page.evaluate(async ([f, a]) => {
   type Sb = { rpc: (f: string, a: object) => Promise<{ data: unknown; error: { message: string } | null }> };
   const { data, error } = await (window as unknown as { __crewhubSupabase: Sb }).__crewhubSupabase.rpc(f as string, a as object);
   return { data, error: error?.message ?? null };
 }, [fn, args] as const);
+
+/** How many rows of a table this page's login can read (RLS). */
+const rpcRows = (page: Page, table: string) => page.evaluate(async (t) => {
+  type Sb = { from: (x: string) => { select: (c: string) => Promise<{ data: unknown[] | null }> } };
+  return ((await (window as unknown as { __crewhubSupabase: Sb }).__crewhubSupabase.from(t).select('*')).data ?? []).length;
+}, table);
 
 async function shootPageOf(page: Page, id: string, name: string | null): Promise<void> {
   await page.goto(`/?tab=shoots&shoot=${id}`);
@@ -52,43 +62,44 @@ const hrefs = (page: Page) => page.evaluate(() => {
   return Array.from(document.querySelectorAll('a[href]')).map((a) => (a as HTMLAnchorElement).href);
 });
 
-test('owner shoot page: Make folders now, then the dry run status (no MEGA secrets on staging)', async ({ as }) => {
-  test.setTimeout(150_000); // waits on a real function run (pg_net)
+test('owner shoot page: Make folders now queues it; the MEGA run log is empty and owner only', async ({ as }) => {
   const name = `E2E mega ${tag()}`;
   const id = await makeShoot(name, 2, account('crew1').personId);
   try {
+    const [{ runs }] = await sql<{ runs: number }>('select count(*)::int as runs from public.mega_runs');
+    expect(runs, 'MEGA sorter runs logged on staging (no MEGA secrets there)').toBe(0);
+
     const owner = await as('owner');
     await expect(title(owner)).toHaveText('Home');
     await shootPageOf(owner, id, name);
     const sec = owner.locator('#sec-folder');
     await expect(sec.getByRole('heading', { name: 'Footage folder' })).toBeVisible();
+    await expect(sec).toContainText('No folder yet.');
+    await expect(sec.locator('.mega-run')).toHaveText('MEGA has not run yet.');
     await sec.getByRole('button', { name: 'Make folders now' }).click();
     await expect(toast(owner)).toContainText('Queued. Folders are made within a few minutes.');
-    expect((await storage(id))?.folder_url ?? null).toBeNull();
-
-    // mega_queue pokes the function through pg_net (call_crewhub_function, x-cron-secret), the
-    // same way the 5-minute sync does. A run takes up to 8 shoots by date, so poke again while
-    // ours is still queued.
-    const [cfg] = await sql<{ url: boolean; secret: boolean }>(`select exists (select 1 from public.app_config where key = 'functions_url') as url,
-      exists (select 1 from vault.decrypted_secrets where name = 'crewhub_cron_secret') as secret`);
-    expect(cfg, 'staging can start Edge Functions from the database').toEqual({ url: true, secret: true });
-    let polls = 0;
-    await expect.poll(async () => {
-      const st = (await storage(id))?.status;
-      if (st === 'queued' && ++polls % 4 === 0) await sql(`select public.call_crewhub_function('mega-folders')`);
-      return st;
-    }, { timeout: 75_000, intervals: [2_000] }).toBe('dry-run');
     const s = await storage(id);
-    expect(s?.folder_url, 'a dry run makes no link').toBeNull();
-    expect(s?.folder_name).toContain(day(2));
-
-    await owner.reload();
+    expect(s?.status).toBe('queued');
+    expect(s?.folder_url ?? null, 'nothing made without MEGA').toBeNull();
     await ready(owner);
-    await expect(sec.locator('.mega-status .chip')).toHaveText('Dry run');
-    await expect(sec).toContainText('MEGA login is not set up yet, so nothing was made.');
-    await expect(sec).toContainText(['Ninety9 Crew', ...s!.folder_name!.split('/')].join(' / ')); // client first (0036)
-    await expect(sec).toContainText('No folder yet.');
+    await expect(sec.locator('.mega-status .chip')).toHaveText('Queued');
+    await expect(sec).toContainText('Folders are made within a few minutes.');
+    await expect(sec.locator('.mega-run')).toHaveText('MEGA has not run yet.');
     await expect(sec.getByRole('link', { name: 'Open in MEGA' })).toHaveCount(0);
+
+    // Partner: the status, but not the run log. Crew on the shoot: neither.
+    const partner = await as('partner');
+    await expect(title(partner)).toHaveText(/./);
+    await shootPageOf(partner, id, name);
+    await expect(partner.locator('#sec-folder .mega-status .chip')).toHaveText('Queued');
+    await expect(partner.locator('#sec-folder .mega-run')).toHaveCount(0);
+    expect((await rpcRows(partner, 'mega_runs')), 'partner reading mega_runs').toBe(0);
+    const crew = await as('crew1');
+    await expect(title(crew)).toHaveText('Home');
+    await shootPageOf(crew, id, name);
+    await expect(crew.locator('#sec-folder')).toContainText('The folder shows here once it is made.');
+    await expect(crew.locator('#sec-folder .mega-status')).toHaveCount(0);
+    await expect(crew.locator('#sec-folder .mega-run')).toHaveCount(0);
   } finally {
     await dropShoots([id]);
   }
@@ -108,8 +119,16 @@ test('crew get the team folder link only for shoots they are on', async ({ as })
     expect((await rpc(crew, 'shoot_folder', { shoot: mine })).data).toMatchObject({ folder_url: a.team, final_url: null, lead: false });
     expect((await rpc(crew, 'shoot_folder', { shoot: other })).data, 'folder of a shoot crew1 is not on').toBeNull();
     const home = (await rpc(crew, 'my_footage_folders')).data as Record<string, string>;
-    expect(home[mine]).toBe(a.team);
+    expect(home[mine], 'Upload footage opens Raw (0037)').toBe(a.raw);
+    expect(Object.values(home)).not.toContain(b.raw);
     expect(Object.values(home)).not.toContain(b.team);
+    // ticket_links (0037): Raw and Delivery for their own ticket only, never the other's.
+    const [{ tm, tother: to }] = await sql<{ tm: string; tother: string }>(`select
+      (select id from public.tickets where shoot_id = ${lit(mine)} and part = 'shoot') as tm,
+      (select id from public.tickets where shoot_id = ${lit(other)} and part = 'shoot') as tother`);
+    const tl = (await rpc(crew, 'ticket_links', { ids: [tm, to] })).data as { ticket_id: string; raw_url: string | null; delivery_url: string | null; final_url: string | null }[];
+    expect(tl.map((r) => r.ticket_id), 'tickets crew1 gets links for').toEqual([tm]);
+    expect(tl[0]).toMatchObject({ raw_url: a.raw, delivery_url: a.delivery, final_url: null });
     expect((await crew.evaluate(async () => {
       type Sb = { from: (t: string) => { select: (c: string) => Promise<{ data: unknown[] | null }> } };
       return (await (window as unknown as { __crewhubSupabase: Sb }).__crewhubSupabase.from('shoot_storage').select('*')).data ?? [];
@@ -119,6 +138,8 @@ test('crew get the team folder link only for shoots they are on', async ({ as })
     await shootPageOf(crew, mine, mineName);
     await expect(crew.locator('#sec-folder').getByRole('link', { name: 'Open in MEGA' })).toHaveAttribute('href', a.team);
     await expect(crew.locator('#sec-folder').getByRole('button', { name: 'Done uploading' })).toBeVisible(); // crew on the shoot (0036)
+    await expect(crew.locator('#sec-folder').getByRole('link', { name: 'Open Raw' })).toHaveAttribute('href', a.raw);
+    await expect(crew.locator('#sec-folder').getByRole('link', { name: 'Open Delivery' })).toHaveAttribute('href', a.delivery);
     await expect(crew.locator('#sec-folder .mega-status')).toHaveCount(0); // status is for Zuhayr and Huzaifa
     await shootPageOf(crew, other, null);
     expect(await hrefs(crew)).not.toContain(b.team);
@@ -129,6 +150,8 @@ test('crew get the team folder link only for shoots they are on', async ({ as })
     await expect(title(crew2)).toHaveText('Home');
     expect(((await rpc(crew2, 'shoot_folder', { shoot: other })).data as { folder_url: string }).folder_url).toBe(b.team);
     expect((await rpc(crew2, 'shoot_folder', { shoot: mine })).data).toBeNull();
+    const tl2 = (await rpc(crew2, 'ticket_links', { ids: [tm, to] })).data as { ticket_id: string; raw_url: string | null }[];
+    expect(tl2.map((r) => [r.ticket_id, r.raw_url])).toEqual([[to, b.raw]]);
   } finally {
     await dropShoots([mine, other]);
   }
@@ -138,7 +161,7 @@ test('crew see the client link only while Zuhayr has it turned on', async ({ as 
   const t = tag();
   const name = `E2E mega final ${t}`;
   const { team, final } = links('f' + t);
-  const id = await makeShoot(name, 1, account('crew1').personId, { team, final });
+  const id = await makeShoot(name, 1, account('crew1').personId, links('f' + t));
   try {
     const crew = await as('crew1');
     await expect(title(crew)).toHaveText('Home');

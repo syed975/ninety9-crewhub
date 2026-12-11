@@ -1,9 +1,10 @@
-// Jobs after F18 (0036): To edit fills the review link from the ticket's 03 Edits folder and
-// Send for review works; Done uploading changes the chip and moves Home's button to Log hours;
+// Jobs after F18 (0036) and the folder sorter (0037): To edit shows Open Raw / Open Delivery,
+// Delivered moves the edit to In review with the Delivery link and tells Zuhayr (Send another
+// link instead starts from that link too); Done uploading changes the chip and moves Home's button to Log hours;
 // All tickets keeps its sort through a reload and shows Move to client only on _Inbox folders,
 // only to Zuhayr; crew never see tickets of Tentative shoots, and private clients only as
 // "Private clients". Each test makes its own rows and removes them.
-import { test, expect, title, toast, ready, goTab, pageText } from './app';
+import { test, expect, title, toast, ready, goTab, pageText, fold, expectConsole } from './app';
 import type { Page } from '@playwright/test';
 import { account, day, lit, resetTodayShoot, sql, tag } from './staging';
 
@@ -27,34 +28,58 @@ async function editJob(name: string, holder: string | null, folderClient: string
                         ${holder ? 'now()' : 'null'}, ${withClient ? `(select id from public.clients where name = ${lit(CLIENT)} limit 1)` : 'null'},
                         now(), now(), now())
                 returning id),
-    js as (insert into public.job_storage (ticket_id, status, folder_handle, folder_url, edits_url, final_url, folder_name, made_at)
+    js as (insert into public.job_storage (ticket_id, status, folder_handle, folder_url, edits_url, final_url, raw_url, delivery_url,
+                                           folder_name, made_at, layout)
            select id, 'made', ${lit('h' + t)}, ${lit(mega(t, 'Job'))}, ${lit(mega(t, 'Edits'))}, ${lit(mega(t, 'Final'))},
-                  ${lit(`${folderClient}/${day(3)} ${name} - Edit`)}, now() from tk)
+                  ${lit(mega(t, 'Raw'))}, ${lit(mega(t, 'Delivery'))}, ${lit(`${folderClient}/${day(3)} ${name} - Edit`)}, now(), 2 from tk)
     select id from tk`);
   return id;
 }
 const dropTickets = (ids: string[]) => sql(`delete from public.edits where ticket_id = any (${lit(`{${ids.join(',')}}`)}::uuid[]);
   delete from public.tickets where id = any (${lit(`{${ids.join(',')}}`)}::uuid[])`);
 
-test('To edit: the review link starts as the 03 Edits folder, and Send for review works', async ({ as, phone }) => {
+test('To edit: Raw and Delivery links; Delivered moves the edit to In review and tells Zuhayr', async ({ as, phone }) => {
   const t = tag(), name = `E2E cut ${t}`, me = account('crew1').personId!;
   const ticket = await editJob(name, me, CLIENT, true, t);
   await sql(`insert into public.edits (ticket_id, person_id, project, client_name, due, status)
              values (${lit(ticket)}, ${lit(me)}, ${lit(name)}, ${lit(CLIENT)}, ${lit(day(3))}, 'Not started')`);
   try {
+    // Crew B can't deliver someone else's ticket.
+    const crew2 = await as('crew2');
+    await expect(title(crew2)).toHaveText('Home');
+    const other = await expectConsole(crew2, /status of 400/, () => crew2.evaluate(async (id) => {
+      type Sb = { rpc: (f: string, a: object) => Promise<{ error: { message: string } | null }> };
+      return (await (window as unknown as { __crewhubSupabase: Sb }).__crewhubSupabase.rpc('mark_delivered', { ticket: id })).error?.message ?? null;
+    }, ticket));
+    expect(other).toContain('NOT_YOURS');
+
     const crew = await as('crew1');
     await expect(title(crew)).toHaveText('Home');
     await jobsSeg(crew, phone, /^To edit/);
     const card = crew.locator(`#job-${ticket}`);
-    await expect(card.getByRole('link', { name: 'Open 03 Edits' })).toHaveAttribute('href', mega(t, 'Edits'));
-    await expect(card).toContainText(`Put your cut in 03 Edits as ${name.replace(/ /g, '_')}_v1`);
-    await expect(card.getByLabel('Review link')).toHaveValue(mega(t, 'Edits'));
-    await card.getByRole('button', { name: 'Send for review' }).click();
-    await expect(toast(crew)).toContainText(`${name}: sent for review`);
-    const [e] = await sql<{ status: string; review_link: string }>(`select status, review_link from public.edits where ticket_id = ${lit(ticket)}`);
-    expect(e).toEqual({ status: 'In review', review_link: mega(t, 'Edits') });
+    await expect(card.getByRole('link', { name: 'Open Raw' })).toHaveAttribute('href', mega(t, 'Raw'));
+    await expect(card.getByRole('link', { name: 'Open Delivery' })).toHaveAttribute('href', mega(t, 'Delivery'));
+    await expect(card).toContainText('Finished work → Delivery, then tap Delivered.');
+    await fold(card, 'Send another link instead').click();
+    await expect(card.getByLabel('Review link')).toHaveValue(mega(t, 'Delivery'));
+    await card.getByRole('button', { name: 'Delivered', exact: true }).click();
+    await expect(toast(crew)).toContainText('Marked delivered. Zuhayr gets the link.');
+    const state = async () => (await sql<{ status: string; review_link: string; delivered: boolean; told: boolean }>(`
+      select e.status, e.review_link, t.delivered_at is not null as delivered,
+             exists (select 1 from public.notifications n where n.person_id = ${lit(account('owner').personId)} and n.kind = 'delivered'
+                      and n.ref = ${lit('delivered:' + ticket)} and n.body like ${lit('%' + mega(t, 'Delivery') + '%')}) as told
+        from public.edits e join public.tickets t on t.id = e.ticket_id where e.ticket_id = ${lit(ticket)}`))[0];
+    await expect.poll(state, { timeout: 20_000 }).toEqual({ status: 'In review', review_link: mega(t, 'Delivery'), delivered: true, told: true });
     await expect(crew.locator(`#job-${ticket}`)).toContainText('Sent. Waiting on Zuhayr or Huzaifa.');
+    await expect(crew.locator(`#job-${ticket} .up-row .chip.ok`)).toHaveText(/^Delivered .+/);
+
+    // Zuhayr sees it in his Inbox.
+    const owner = await as('owner');
+    await expect(title(owner)).toHaveText('Home');
+    await goTab(owner, 'Inbox', phone);
+    await expect(owner.getByRole('button').filter({ hasText: `Delivered: ${name}` }).first()).toBeVisible();
   } finally {
+    await sql(`delete from public.notifications where ref = ${lit('delivered:' + ticket)}`);
     await dropTickets([ticket]);
   }
 });
@@ -88,8 +113,8 @@ test('Done uploading: the chip changes and Home moves on to Log hours', async ({
 
     await jobsSeg(crew, phone, /^To shoot/);
     const card = crew.locator(`#job-${ticket}`);
-    await expect(card.getByRole('link', { name: 'Open in MEGA' })).toHaveAttribute('href', mega(t, 'Shoot'));
-    await expect(card).toContainText('Upload all camera files to 01 Raw.');
+    await expect(card.getByRole('link', { name: 'Open Raw' })).toHaveAttribute('href', mega(t, 'Shoot')); // no Raw yet: the job folder
+    await expect(card).toContainText("Footage → Raw (flat, don't rename)");
     await card.getByRole('button', { name: 'Done uploading' }).click();
     await expect(toast(crew)).toContainText('Upload marked done. Zuhayr is told.');
     await expect(card.locator('.up-row').getByText('Uploaded', { exact: true })).toBeVisible(); // at once

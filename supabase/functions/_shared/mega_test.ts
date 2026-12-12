@@ -53,7 +53,7 @@ Deno.test('retainer: Retainers/<Client>/<YYYY-MM>/<date> <Job>, Raw + Delivery t
   assertEquals(delivery.children!.map((c) => c.name), ['Photos', 'Video', 'Graphics']);
   assertEquals(delivery.children![1].children!.map((c) => c.name), ['Short form', 'Long form']);
   assertEquals(saved[0].status, 'made');
-  assertEquals(saved[0].folder_url, `https://mega.nz/folder/${shoot.nodeId}#key`);
+  assertEquals(saved[0].folder_url, `https://mega.nz/fm/${shoot.nodeId}`);
   assert(saved[0].raw_url!.includes(shoot.children![0].nodeId!));
   assert(saved[0].delivery_url!.includes(delivery.nodeId!));
   assert(saved[0].photos_url!.includes(delivery.children![0].nodeId!));
@@ -63,7 +63,8 @@ Deno.test('retainer: Retainers/<Client>/<YYYY-MM>/<date> <Job>, Raw + Delivery t
   // The F17/F18 readers (edit board, approve) now point at Delivery.
   assertEquals([saved[0].final_url, saved[0].edits_url, saved[0].final_handle], [saved[0].delivery_url, saved[0].delivery_url, delivery.nodeId]);
   assertEquals(fake.calls.mkdir, 5 + TREE.length); // top, Retainers, client, month, job + the tree
-  assertEquals(fake.calls.link, 7);
+  assertEquals(fake.calls.link, 0); // F28: /fm/ links, no export calls
+  assert(saved[0].raw_url!.startsWith("https://mega.nz/fm/"));
   assert(acc.closed, 'logs out after the run');
 });
 

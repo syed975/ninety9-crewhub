@@ -28,15 +28,19 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
   await ready(page);
   const remote = page.getByRole('region', { name: 'Remote control' });
   await expect(remote).toBeVisible();
-  // 0054: Health check sits in the Data group (open by default on Home).
-  const btn = remote.locator('#rc-data').getByRole('button').filter({ hasText: 'Health check' });
-  await btn.click();
-  // The function answers through pg_net; the button polls every 3 s while it runs.
+  // F47 (0062): compact rows; Health check is a row in Data (open by default) with its own Run.
+  const row = remote.locator('#rc-data #rc-row-health');
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: 'Health check', exact: true }).click();
+  // The function answers through pg_net; the panel looks again 5 s after the tap, then every 30 s.
   await expect.poll(async () => (await last())?.status ?? 'not started', { timeout: 60_000, intervals: [2_000] }).toMatch(/^(ok|error)$/);
   const r = await last();
-  expect(r?.result, 'Health check result').toBeTruthy();
-  await expect(btn.locator('.rc-last .chip')).toHaveText(r!.status === 'ok' ? 'Done' : 'Failed', { timeout: 15_000 });
-  await expect(btn.locator('.rc-res')).toHaveText(r!.result!);
+  expect(r?.result, 'Health check result (remote_done keeps it since 0061)').toBeTruthy();
+  await page.reload(); // don't wait on the 30 s re-check
+  await ready(page);
+  const fresh = page.getByRole('region', { name: 'Remote control' }).locator('#rc-data #rc-row-health');
+  await expect(fresh.getByRole('img', { name: r!.status === 'ok' ? 'Done' : 'Failed' })).toBeVisible();
+  await expect(fresh.locator('.rc-res2')).toHaveText(r!.result!);
 
   for (const who of ['crew1', 'partner'] as const) {
     const p = await as(who);
@@ -125,7 +129,7 @@ test('owner: Add to schedule? → Not a shoot hides the proposal (after the Undo
   }
 });
 
-test('F36: owner gets the Remote screen (groups, run log of 25 at most) and Agents Cards | Feed; crew get no Remote', async ({ as, phone }) => {
+test('F36/F47: owner gets the Remote screen (status strip, Sync everything, groups, run log of 25 at most) and Agents Cards | Feed; crew get no Remote', async ({ as, phone }) => {
   const owner = await as('owner');
   await expect(title(owner)).toHaveText('Home');
   await goTab(owner, 'Remote', phone);
@@ -134,8 +138,10 @@ test('F36: owner gets the Remote screen (groups, run log of 25 at most) and Agen
   for (const g of ['Data', 'Crew', 'Sales', 'Agents', 'Autopilot']) {
     await expect(remote.locator('details.rc-group > summary').filter({ hasText: new RegExp(`^${g}$`) }), `group ${g}`).toHaveCount(1);
   }
-  await expect(remote.locator('#rc-data')).toHaveAttribute('open', ''); // every group open on the screen
-  await expect(remote.locator('#rc-data').getByRole('button').filter({ hasText: 'Health check' })).toBeVisible();
+  await expect(remote.locator('#rc-data')).toHaveAttribute('open', ''); // Data starts open
+  await expect(remote.locator('#rc-data #rc-row-health').getByRole('button', { name: 'Health check', exact: true })).toBeVisible();
+  await expect(remote.getByRole('group', { name: 'Status' })).toBeVisible(); // F47 status strip
+  await expect(remote.getByRole('button', { name: /^Sync everything/ })).toBeVisible();
   const log = remote.locator('details.rc-log > summary');
   if (await log.count()) {
     const n = Number(/\((\d+)\)/.exec((await log.textContent()) ?? '')?.[1] ?? '0');

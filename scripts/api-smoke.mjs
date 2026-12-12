@@ -88,6 +88,11 @@ const READ_ONLY_RPCS = {
   home_briefs: {},
   // 0051 lead notes: owner only; null without a signed-in person
   lead_notes: { shoot: '00000000-0000-0000-0000-000000000000' },
+  // 0054 agent feed + remote v2: owner only; null / [] without a signed-in person
+  agent_feed: {},
+  feed_needs: {},
+  remote_panel: {},
+  leads_fresh: {},
 };
 
 // ---------- scanner ----------

@@ -25,10 +25,14 @@ import { briefForm } from './brief';
 import { assignControl } from './assignmenu';
 import { shootsForUrls } from '../lib/remote';
 import { ago, dayShort } from '../lib/when';
+import { agentFeed, type Feed } from '../lib/feed';
+import { feedView, healthLine, leadsLine } from './agentfeed';
 import type { Ctx } from '../modules/types';
 
 type Tab = 'warming' | 'finalize' | 'agents' | 'log';
 let tab: Tab = 'warming';
+// Agents tab (0054): the agent cards, or the Feed of what agents reported to Slate.
+let agentsView: 'cards' | 'feed' = 'cards';
 
 const OUTREACH = 'Zuhayr asked for an outreach push now: do your outreach step first this run, max volume within your daily caps and Rules.md';
 const RESEARCH = 'Zuhayr asked for a research round now: do your research step first this run, max volume within your daily caps and Rules.md';
@@ -49,6 +53,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   const root = h('div', { class: 'salesdesk' });
   if (ctx.me.role !== 'owner') { root.append(h('p', { class: 'empty' }, 'Sales desk is for Zuhayr.')); return root; }
   let data: SalesDesk | null = null;
+  let feed: Feed | null = null;
   let shootIds = new Map<string, string>(); // Finalized: Notion Shoot URL → synced shoot (Assign ▾, 0052)
   if (takeAgents()) tab = 'agents';
 
@@ -65,16 +70,17 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
     const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sales desk' }, ...segs.map(([k, label, n]) =>
       h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: (() => { tab = k; draw(); }) as EventListener },
         label, n != null ? h('span', { class: 'n' }, String(n)) : null)));
-    const env: Env = { d, reload: load, ctx, shootIds };
+    const env: Env = { d, reload: load, ctx, shootIds, feed, redraw: draw };
     const body = tab === 'warming' ? warmingTab(env, warming) : tab === 'finalize' ? finalizeTab(env, fin)
       : tab === 'agents' ? agentsTab(env) : logTab(env);
-    const asof = [d.leads_synced_at ? `Leads synced ${ago(d.leads_synced_at).toLowerCase()}` : 'Leads not synced yet',
-      d.brain_at ? `brain ${ago(d.brain_at).toLowerCase()}` : null].filter(Boolean).join(' · ');
-    root.replaceChildren(h('div', { class: 'sd-head' }, h('h2', {}, tab === 'agents' ? 'Agents' : 'Sales desk'), h('p', { class: 'meta muted' }, asof)), tabs, h('div', { id: 'sec-' + tab }, body));
+    // Leads freshness (0054): amber over 15 min, red over 60, with Sync now.
+    const asof = d.brain_at ? `Brain synced ${ago(d.brain_at).toLowerCase()}` : 'Brain not synced yet';
+    root.replaceChildren(h('div', { class: 'sd-head' }, h('h2', {}, tab === 'agents' ? 'Agents' : 'Sales desk'), leadsLine(() => void load()),
+      h('p', { class: 'meta muted' }, asof)), tabs, h('div', { id: 'sec-' + tab }, body));
   };
 
   async function load(): Promise<void> {
-    data = await fetchSalesDesk();
+    [data, feed] = await Promise.all([fetchSalesDesk(), agentFeed()]);
     shootIds = await shootsForUrls((data?.finals ?? []).map((f) => f.shoot_url).filter((u): u is string => !!u));
     // A link to one lead (0051) opens the segment it is on; the shell scrolls to it.
     const want = peekItem('salesdesk', 'lead');
@@ -94,7 +100,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   return root;
 }
 
-interface Env { d: SalesDesk; reload: () => Promise<void>; ctx?: Ctx; shootIds?: Map<string, string> }
+interface Env { d: SalesDesk; reload: () => Promise<void>; ctx?: Ctx; shootIds?: Map<string, string>; feed?: Feed | null; redraw?: () => void }
 
 // ---------------------------------------------------------------- Warming
 
@@ -157,7 +163,12 @@ function finalizeTab(env: Env, leads: SdLead[]): HTMLElement {
 function agentsTab(env: Env): HTMLElement {
   const { d } = env;
   const groups = KINDS.map((k) => ({ k, list: d.agents.filter((a) => a.kind === k) })).filter((g) => g.list.length);
-  return h('div', { class: 'sd-agentstab' }, tellEveryone(env),
+  const open = (env.feed?.reports ?? []).filter((r) => r.kind === 'task' && r.state === 'open').length;
+  const view = (v: typeof agentsView, label: string) => h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(agentsView === v),
+    onclick: (() => { agentsView = v; env.redraw?.(); }) as EventListener }, label);
+  const sw = h('div', { class: 'fd-switch', role: 'group', 'aria-label': 'Agents view' }, view('cards', 'Cards'), view('feed', open ? `Feed (${open} open)` : 'Feed'));
+  if (agentsView === 'feed') return h('div', { class: 'sd-agentstab' }, sw, feedView(env.feed ?? null, env.reload));
+  return h('div', { class: 'sd-agentstab' }, sw, tellEveryone(env),
     h('div', { class: 'sd-acts sd-addrow' }, btn('Add agent', () => agentSheet(env, null))),
     groups.length ? h('div', { class: 'sd-groups' }, ...groups.map((g) => h('section', { class: 'sd-group', 'aria-label': KIND_LABEL[g.k] },
       h('div', { class: 'sd-ghead' }, h('h3', {}, KIND_LABEL[g.k]), h('span', { class: 'chip' }, String(g.list.filter((a) => a.active).length))),
@@ -197,6 +208,7 @@ function agentCard(env: Env, a: SdAgent): HTMLElement {
   return h('section', { class: 'sd-agent' + (a.active ? '' : ' off') },
     h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, a.name), h('span', { class: ('chip ' + KIND_CHIP[a.kind]).trim() }, KIND_LABEL[a.kind]),
       a.active ? null : h('span', { class: 'chip' }, 'Off'), h('span', { class: 'grow' }), btn('Edit', () => agentSheet(env, a))),
+    healthLine(env.feed?.agents.find((x) => x.id === a.id)),
     h('p', { class: 'meta muted' }, [a.channel, leadsToo ? (a.match.length ? 'matches ' + a.match.join(', ') : 'no Owner chat match') : null].filter(Boolean).join(' · ')),
     h('dl', { class: 'sd-stats' + (leadsToo ? '' : ' three') },
       stat('Open handoffs', d.brain_at ? String(hand.length) : '—'),

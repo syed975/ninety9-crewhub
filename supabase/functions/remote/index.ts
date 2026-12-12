@@ -3,17 +3,19 @@
 // the one action and reports back with remote_done(), which the buttons read (remote_state()).
 //
 //   sync       the 5-minute notion-sync, now (runSync)
+//   leads      only the Leads step of it (syncLeads), for "Sync leads now" (0054)
 //   mega       remote_run queued the shoots; this dispatches the MEGA sorter (GH_DISPATCH_TOKEN)
 //   brain      repository_dispatch brain-sync (same token)
 //   brief      the 7:30 AM brief, built now, to Zuhayr only
 //   autopilot  deal clock + Got it → Notion + recurring shoots, now
 //   health     secrets present (names only) and the sync status list
-import { admin, isTrustedCaller, json } from '../_shared/db.ts';
+import { admin, isTrustedCaller, json, logSync } from '../_shared/db.ts';
 import { runSync } from '../_shared/sync.ts';
+import { syncLeads } from '../_shared/leads.ts';
 import { autopilotNow, briefNow } from '../_shared/autopilot.ts';
 import { dispatchRequest } from '../_shared/mega_dispatch.ts';
 import { brainDispatchRequest } from '../_shared/sales_desk.ts';
-import { brainResult, healthResult, megaResult, syncResult } from '../_shared/remote.ts';
+import { brainResult, healthResult, leadsResult, megaResult, syncResult } from '../_shared/remote.ts';
 
 type Out = { ok: boolean; text: string; detail?: unknown };
 
@@ -32,6 +34,18 @@ async function act(action: string, detail: Record<string, unknown> | null): Prom
       const out = await runSync();
       const r = syncResult(out);
       return { ...r, detail: Object.fromEntries(Object.entries(out).map(([k, v]) => [k, String(v).slice(0, 200)])) };
+    }
+    case 'leads': {
+      // Same logging as the 5-minute sync, so the freshness line and Needs you follow it.
+      try {
+        const out = await syncLeads();
+        await logSync('notion_leads', true, out, true);
+        return { ok: true, text: leadsResult(out) };
+      } catch (e) {
+        const msg = `error: ${String((e as Error).message ?? e).slice(0, 300)}`;
+        await logSync('notion_leads', false, msg);
+        return { ok: false, text: leadsResult(msg) };
+      }
     }
     case 'mega': {
       const d = await dispatch(dispatchRequest);

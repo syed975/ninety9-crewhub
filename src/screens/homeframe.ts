@@ -33,6 +33,7 @@ import { confirmCall } from '../lib/shoots';
 import { megaAppHint, megaNote } from './megastep';
 import { askRows } from './onboardasks';
 import { proposalRows } from './proposals';
+import { feedRows } from './feedneeds';
 import '../styles/crewflow.css';
 import '../styles/megastep.css';
 import { crewBriefNeeds, dayOfBrief, ownerBriefNeeds } from './briefhome';
@@ -473,7 +474,7 @@ function firstFor(rows: NeedRow[]): NeedRow | undefined {
 export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLElement {
   const role = d.role;
   const hero = role === 'owner' ? ownerHero(d, ctx) : role === 'partner' ? partnerHero(d, ctx) : crewHero(d, ctx, act);
-  const rows = role === 'owner' ? ownerNeeds(d, ctx) : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
+  const rows = role === 'owner' ? [...ownerNeeds(d, ctx), ...feedRows(d.feed ?? [], ctx, later)] : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
   // Zuhayr: every onboarding step that needs him, as one group (0049).
   const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
   const bk: NeedRow[] = role === 'owner' ? proposalRows(d.proposals ?? [], ctx, later, d.today, () => void fetchHome(ctx.me.id).then(() => ctx.refresh()))

@@ -78,3 +78,31 @@ test('crew and partner never get Sales desk or Agents, by tab, link or API', asy
     expect(r.rows, `${who} reading sales_agents`).toBe(0);
   }
 });
+
+test('Autopilot is owner only: the screen, the link and the API', async ({ as }) => {
+  const owner = await as('owner');
+  await expect(title(owner)).toHaveText('Home');
+  await owner.goto('/#/autopilot');
+  await expect(title(owner)).toHaveText('Autopilot');
+  await ready(owner);
+  await expect(owner.getByRole('heading', { name: 'Autopilot', level: 2 })).toBeVisible();
+  await expect(owner.locator('#main')).not.toContainText('Autopilot is for Zuhayr.');
+
+  for (const who of ['crew1', 'partner'] as const) {
+    const page = await as(who);
+    await expect(title(page)).not.toHaveText('');
+    for (const link of ['/#/autopilot', '/?tab=autopilot']) {
+      await page.goto(link);
+      await expect(title(page)).not.toHaveText('Autopilot');
+      await ready(page);
+    }
+    expect(await page.locator('nav.side .nav-item .lbl').allTextContents(), `${who} nav`).not.toContain('Autopilot');
+    const r = await expectConsole(page, /status of (400|401|403)/, () => page.evaluate(async () => {
+      type Sb = { rpc: (f: string, a?: object) => Promise<{ data: unknown; error: { message: string } | null }> };
+      const sb = (window as unknown as { __crewhubSupabase: Sb }).__crewhubSupabase;
+      return { page: (await sb.rpc('autopilot_page')).data ?? null, set: (await sb.rpc('cc_autopilot_set', { job: 'ops_digest', enabled: false })).error?.message ?? null };
+    }));
+    expect(r.page, `${who} autopilot_page`).toBeNull();
+    expect(r.set, `${who} cc_autopilot_set`).toContain('OWNER_ONLY');
+  }
+});

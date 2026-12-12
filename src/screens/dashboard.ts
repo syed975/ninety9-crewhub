@@ -57,9 +57,15 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   const confirmed = shoots.filter((x) => x.status === 'scheduled');
   const noCrew = confirmed.filter((x) => x.day && x.day <= t3 && !crewOn(x).length);
 
-  // Zuhayr's remote control (0052) on top.
+  // Zuhayr's remote control (0052) on top. F49: remote_panel() is asked for once the block is on
+  // screen, after Command's own reads, never alongside them.
   const rc = h('div', { class: 'rc-host' });
-  void import('./remote').then((m) => m.mountRemote(ctx, rc));
+  const io = new IntersectionObserver((seen) => {
+    if (!seen.some((x) => x.isIntersecting)) return;
+    io.disconnect();
+    void import('./remote').then((m) => m.mountRemote(ctx, rc));
+  });
+  io.observe(rc);
   const root = h('div', { class: 'command' }, rc,
     needsYou([
       // Today: decisions from the brain (Office, 0025) not answered yet.

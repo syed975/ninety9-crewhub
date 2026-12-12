@@ -5,7 +5,7 @@ do $$
 declare
   logins jsonb := '{"owner":"00000000-0000-0000-0000-0000000f3101","crew":"00000000-0000-0000-0000-0000000f3102","partner":"00000000-0000-0000-0000-0000000f3103"}';
   calls text[][] := array[
-    ['owner', 'select public.home_dashboard()'], ['owner', 'select public.home_frame()'], ['owner', 'select public.hub_counts()'],
+    ['owner', 'select public.home_dashboard()'], ['owner', 'select public.nav_badges()'], ['owner', 'select public.home_frame()'], ['owner', 'select public.hub_counts()'],
     ['owner', 'select public.command_center()'], ['owner', 'select public.sales_desk()'], ['owner', 'select public.autopilot_page()'],
     ['owner', 'select count(*) from public.briefs_missing()'], ['owner', 'select public.onboarding_asks()'],
     ['owner', 'select public.home_briefs()'], ['owner', 'select public.crew_flow()'], ['owner', 'select public.booking_proposals_open()'], ['owner', 'select public.remote_state()'],

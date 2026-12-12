@@ -33,7 +33,8 @@ import { openTicketsView } from './tickets';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { needsYou, plural } from './needs';
-import { acceptOffer, declineOffer, folded, frame, frameSkeleton, later, type Act } from './homeframe';
+import { acceptOffer, declineOffer, folded, frame, frameSkeleton, later, ownerNeedsTotal, type Act } from './homeframe';
+import { remoteSummary } from './remotesummary';
 import { undoable, whenSettled } from '../lib/undo';
 import { requestStatus } from '../lib/status';
 
@@ -112,11 +113,13 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   const head = h('div', { class: 'home-head' });
   const cards = h('div', { class: 'home-cards' });
   root.append(head, cards);
-  // Zuhayr: the Command sections sit right under the frame (src/screens/command, loaded after
-  // the first paint so Home stays fast). Crew and partner never load that code.
+  // Zuhayr: the Command sections sit right under the frame (src/screens/command). F49: loaded only
+  // once Home's own call is back and the block is on screen, never alongside Home's call.
+  // Crew and partner never load that code.
   const owner = me.role === 'owner';
-  const cmd = owner ? h('div', { class: 'command-cc' }) : null;
-  // Zuhayr's remote control (0052), above Command; loaded after the first paint like Command.
+  const cmd = owner ? h('div', { class: 'command-cc cc-wait' }) : null;
+  // Zuhayr's Remote, above Command: a small summary from Home's own data (remotesummary.ts).
+  // The full remote control loads on Office → Remote and Command only.
   const rc = owner ? h('div', { class: 'rc-host' }) : null;
   if (owner) root.classList.add('cc-home'); // wider page on laptops (command.css)
 
@@ -135,6 +138,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     const shown = order.filter((k) => !hidden.has(k) && !skip.includes(k) && !(cmd && k === 'decisions'));
     const els = shown.map((k) => card(k, data!, ctx, act));
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
+    if (rc) rc.replaceChildren(remoteSummary(data, ctx, ownerNeedsTotal(data, ctx)));
     cards.replaceChildren(...(cmd && rc ? [rc, cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
         quiet.length ? h('p', { class: 'meta muted' }, `${quiet.join(', ')}: nothing right now.`) : null,
@@ -142,11 +146,13 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
           h('button', { type: 'button', class: 'btn small', onclick: (() => { editing = true; draw(); }) as EventListener }, 'Edit home layout'),
           hidden.size ? h('span', { class: 'meta muted' }, `${hidden.size} hidden by you`) : null)));
     window.dispatchEvent(new CustomEvent('crewhub:badges', { detail: homeBadges(data) }));
+    // Zuhayr's sync dot in the top bar uses Home's sync state (no sync_state / sync_log reads on Home).
+    if (data.sync) window.dispatchEvent(new CustomEvent('crewhub:sync', { detail: data.sync.state }));
   };
 
   // Ask the server again and redraw in place. Used on open, on Realtime changes and after actions.
   const reload = async () => {
-    const fresh = await fetchHome(me.id);
+    const fresh = await fetchHome(me.id, me.role);
     if (fresh) { data = fresh; offline = false; } else offline = true;
     draw();
   };
@@ -154,14 +160,16 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   // An inline action: do it, get the fresh payload, then redraw with a toast.
   const act: Act = async (fn, ok) => {
     const err = await fn();
-    await fetchHome(me.id);
+    await fetchHome(me.id, me.role);
     ctx.refresh(err ?? ok);
   };
 
   draw();
-  if (!homeIsFresh(me.id)) void reload();
-  if (cmd) requestAnimationFrame(() => window.setTimeout(() => { void import('./command/index').then((m) => m.mountCommand(ctx, cmd)); }, 0));
-  if (rc) requestAnimationFrame(() => window.setTimeout(() => { void import('./remote').then((m) => m.mountRemote(ctx, rc)); }, 0));
+  const loaded = homeIsFresh(me.id) ? Promise.resolve() : reload();
+  if (cmd) void loaded.then(() => whenNear(cmd, () => {
+    cmd.classList.remove('cc-wait');
+    void import('./command/index').then((m) => m.mountCommand(ctx, cmd));
+  }));
 
   // Live: changes on what Home shows ask for it again (RLS decides which events arrive).
   unsubscribe?.();
@@ -173,6 +181,24 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     clearTimeout(t); t = window.setTimeout(() => whenSettled(() => { void reload(); }), 600);
   });
   return root;
+}
+
+// Run fn once, the first time el is on screen or has been scrolled past (a fast fling can jump
+// over it between two frames, which an IntersectionObserver alone would miss). F49: Command on Home.
+function whenNear(el: HTMLElement, fn: () => void): void {
+  let done = false;
+  const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) fire(); }) : null;
+  const check = () => { if (el.isConnected && el.getBoundingClientRect().top < window.innerHeight) fire(); };
+  function fire(): void {
+    if (done) return;
+    done = true;
+    io?.disconnect();
+    window.removeEventListener('scroll', check);
+    if (el.isConnected) fn();
+  }
+  io?.observe(el);
+  window.addEventListener('scroll', check, { passive: true });
+  if (!io) check();
 }
 
 // The person's own color, as a CSS variable on <html> (set through the CSSOM, which the CSP
@@ -405,7 +431,7 @@ function gotIt(ctx: Ctx, b: HTMLElement, post: string): void {
     apply: () => b.replaceWith(chip),
     revert: () => { chip.replaceWith(b); (b as HTMLButtonElement).disabled = false; },
     commit: () => boardGotIt(post),
-    after: (err) => { if (!err) void fetchHome(ctx.me.id); },
+    after: (err) => { if (!err) void fetchHome(ctx.me.id, ctx.me.role); },
   });
 }
 

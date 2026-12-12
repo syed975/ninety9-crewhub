@@ -8,6 +8,8 @@
 // (team_look(), 0033). Swatch colors below are the palette's bg / surface / text / accent,
 // for the picker only (drawn as SVG fills; the CSP blocks inline styles).
 import { supabase } from './supabase';
+import { frameProfile } from './data';
+import { forgetFrame, once } from './frame';
 
 export type StyleId = 'slate' | 'glass' | 'grid' | 'callsheet';
 export interface Palette { id: string; name: string; mode: 'light' | 'dark'; sw: string[] }
@@ -95,14 +97,16 @@ export function bootTheme(): void {
 
 /** Signed in: the profile's pick wins (it follows the person), else the team default. */
 export async function syncTheme(personId: string): Promise<void> {
-  const [mine, team] = await Promise.all([
-    supabase.from('profiles').select('ui_style, ui_palette').eq('person_id', personId).maybeSingle(),
-    supabase.rpc('team_look'),
-  ]);
-  if (mine.error && team.error) return; // offline: keep this phone's look
-  const p = mine.data as { ui_style: string | null; ui_palette: string | null } | null;
-  const t = (Array.isArray(team.data) ? team.data[0] : team.data) as { ui_style: string | null; ui_palette: string | null } | null;
-  const next = toChoice(p?.ui_style, p?.ui_palette) ?? (local() ? null : toChoice(t?.ui_style, t?.ui_palette));
+  // F49: the profile read is the shell's (frame.ts); the team look is asked for only when the
+  // profile has no pick and this phone has none either.
+  const p = await frameProfile(personId) as { ui_style?: string | null; ui_palette?: string | null } | null;
+  let next = toChoice(p?.ui_style, p?.ui_palette);
+  if (!next && !local()) {
+    const { data, error } = await once('team_look', async () => supabase.rpc('team_look'));
+    if (error) return; // offline: keep this phone's look
+    const t = (Array.isArray(data) ? data[0] : data) as { ui_style: string | null; ui_palette: string | null } | null;
+    next = toChoice(t?.ui_style, t?.ui_palette);
+  }
   if (next && !same(next, cur)) { remember(next); applyTheme(next); }
 }
 
@@ -110,6 +114,7 @@ export async function syncTheme(personId: string): Promise<void> {
 export async function saveMyTheme(personId: string, c: Choice): Promise<string | null> {
   remember(c);
   applyTheme(c);
+  forgetFrame('profile:' + personId);
   const { error } = await supabase.from('profiles').upsert({ person_id: personId, ...parts(c) }, { onConflict: 'person_id' });
   return error ? 'Saved on this phone only. ' + (navigator.onLine ? 'Try again later.' : 'You are offline.') : null;
 }
@@ -121,6 +126,7 @@ export async function teamTheme(): Promise<Choice> {
   return toChoice(t?.ui_style, t?.ui_palette) ?? DEFAULT;
 }
 export async function saveTeamTheme(c: Choice): Promise<string | null> {
+  forgetFrame('team_look');
   const { error } = await supabase.from('settings').update(parts(c)).eq('id', 1);
   return error ? 'That didn\'t save. Try again.' : null;
 }

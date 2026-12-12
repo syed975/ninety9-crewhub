@@ -3,6 +3,7 @@
 // the email matches, otherwise by claiming a name that Zuhayr approves. RLS enforces it.
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import { forgetFrame, once } from './frame';
 import { clearOffline, remember } from './offline';
 import { clearTab } from './nav';
 
@@ -52,7 +53,14 @@ export async function getSession(): Promise<Session | null> {
 // so for crew this is exactly one row (their own) or none if they aren't invited.
 // Offline: returns the last saved copy, so the app opens without signal.
 // A real "not invited" answer (no error, no row) is never replaced by a saved copy.
+// F49: one current_person call per signed-in user per app load (sign-in events used to ask 3x).
 export async function loadMe(): Promise<Person | null> {
+  const uid = (await getSession())?.user.id ?? '';
+  const me = await once('me:' + uid, askMe);
+  if (!me) forgetFrame('me:' + uid); // not linked yet (claim, turned off): ask again next time
+  return me;
+}
+async function askMe(): Promise<Person | null> {
   const { data, error } = await supabase.rpc('current_person');
   if (!error) {
     const row = (Array.isArray(data) ? data[0] : data) as Person | undefined;
@@ -63,5 +71,10 @@ export async function loadMe(): Promise<Person | null> {
 }
 
 export function onAuthChange(cb: () => void): void {
-  supabase.auth.onAuthStateChange(() => cb());
+  supabase.auth.onAuthStateChange((event) => {
+    // Signed out or the account changed: the frame reads (me, profile, modules) are asked again.
+    // A token refresh or the first session event keeps them.
+    if (event === 'SIGNED_OUT' || event === 'USER_UPDATED') forgetFrame();
+    cb();
+  });
 }

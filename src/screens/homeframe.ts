@@ -70,7 +70,7 @@ export function later(ctx: Ctx, btn: HTMLElement, rowSel: string, msg: string, c
     apply: () => { row.hidden = true; },
     revert: () => { row.hidden = false; (btn as HTMLButtonElement).disabled = false; },
     commit,
-    after: (err) => { if (!err) void fetchHome(ctx.me.id).then(() => ctx.refresh()); },
+    after: (err) => { if (!err) void fetchHome(ctx.me.id, ctx.me.role).then(() => ctx.refresh()); },
   });
 }
 /** Accept an offer: undoable. "This offer has run out" puts the row back with that message. */
@@ -477,12 +477,17 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
   const rows = role === 'owner' ? [...ownerNeeds(d, ctx), ...feedRows(d.feed ?? [], ctx, later)] : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
   // Zuhayr: every onboarding step that needs him, as one group (0049).
   const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
-  const bk: NeedRow[] = role === 'owner' ? proposalRows(d.proposals ?? [], ctx, later, d.today, () => void fetchHome(ctx.me.id).then(() => ctx.refresh()))
+  const bk: NeedRow[] = role === 'owner' ? proposalRows(d.proposals ?? [], ctx, later, d.today, () => void fetchHome(ctx.me.id, ctx.me.role).then(() => ctx.refresh()))
     .map((r, i) => ({ ...r, rank: i, wide: true })) : [];
   const needs = needsBlock(rows, ob, bk);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
   const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));
   return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, needs, context, smartButton(smart));
+}
+
+/** Zuhayr's Needs you total (rows + onboarding + Add to schedule?), for the Remote summary on Home. */
+export function ownerNeedsTotal(d: HomeData, ctx: Ctx): number {
+  return ownerNeeds(d, ctx).length + feedRows(d.feed ?? [], ctx, later).length + askRows(d.asks ?? [], ctx, later).length + (d.proposals?.length ?? 0);
 }
 
 /** Loading: the same blocks as stripe-shimmer skeletons. */

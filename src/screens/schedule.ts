@@ -10,6 +10,7 @@
 import { dot, h } from '../lib/dom';
 import { addDays, centralToday, hourRuns, isoDay, longDay, scheduleShoots, whoIsFree, type SchedShoot } from '../lib/shoots';
 import { openShoot, shootParam } from '../lib/shootlink';
+import { assignControl } from './assignmenu';
 import { takeSeg } from '../lib/nav';
 import { shootStatus } from '../lib/status';
 import { shootsScreen } from './shoots';
@@ -113,7 +114,7 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
     }
     root.append(byDay.size
       ? h('div', { class: 'agenda' }, ...[...byDay].map(([day, list]) => h('section', { class: 'agenda-day' },
-        h('h3', {}, day === today ? 'Today · ' + longDay(day) : longDay(day)), h('div', { class: 'list' }, ...list.map((r) => shootItem(r, lead, open))))))
+        h('h3', {}, day === today ? 'Today · ' + longDay(day) : longDay(day)), h('div', { class: 'list' }, ...list.map((r) => withAssign(ctx, r, shootItem(r, lead, open)))))))
       : lead ? emptyState('No shoots in the next 30 days.', ['Booking intake', () => ctx.go('booking')])
         : emptyState('No open shoots in the next 30 days.', ['See open jobs', () => ctx.go('jobs')]));
     return root;
@@ -139,7 +140,7 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
 
   const dayList = byDay.get(picked) ?? [];
   root.append(h('section', { class: 'section mt10', id: 'sec-day' }, h('h3', {}, longDay(picked)),
-    dayList.length ? h('div', { class: 'list' }, ...dayList.map((r) => shootItem(r, lead, open))) : h('p', { class: 'empty' }, 'No shoots this day. Tap another day.')));
+    dayList.length ? h('div', { class: 'list' }, ...dayList.map((r) => withAssign(ctx, r, shootItem(r, lead, open)))) : h('p', { class: 'empty' }, 'No shoots this day. Tap another day.')));
 
   if (lead) {
     root.append(h('section', { class: 'section', id: 'sec-free' }, h('h3', {}, "Who's free · " + longDay(picked)),
@@ -167,6 +168,13 @@ function viewTabs(views: [View, string][], view: View, lead: boolean, redraw: ()
     }) as EventListener }, label)));
   // Seven tabs don't fit a phone: fade edge + the open one kept in view (ui.ts).
   return segScroller(tabs);
+}
+
+// Zuhayr: the shoot line plus Assign ▾ beside it (0052). A row is a button, so the control
+// sits next to it, not inside. Everyone else: the line alone.
+function withAssign(ctx: Ctx, r: SchedShoot, row: HTMLElement): HTMLElement {
+  const am = ctx.me.role === 'owner' ? assignControl(ctx, { shoot: r.shoot_id, title: r.title, holder: r.crew.length ? r.crew.map((c) => c.name.split(' ')[0]).join(', ') : null }) : null;
+  return am ? h('div', { class: 'am-row' }, row, am) : row;
 }
 
 // One shoot line: time, title, place, crew dots (owner/partner) or "Yours" / "Open" (crew).

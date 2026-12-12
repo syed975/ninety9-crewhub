@@ -14,7 +14,7 @@ export type Schema = Record<string, { type: string; [k: string]: unknown }>;
 
 /** One sales_finalizations row (the fields the function uses). */
 export type Final = {
-  id: string; lead_notion_id: string; business: string; service: string | null; day: string;
+  id: string; lead_notion_id: string | null; business: string; service: string | null; day: string;
   start_time: string | null; hours: number; place: string | null; crew: string[]; price: number;
   deposit: number; note: string | null; shoot_notion_id: string | null; shoot_url: string | null;
   lead_updated: boolean; command_id: string | null;

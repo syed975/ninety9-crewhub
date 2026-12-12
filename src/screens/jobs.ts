@@ -21,7 +21,7 @@ import { openShoot } from '../lib/shootlink';
 import { hubCounts, type HubCounts } from '../lib/hubs';
 import { editStatus, statusTone, ticketStatus } from '../lib/status';
 import type { Ctx } from '../modules/types';
-import { NO_CLIENT, openTicketsView, partLabel, when } from './tickets';
+import { NO_CLIENT, openTicketsView, partLabel, when, type Job } from './tickets';
 import { openEditCard } from './edits';
 import { bookingScreen } from './booking';
 import { quoteScreen } from './quote';
@@ -39,6 +39,7 @@ import { versionsOf } from '../lib/versions';
 import { todayCentral } from '../lib/when';
 import { savedSort, sortBy, sortMenu, type SortBy } from '../lib/sort';
 import { openPicker } from './picker';
+import { assignControl } from './assignmenu';
 import { ackTicket } from '../lib/crewflow';
 import { at } from '../lib/when';
 import { ticketBriefs, type TicketBrief } from '../lib/brief';
@@ -185,7 +186,7 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
       f?.folder_url ? h('div', { class: 'up-row' }, megaLinks(f.raw_url ?? f.folder_url, null), doneUploadingBtn(ctx, f.uploaded_at ?? t.uploaded_at, t.id)) : null);
   });
   const open = tickets.filter((t) => isOpenGroup(tickets, t, true));
-  let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead, mine);
+  let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead, mine, assignFor(ctx));
   const none = !!grab.querySelector('.empty');
   if (none) grab = emptyState('No shoots to grab right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
   return h('div', {},
@@ -193,6 +194,9 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
     cards.length ? h('div', { class: 'list' }, ...cards) : h('p', { class: 'empty' }, none ? 'No shoots on you yet.' : 'No shoots on you yet. Grab one below.'),
     h('h3', { class: 'jobs-h' }, 'Open to grab'), grab);
 }
+
+/** Zuhayr's Assign ▾ under each open card (0052); nothing for anyone else. */
+const assignFor = (ctx: Ctx) => (ctx.me.role === 'owner' ? (j: Job) => assignControl(ctx, { ticket: j.lead.id, title: j.title }) : undefined);
 
 /** True for an open ticket whose job (group) is a shoot job (wantShoot) or an edit-only job. */
 function isOpenGroup(all: Ticket[], t: Ticket, wantShoot: boolean): boolean {
@@ -218,7 +222,7 @@ async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   const cards = rows.map(({ t, e }) => editCard(ctx, t, e, folders, versionsOf(history.filter((r) => r.edit_id === e?.id)).current, today, briefs.get(t.id)));
   // Edit-only jobs open to grab; a shoot's edit part is grabbed from To shoot ("Grab shoot + edit").
   const open = tickets.filter((t) => isOpenGroup(tickets, t, false));
-  let grab = openTicketsView(open, (m) => ctx.refresh(m), undefined, lead);
+  let grab = openTicketsView(open, (m) => ctx.refresh(m), undefined, lead, [], assignFor(ctx));
   if (grab.querySelector('.empty')) grab = h('p', { class: 'empty' }, 'No edits to grab right now.');
   return h('div', {},
     h('h3', { class: 'jobs-h' }, 'Your edits'),
@@ -325,11 +329,14 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
       f?.status === 'error' && f.error ? h('p', { class: 'mega-err' }, f.error) : null,
       moveToClient(ctx, f?.folder_name ?? null, f?.store ?? null, f?.ref ?? null, clients));
     const brief = owner && !t.shoot_id && t.part !== 'shoot' ? h('div', { class: 'actions mt8' }, h('button', { type: 'button', class: 'btn small', onclick: (() => void briefSheet(ctx, t.group_id, t.title)) as EventListener }, 'Brief')) : null;
-    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, seenLine(t), folder, brief);
+    // Zuhayr: Assign ▾ on every row, open or held (0052). Huzaifa: Offer on open rows (picker.ts).
+    const am = owner ? assignControl(ctx, { ticket: t.id, title: t.title, holder: t.status === 'open' ? null : nameOf(t.person_id),
+      seen: t.assigned_by ? !!t.seen_at : undefined }) : null;
+    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, seenLine(t), folder, brief, am);
 
-    // Who's free at that time, best fit first, one tap to assign or offer (picker.ts, 0044).
-    const find = h('button', { type: 'button', class: 'btn small', onclick: (() => void openPicker(ctx, { ticket_id: t.id, title: t.title, when: [partLabel(t), when(t), t.place].filter(Boolean).join(' · ') })) as EventListener },
-      owner ? 'Assign' : 'Offer');
+    // Who's free at that time, best fit first, one tap to offer (picker.ts, 0044).
+    const find = am ?? h('button', { type: 'button', class: 'btn small', onclick: (() => void openPicker(ctx, { ticket_id: t.id, title: t.title, when: [partLabel(t), when(t), t.place].filter(Boolean).join(' · ') })) as EventListener },
+      'Offer');
     return h('div', { class: 'job' }, head, meta, folder, h('div', { class: 'actions mt8 ack' }, find, brief?.firstChild ?? null), msg);
   };
 

@@ -42,14 +42,15 @@ async function finalizeOne(f: Final, shoots: Schema, leads: Schema): Promise<voi
     f.shoot_url = page.url ?? `https://www.notion.so/${page.id.replace(/-/g, '')}`;
     await save({ shoot_notion_id: f.shoot_notion_id, shoot_url: f.shoot_url });
   }
-  // b. the Lead
-  if (!f.lead_updated) {
+  // b. the Lead (none for a Finalize from an Intake / Deal Desk / Messages proposal, 0052)
+  if (!f.lead_updated && f.lead_notion_id) {
     const lead = await getPage(f.lead_notion_id);
     const { props } = leadProps(leads, lead.properties?.Notes, `Finalized in Slate ${today()} (Shoot created).`);
     if (Object.keys(props).length) await updatePage(f.lead_notion_id, props);
     f.lead_updated = true;
     await save({ lead_updated: true });
   }
+  if (!f.lead_updated) { f.lead_updated = true; await save({ lead_updated: true }); } // no lead: nothing to update
   // c. Deal Desk
   if (!f.command_id) {
     const { data: desk } = await db().from('sales_agents').select('id').eq('kind', 'desk').eq('active', true)

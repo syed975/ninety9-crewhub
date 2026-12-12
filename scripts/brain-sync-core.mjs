@@ -22,10 +22,15 @@
 //                                                             to Chief of Staff; never overwritten)
 //      It never edits or deletes any other brain file.
 //   3. Upsert brain_snapshot id = 1 (with the hash) on each target.
+//   4. Booking proposals (0052, brain-bookings.mjs): Deal Desk rows (Closer/Deals.md, open Deal
+//      update handoffs) to each target; the outside scanner's Messages rows
+//      (.tools/state/booking-proposals.json) to prod only (real people's words). Through
+//      booking_proposals_import(), which checks every row. A failure here never fails the run.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { buildSnapshot, centralDay, frontMatter, validateSnapshot, TZ } from './brain-snapshot.mjs';
+import { brainBookings } from './brain-bookings.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -279,6 +284,19 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
     await query(t, upsert);
     log(`${t}: snapshot written`);
   }
+  // ------------------------------------------------------------ 4. booking proposals
+  try {
+    const b = await brainBookings(brain, now);
+    for (const t of targets) {
+      const [has] = await query(t, `select to_regclass('public.booking_proposals') is not null as ok`);
+      if (!has?.ok) continue;
+      const rows = t === writeBackFrom ? [...b.deals, ...b.messages] : b.deals;
+      if (!rows.length) continue;
+      const [r] = await query(t, `select public.booking_proposals_import(${lit(JSON.stringify(rows))}::jsonb) as n`);
+      log(`${t}: booking proposals ${r?.n ?? 0} new of ${rows.length}`);
+    }
+  } catch (e) { log(`booking proposals skipped: ${e.message}`); }
+
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
   return { skipped: false, changed, snapshotTo: targets, writeBack: !!writeBackFrom };
 }

@@ -542,6 +542,13 @@ export async function runSync(): Promise<Record<string, string>> {
   // #ops digest. After the Leads step (fresh mirror) and before notify (pushes go this run).
   await step(out, 'autopilot', 'autopilot', () => runAutopilot(), syncLog);
 
+  // Booking proposals (0052): Leads and Booking intake → "Add to schedule?", once an hour.
+  await step(out, 'bookings', 'booking_scan', async () => {
+    const { data, error } = await db.rpc('booking_scan_hourly');
+    if (error) throw error;
+    return String(data);
+  }, syncLog);
+
   // MEGA folders (0035, 0037): dispatches the GitHub Actions sorter (via mega-folders) when there is work.
   try { out.mega = await megaFolders(); }
   catch (e) { out.mega = `error: ${(e as Error).message}`; await logSync('mega', false, out.mega); }

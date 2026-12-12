@@ -1,0 +1,59 @@
+/* Remote control and Assign ▾ (0052). Slate tokens only; no colors of its own. */
+
+/* ---------------------------------------------------------------- remote control */
+.rc { margin: 4px 0 18px; }
+.rc-head { display: flex; align-items: baseline; gap: 10px; }
+.rc-head .klbl { margin: 8px 0 10px; }
+.rc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 900px) { .rc-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1200px) { .rc-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.rc-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: calc(var(--touch-min) * 1.4);
+  padding: 8px 10px; text-align: left; color: var(--text); font: inherit;
+  background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control); cursor: pointer;
+}
+.rc-btn:hover:not(:disabled) { border-color: var(--accent); }
+.rc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rc-btn:disabled { cursor: progress; opacity: .7; }
+.rc-btn.on { border-color: var(--warning); }
+.rc-label { font: 700 14px/1.2 var(--font-body); }
+.rc-hint { font-size: 12px; color: var(--text2); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-last { font-size: 12px; color: var(--text2); display: block; margin-top: auto; padding-top: 2px; }
+.rc-last .chip { font-size: 11px; padding: 1px 6px; }
+.rc-res { display: block; margin-top: 3px; color: var(--text); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rc-last.skel-line { min-height: 14px; width: 70%; background: var(--surface2); border-radius: 4px; }
+.rc-health { margin-top: 10px; font-size: 13px; }
+.rc-health ul { margin: 6px 0 0; padding-left: 18px; }
+.rc-health li { margin: 2px 0; color: var(--text2); overflow-wrap: anywhere; }
+.rc-health li.bad { color: var(--danger); }
+.rc-health b { color: var(--text); }
+
+/* ---------------------------------------------------------------- Assign ▾ */
+.am { margin-top: 8px; width: 100%; }
+.am-btn { min-height: var(--touch-min); }
+.am-btn.am-open { border-color: var(--accent); }
+.am-unseen { color: var(--warning); font-weight: 400; }
+.am-panel { margin-top: 8px; padding: 10px; background: var(--surface2); border: var(--border-w) solid var(--border); border-radius: var(--r-control); }
+.am-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.am-tab { min-height: 36px; cursor: pointer; font: inherit; font-size: 13px; }
+.am-tab[aria-selected="true"] { border-color: var(--accent); color: var(--accent-text); }
+.am-holder { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; margin: 0 0 8px; }
+.am-list { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; }
+.am-pick {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-height: var(--touch-min); width: 100%;
+  padding: 8px 10px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control);
+}
+.am-pick.top { border-color: var(--success); }
+.am-pick:hover:not(:disabled) { border-color: var(--accent); }
+.am-pick:disabled { cursor: default; opacity: .75; }
+.am-skel { display: grid; gap: 6px; }
+/* A shoot line that is itself a button, with the control under it (Schedule, Home). */
+.am-row { display: flex; flex-direction: column; }
+.am-row > .am { margin: 2px 0 6px; padding-left: 4px; }
+@media (min-width: 900px) {
+  .am-row { flex-direction: row; align-items: flex-start; gap: 8px; }
+  .am-row > :first-child { flex: 1; min-width: 0; }
+  .am-row > .am { width: auto; min-width: 280px; max-width: 380px; margin: 4px 0; }
+}

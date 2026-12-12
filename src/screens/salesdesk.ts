@@ -13,15 +13,17 @@
 import '../styles/salesdesk.css';
 import '../styles/agents.css';
 import { h } from '../lib/dom';
-import { takeAgents } from '../lib/agentslink';
+import { takeAgents, takeTellEveryone } from '../lib/agentslink';
 import { peekItem } from '../lib/deeplink';
 import {
-  broadcast, fetchSalesDesk, finalizeLead, finalStatus, retryFinalize, saveAgent, sendCommand, whenText,
+  broadcast, fetchSalesDesk, finalizeFromProposal, finalizeLead, finalStatus, retryFinalize, saveAgent, sendCommand, whenText,
   type AgentKind, type CmdKind, type SalesDesk, type SdAgent, type SdLead,
 } from '../lib/salesdesk';
 import { toast } from '../lib/undo';
 import { saveFinalizeBrief } from '../lib/brief';
 import { briefForm } from './brief';
+import { assignControl } from './assignmenu';
+import { shootsForUrls } from '../lib/remote';
 import { ago, dayShort } from '../lib/when';
 import type { Ctx } from '../modules/types';
 
@@ -47,6 +49,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   const root = h('div', { class: 'salesdesk' });
   if (ctx.me.role !== 'owner') { root.append(h('p', { class: 'empty' }, 'Sales desk is for Zuhayr.')); return root; }
   let data: SalesDesk | null = null;
+  let shootIds = new Map<string, string>(); // Finalized: Notion Shoot URL → synced shoot (Assign ▾, 0052)
   if (takeAgents()) tab = 'agents';
 
   const draw = () => {
@@ -62,7 +65,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
     const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sales desk' }, ...segs.map(([k, label, n]) =>
       h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: (() => { tab = k; draw(); }) as EventListener },
         label, n != null ? h('span', { class: 'n' }, String(n)) : null)));
-    const env: Env = { d, reload: load };
+    const env: Env = { d, reload: load, ctx, shootIds };
     const body = tab === 'warming' ? warmingTab(env, warming) : tab === 'finalize' ? finalizeTab(env, fin)
       : tab === 'agents' ? agentsTab(env) : logTab(env);
     const asof = [d.leads_synced_at ? `Leads synced ${ago(d.leads_synced_at).toLowerCase()}` : 'Leads not synced yet',
@@ -72,11 +75,18 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
 
   async function load(): Promise<void> {
     data = await fetchSalesDesk();
+    shootIds = await shootsForUrls((data?.finals ?? []).map((f) => f.shoot_url).filter((u): u is string => !!u));
     // A link to one lead (0051) opens the segment it is on; the shell scrolls to it.
     const want = peekItem('salesdesk', 'lead');
     const l = want ? data?.leads.find((x) => x.id === want) : null;
     if (l) tab = l.finalize ? 'finalize' : 'warming';
     draw();
+    // Remote control "Tell all agents" (0052): straight to the Tell everyone box.
+    if (tab === 'agents' && takeTellEveryone()) {
+      const box = root.querySelector<HTMLTextAreaElement>('.sd-everyone textarea');
+      box?.scrollIntoView({ block: 'center' });
+      box?.focus();
+    }
   }
 
   root.append(h('h2', {}, 'Sales desk'), h('div', { class: 'skel', 'aria-busy': 'true' }, h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' })));
@@ -84,7 +94,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   return root;
 }
 
-interface Env { d: SalesDesk; reload: () => Promise<void> }
+interface Env { d: SalesDesk; reload: () => Promise<void>; ctx?: Ctx; shootIds?: Map<string, string> }
 
 // ---------------------------------------------------------------- Warming
 
@@ -127,7 +137,10 @@ function finalizeTab(env: Env, leads: SdLead[]): HTMLElement {
       f.status === 'error' ? h('p', { class: 'msg err' }, f.error ?? 'Unknown error') : null,
       h('div', { class: 'sd-acts' },
         f.shoot_url && /^https:\/\//.test(f.shoot_url) ? h('a', { class: 'btn small', href: f.shoot_url, target: '_blank', rel: 'noopener' }, 'Open Shoot') : null,
-        f.status === 'error' ? btn('Try again', async () => { const e = await retryFinalize(f.id); toast(e ?? 'Trying again.'); await env.reload(); }) : null));
+        f.status === 'error' ? btn('Try again', async () => { const e = await retryFinalize(f.id); toast(e ?? 'Trying again.'); await env.reload(); }) : null,
+        // Once the Shoot has synced in: Assign ▾ right here (0052).
+        f.shoot_url && env.ctx && env.shootIds?.get(f.shoot_url) ? assignControl(env.ctx, { shoot: env.shootIds.get(f.shoot_url)!, title: f.business }) : null),
+      f.status === 'done' && f.shoot_url && !env.shootIds?.get(f.shoot_url) ? h('p', { class: 'meta muted' }, 'Assign shows here once the Shoot syncs in (about 5 min).') : null);
   }))) : null;
   if (!d.leads_synced_at) return h('div', {}, recentEl, h('p', { class: 'empty' }, 'Leads not connected yet.'));
   return h('div', {}, recentEl, h('section', { class: 'section' }, h('h3', {}, 'Ready to finalize'),
@@ -344,15 +357,46 @@ function agentSheet(env: Env, a: SdAgent | null): void {
   name.focus();
 }
 
-function finalizeSheet(env: Env, l: SdLead): void {
+/** A booking proposal (0052) the sheet is filled from: Home → Add to schedule?. */
+export interface FromProposal { id: string; day: string | null; start: string | null; place: string | null; kind: string | null; source: string }
+
+/** "7 PM" / "4:15 pm" / "14:30" → "19:00" for the time input, or ''. */
+export function to24(t: string | null): string {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec((t ?? '').trim());
+  if (!m) return '';
+  let hh = Number(m[1]);
+  const ap = m[3]?.toLowerCase();
+  if (ap === 'pm' && hh < 12) hh += 12;
+  if (ap === 'am' && hh === 12) hh = 0;
+  return hh > 23 ? '' : `${String(hh).padStart(2, '0')}:${m[2] ?? '00'}`;
+}
+
+/** Home → "Add to schedule?" → Add to schedule: this same Finalize sheet, filled from the proposal.
+ *  A Lead proposal uses its lead; any other source makes the Shoot with no lead. */
+export async function finalizeProposal(p: FromProposal & { client: string; lead_id: string | null }, onDone: () => void): Promise<void> {
+  const d = await fetchSalesDesk();
+  if (!d) { toast('Sales desk didn\'t load. Try again.'); return; }
+  const lead = d.leads.find((x) => p.lead_id && x.id.replace(/-/g, '') === p.lead_id.replace(/-/g, ''));
+  const l: SdLead = lead ?? { id: '', business: p.client, stage: null, status: null, warm: false, value: null, deposit: null, source: p.source, follow_up: null,
+    url: null, deal_stage: null, owner_chat: null, next_move: null, move_due: null, deal_date: p.day, agent_id: null, warming: false, finalize: true };
+  finalizeSheet({ d, reload: async () => onDone() }, l, p);
+}
+
+function finalizeSheet(env: Env, l: SdLead, from?: FromProposal): void {
   const { d } = env;
   const date = h('input', { type: 'date', min: d.today }) as HTMLInputElement;
-  date.value = l.deal_date && l.deal_date >= d.today ? l.deal_date : '';
+  const day = from?.day ?? l.deal_date;
+  date.value = day && day >= d.today ? day : '';
   const start = h('input', { type: 'time', step: '900' }) as HTMLInputElement;
+  start.value = to24(from?.start ?? null);
   const hours = h('input', { type: 'number', min: '0.5', max: '24', step: '0.5' }) as HTMLInputElement;
   hours.value = '2';
   const place = h('input', { type: 'text', maxlength: '300', placeholder: 'Address or venue' }) as HTMLInputElement;
+  place.value = from?.place ?? '';
   const type = h('select', {}, ...d.types.map((t) => h('option', { value: t }, t))) as HTMLSelectElement;
+  const want = from?.kind?.toLowerCase();
+  const pick = want ? d.types.find((t) => t.toLowerCase() === want) ?? d.types.find((t) => want.includes(t.toLowerCase()) || t.toLowerCase().includes(want)) : null;
+  if (pick) type.value = pick;
   const open = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
   const crewBoxes = d.crew.map((n) => h('input', { type: 'checkbox', value: n }) as HTMLInputElement);
   const crewList = h('div', { class: 'sd-crew', hidden: true }, ...crewBoxes.map((b) => h('label', { class: 'cbx' }, b, b.value)));
@@ -374,7 +418,7 @@ function finalizeSheet(env: Env, l: SdLead): void {
     h('div', { class: 'sd-two' }, fld('Price', price, 'Zuhayr only'), fld('Deposit', deposit)),
     fld('Note', note),
     briefBox,
-    h('p', { class: 'meta muted' }, `Creates the Notion Shoot (no price on it), marks the lead Won, and sends ${desk(d)?.name ?? 'Deal Desk'} the deal to confirm in writing, contract and deposit.`),
+    h('p', { class: 'meta muted' }, (l.id ? 'Creates the Notion Shoot (no price on it), marks the lead Won, and sends ' : 'Creates the Notion Shoot (no price on it; there is no Notion lead to update) and sends ') + `${desk(d)?.name ?? 'Deal Desk'} the deal to confirm in writing, contract and deposit.`),
   ], 'Finalize', async (msg, save) => {
     if (!date.value) return err(msg, 'Pick a date.');
     if (!(Number(hours.value) > 0)) return err(msg, 'Enter the hours.');
@@ -383,7 +427,7 @@ function finalizeSheet(env: Env, l: SdLead): void {
     if ([...(bl.refs ?? []), bl.brand_link ?? ''].filter(Boolean).some((u) => !/^https:\/\/\S+$/.test(u))) return err(msg, 'Brief links must start with https://');
     const crew = open.checked ? [] : crewBoxes.filter((b) => b.checked).map((b) => b.value);
     if (!open.checked && !crew.length) return err(msg, 'Pick crew, or tick open tickets.');
-    const r = await finalizeLead({ lead: l.id, day: date.value, start_time: start.value || null, hours: Number(hours.value), place: place.value.trim(),
+    const r = await (from ? finalizeFromProposal : finalizeLead)({ lead: from?.id ?? l.id, day: date.value, start_time: start.value || null, hours: Number(hours.value), place: place.value.trim(),
       service: type.value, crew, price: Number(price.value), deposit: Number(deposit.value || 0), note: note.value.trim() });
     if (r.error) return err(msg, r.error);
     const b = brief.read();

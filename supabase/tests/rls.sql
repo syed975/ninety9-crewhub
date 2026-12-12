@@ -5115,5 +5115,129 @@ begin
 end $$;
 reset role;
 
+-- 52. Remote control, booking proposals and Assign ▾ (0052).
+-- remote_run / remote_runs / booking_proposals are Zuhayr's only: crew and partner (money off
+-- and on) can't run an action or read a row, anon gets permission denied. The scan finds a
+-- Lead yes with a date and no Shoot, skips one with a Shoot; the import caps the quote at 300
+-- and is server only. Only SQL actions run here (scan, remind): a server action would call pg_net.
+insert into public.leads_mirror (notion_id, business, deal_stage, deal_date) values
+  ('rls-52-lead-a', 'Rlsfiftytwo Alpha', 'Yes', public.central_today() + 52),
+  ('rls-52-lead-b', 'Rlsfiftytwob Beta', 'Booked', public.central_today() + 52)
+on conflict (notion_id) do update set deal_stage = excluded.deal_stage, deal_date = excluded.deal_date;
+insert into public.shoots (id, title, day, status, call_time) values
+  ('00000000-0000-0000-0000-0000000052a1', 'RLS 52 Beta shoot', public.central_today() + 52, 'scheduled', null),
+  ('00000000-0000-0000-0000-0000000052a2', 'RLS 52 call soon', public.central_today() + 1, 'scheduled', '10:00 AM')
+on conflict (id) do nothing;
+insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000000052a1', 'rls-52-lead-b')
+on conflict (shoot_id) do update set lead_notion_id = excluded.lead_notion_id;
+insert into public.tickets (id, group_id, shoot_id, part, title, status, person_id) values
+  ('00000000-0000-0000-0000-0000000052f1', '00000000-0000-0000-0000-0000000052b1', '00000000-0000-0000-0000-0000000052a2', 'shoot', 'RLS 52 call soon', 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000000052f2', '00000000-0000-0000-0000-0000000052b1', '00000000-0000-0000-0000-0000000052a2', 'edit', 'RLS 52 call soon edit', 'open', null)
+on conflict (id) do nothing;
+delete from public.remote_runs where action in ('scan', 'remind') and started_at > now() - interval '3 minutes';
+delete from public.field_alerts where ref = 'remind:00000000-0000-0000-0000-0000000000c1:' || public.central_today();
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  r uuid;
+  j jsonb;
+begin
+  r := public.remote_run('scan');
+  if (select status from public.remote_runs where id = r) <> 'ok' then raise exception 'FAIL: scan run not ok'; end if;
+  if not exists (select 1 from public.booking_proposals where source = 'Lead' and source_id = 'rls-52-lead-a' and status = 'open') then
+    raise exception 'FAIL: scan missed a Lead yes with no Shoot'; end if;
+  if exists (select 1 from public.booking_proposals where source_id = 'rls-52-lead-b') then
+    raise exception 'FAIL: scan proposed a lead that has its Shoot'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_run('scan')$q$, 'TOO_SOON');
+  perform pg_temp.rls_expect($q$select public.remote_run('drop tables')$q$, 'BAD_ACTION');
+  if public.remote_state() -> 'runs' -> 'scan' ->> 'status' <> 'ok' then raise exception 'FAIL: remote_state misses the scan'; end if;
+  j := public.booking_proposals_open();
+  if not exists (select 1 from jsonb_array_elements(j) e where e ->> 'client' = 'Rlsfiftytwo Alpha') then
+    raise exception 'FAIL: owner does not see the proposal'; end if;
+  -- Remind: crew A holds a shoot tomorrow and hasn't confirmed the call time.
+  if not exists (select 1 from jsonb_array_elements(public.remote_preview('remind')) e where e ->> 'name' = 'Test Crew A') then
+    raise exception 'FAIL: remind preview misses crew A'; end if;
+  r := public.remote_run('remind');
+  -- Assign ▾: menu lists both parts; assign the edit, move it, take it off.
+  if jsonb_array_length(public.assign_menu('00000000-0000-0000-0000-0000000052a2', null)) <> 2 then raise exception 'FAIL: assign_menu parts'; end if;
+  perform public.owner_assign('00000000-0000-0000-0000-0000000052f2', '00000000-0000-0000-0000-0000000000c1');
+  perform public.owner_assign('00000000-0000-0000-0000-0000000052f2', '00000000-0000-0000-0000-0000000000c2');
+  if (select person_id from public.tickets where id = '00000000-0000-0000-0000-0000000052f2') <> '00000000-0000-0000-0000-0000000000c2' then
+    raise exception 'FAIL: owner_assign did not move the part'; end if;
+  if public.owner_unassign('00000000-0000-0000-0000-0000000052f2') <> '00000000-0000-0000-0000-0000000000c2' then raise exception 'FAIL: unassign'; end if;
+  if (select status from public.tickets where id = '00000000-0000-0000-0000-0000000052f2') <> 'open' then raise exception 'FAIL: unassign left it held'; end if;
+  perform public.booking_proposal_decide((select id from public.booking_proposals where source_id = 'rls-52-lead-a'), 'not_shoot');
+end $$;
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1' and title = 'Confirm your call time') then
+    raise exception 'FAIL: remind did not reach crew A'; end if;
+end $$;
+
+-- The import: server only, quote capped, bad and past dates skipped.
+do $$
+begin
+  if public.booking_proposals_import(jsonb_build_array(
+       jsonb_build_object('source', 'Messages', 'who', 'Rls Msg Person', 'said', repeat('x', 900), 'date', (public.central_today() + 53)::text, 'time', '6 PM'),
+       jsonb_build_object('source', 'Messages', 'who', 'Rls Bad Date', 'said', 'hi', 'date', 'next friday'),
+       jsonb_build_object('source', 'Messages', 'who', 'Rls Past', 'said', 'hi', 'date', (public.central_today() - 3)::text),
+       jsonb_build_object('source', 'Lead', 'who', 'Rls Wrong Source', 'date', (public.central_today() + 53)::text))) <> 1 then
+    raise exception 'FAIL: import added the wrong rows'; end if;
+  if (select length(quote) from public.booking_proposals where who = 'Rls Msg Person') <> 300 then raise exception 'FAIL: quote not capped at 300'; end if;
+  if has_function_privilege('authenticated', 'public.booking_proposals_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.booking_scan()', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_done(uuid, boolean, text, jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.remote_run(text)', 'execute') then
+    raise exception 'FAIL: the app can run a server-only remote/booking function'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.remote_run('scan')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.remote_preview('remind')$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.remote_runs) then raise exception 'FAIL: crew reads remote_runs'; end if;
+  if exists (select 1 from public.booking_proposals) then raise exception 'FAIL: crew reads booking_proposals'; end if;
+  if public.remote_state() is not null then raise exception 'FAIL: crew gets remote_state'; end if;
+  if public.booking_proposals_open() <> '[]'::jsonb then raise exception 'FAIL: crew gets proposals'; end if;
+  if public.assign_menu('00000000-0000-0000-0000-0000000052a2', null) <> '[]'::jsonb then raise exception 'FAIL: crew gets assign_menu'; end if;
+  perform pg_temp.rls_expect($q$select public.owner_assign('00000000-0000-0000-0000-0000000052f2', '00000000-0000-0000-0000-0000000000c1')$q$, 'NOT_ALLOWED');
+  perform pg_temp.rls_expect($q$select public.booking_proposal_decide('00000000-0000-0000-0000-000000000000', 'booked')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$insert into public.booking_proposals (source, source_id, client) values ('Messages', 'x', 'x')$q$, 'permission denied');
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.remote_run('remind')$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.remote_runs) then raise exception 'FAIL: partner reads remote_runs'; end if;
+  if exists (select 1 from public.booking_proposals) then raise exception 'FAIL: partner reads booking_proposals'; end if;
+  if public.booking_proposals_open() <> '[]'::jsonb then raise exception 'FAIL: partner gets proposals'; end if;
+  if public.assign_menu('00000000-0000-0000-0000-0000000052a2', null) <> '[]'::jsonb then raise exception 'FAIL: partner gets assign_menu'; end if;
+  perform pg_temp.rls_expect($q$select public.owner_unassign('00000000-0000-0000-0000-0000000052f1')$q$, 'NOT_ALLOWED');
+  perform pg_temp.rls_expect($q$select public.booking_proposal_finalize('00000000-0000-0000-0000-000000000000', current_date, null, 2, '', '', '{}', 0)$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.remote_run('scan')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.remote_runs$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.booking_proposals$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.remote_state()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

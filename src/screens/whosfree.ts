@@ -7,12 +7,16 @@ import { listTickets, isOpenNow, type Ticket } from '../lib/data';
 import { mondayOf } from '../lib/pay';
 import { dayLong, plusDays, todayCentral, weekday } from '../lib/when';
 import { openPicker } from './picker';
+import { assignControl } from './assignmenu';
 import { partLabel, when } from './tickets';
 import { emptyState } from './ui';
 import type { Ctx } from '../modules/types';
 import '../styles/crewflow.css';
 
 let from: string | null = null; // the Monday on screen, kept while the app is open
+// Remote control "Fill open jobs" (0052): only the shoots nobody holds, from today, two weeks.
+let unfilled = false;
+export function askUnfilled(): void { unfilled = true; from = null; }
 
 export async function whosFreeScreen(ctx: Ctx): Promise<HTMLElement> {
   const t0 = todayCentral();
@@ -61,19 +65,24 @@ export async function whosFreeScreen(ctx: Ctx): Promise<HTMLElement> {
       empty.length ? h('p', { class: 'meta muted' }, `Nothing set this week: ${empty.map((p) => p.name.split(' ')[0]).join(', ')}. They get a reminder Sunday at 6 PM.`) : null);
   }
 
-  // Open jobs this week, soonest first.
+  // Open jobs this week, soonest first. Unfilled: open shoot parts from today, next 14 days.
   const inWeek = (t: Ticket) => { const d = t.day ?? t.due; return !!d && d >= from! && d <= to; };
-  const open = tickets.filter((t) => isOpenNow(t) && !t.is_test && inWeek(t))
+  const soon = (t: Ticket) => t.part === 'shoot' && !!t.day && t.day >= t0 && t.day <= plusDays(t0, 13);
+  const open = tickets.filter((t) => isOpenNow(t) && !t.is_test && (unfilled ? soon(t) : inWeek(t)))
     .sort((a, b) => (a.day ?? a.due ?? '').localeCompare(b.day ?? b.due ?? ''));
   const owner = ctx.me.role === 'owner';
+  const showAll = unfilled ? h('button', { type: 'button', class: 'btn small', onclick: (() => { unfilled = false; ctx.refresh(); }) as EventListener }, 'Show all open jobs') : null;
   const jobs = open.length
     ? h('div', { class: 'list' }, ...open.map((t) => h('div', { class: 'job' },
       h('b', {}, t.title),
       h('div', { class: 'meta muted' }, [partLabel(t), when(t), t.place].filter(Boolean).join(' · ')),
-      h('div', { class: 'actions mt8 ack' }, h('button', { type: 'button', class: 'btn small',
-        onclick: (() => void openPicker(ctx, { ticket_id: t.id, title: t.title, when: [partLabel(t), when(t), t.place].filter(Boolean).join(' · ') })) as EventListener },
-      owner ? 'Assign' : 'Offer')))))
-    : h('p', { class: 'empty' }, 'No open jobs this week.');
+      // Zuhayr: Assign ▾ (0052). Huzaifa: Offer through the picker, as before.
+      owner ? assignControl(ctx, { ticket: t.id, title: t.title, holder: null })
+        : h('div', { class: 'actions mt8 ack' }, h('button', { type: 'button', class: 'btn small',
+          onclick: (() => void openPicker(ctx, { ticket_id: t.id, title: t.title, when: [partLabel(t), when(t), t.place].filter(Boolean).join(' · ') })) as EventListener },
+        'Offer')))))
+    : h('p', { class: 'empty' }, unfilled ? 'Every shoot in the next two weeks has crew.' : 'No open jobs this week.');
 
-  return h('div', { class: 'wf-page' }, h('h2', {}, "Who's free"), nav, grid, h('h3', { class: 'jobs-h' }, `Open jobs this week (${open.length})`), jobs);
+  return h('div', { class: 'wf-page' }, h('h2', {}, "Who's free"), nav, grid,
+    h('div', { class: 'row-line' }, h('h3', { class: 'jobs-h' }, unfilled ? `Unfilled shoots, next 2 weeks (${open.length})` : `Open jobs this week (${open.length})`), showAll), jobs);
 }

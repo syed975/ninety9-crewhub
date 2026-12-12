@@ -81,8 +81,10 @@ const READ_ONLY_RPCS = {
   // 0034 Command in Slate: owner only; null without a signed-in person
   command_center: {},
   // 0048 job brief: stable; null / [] without a signed-in person
-  job_brief: { shoot: '00000000-0000-0000-0000-000000000000', grp: null },
-  ticket_briefs: { ids: [] },
+  // Sent as a GET query string: null would arrive as the text "null" and [] as "", so leave
+  // grp out (it has a default) and write the empty uuid[] as a Postgres array literal.
+  job_brief: { shoot: '00000000-0000-0000-0000-000000000000' },
+  ticket_briefs: { ids: '{}' },
   home_briefs: {},
 };
 

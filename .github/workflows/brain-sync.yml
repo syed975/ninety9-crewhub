@@ -29,7 +29,7 @@ on:
   repository_dispatch:
     types: [brain-sync]
   schedule:
-    - cron: '17 0-5,13-23 * * *'
+    - cron: '17 1,4,13,16,19,22 * * *'  # every 3 h while awake (was hourly), to stay in free minutes
   workflow_dispatch:
     inputs:
       target:

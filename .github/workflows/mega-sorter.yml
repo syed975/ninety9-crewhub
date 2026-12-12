@@ -27,7 +27,7 @@ on:
   repository_dispatch:
     types: [mega-sorter]
   schedule:
-    - cron: '7 0,2,4,14,16,18,20,22 * * *'
+    - cron: '7 2,15,20 * * *'  # 3x a day (was 8x): 9 PM, 9 AM, 2 PM Central
   workflow_dispatch:
     inputs:
       target:

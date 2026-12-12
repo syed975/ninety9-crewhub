@@ -30,7 +30,7 @@ const HOW = 'Phone: MEGA app, tap + then Upload. Laptop: drag the files into the
 export const FOLDER_RULES: string[] = [
   'Upload into the folder Slate opens for the job. Need more order? Make your own folders inside Raw or a Delivery folder (for example "Card A", "Cam 2", "Selects").',
   "Don't rename, move or delete the folders Slate made: the job folder, Raw, Delivery, Photos, Video, Short form, Long form, Graphics. Slate finds them by their place, so changing them breaks the links for everyone.",
-  'Name files: Client, date, what, version. Example: Elevation 2026-12-13 recap v1.mp4',
+  'Name files: Client, date, what, version. Example: Client 2026-12-13 recap v1.mp4',
   'Changes asked for? Upload the new file as v2 next to v1. Never overwrite the old one.',
   'Work for a job with no folder yet: put it in _Inbox and tell Zuhayr. Slate moves it to the right client.',
   "Never put files in another job's folder or outside Ninety9 Crew.",

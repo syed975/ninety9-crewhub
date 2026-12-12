@@ -27,3 +27,9 @@ let tell = false;
 export function askTellEveryone(): void { tell = true; }
 /** Sales desk after drawing the Agents tab: was the Tell everyone box asked for? (read once) */
 export function takeTellEveryone(): boolean { const t = tell; tell = false; return t; }
+
+// Remote (0062) "Agents → Feed": open the Agents tab on its Feed view.
+let feedView = false;
+export function askAgentFeed(): void { want = true; feedView = true; }
+/** Sales desk on open: was the Feed view asked for? (read once) */
+export function takeAgentFeed(): boolean { const f = feedView; feedView = false; return f; }

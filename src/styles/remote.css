@@ -1,29 +1,86 @@
 /* Remote control and Assign ▾ (0052). Slate tokens only; no colors of its own. */
 
-/* ---------------------------------------------------------------- remote control */
+/* ---------------------------------------------------------------- remote control (0062 layout) */
 .rc { margin: 4px 0 18px; }
 .rc-head { display: flex; align-items: baseline; gap: 10px; }
 .rc-head .klbl { margin: 8px 0 10px; }
-.rc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-@media (min-width: 900px) { .rc-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (min-width: 1200px) { .rc-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-.rc-btn {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: calc(var(--touch-min) * 1.4);
-  padding: 8px 10px; text-align: left; color: var(--text); font: inherit;
-  background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control); cursor: pointer;
+
+/* Status strip: 2 x 2 on a phone, one line from 700 px. */
+.rc-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; }
+@media (min-width: 700px) { .rc-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.rc-cell {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-width: 0;
+  min-height: 56px; padding: 8px 10px; font: inherit; color: var(--text); text-align: left; cursor: pointer;
+  background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control);
 }
-.rc-btn:hover:not(:disabled) { border-color: var(--accent); }
-.rc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.rc-btn:disabled { cursor: progress; opacity: .7; }
-.rc-btn.on { border-color: var(--warning); }
-.rc-label { font: 700 14px/1.2 var(--font-body); }
-.rc-hint { font-size: 12px; color: var(--text2); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rc-last { font-size: 12px; color: var(--text2); display: block; margin-top: auto; padding-top: 2px; }
-.rc-last .chip { font-size: 11px; padding: 1px 6px; }
-.rc-res { display: block; margin-top: 3px; color: var(--text); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.rc-last.skel-line { min-height: 14px; width: 70%; background: var(--surface2); border-radius: 4px; }
-.rc-health { margin-top: 10px; font-size: 13px; }
+.rc-cell:disabled { cursor: progress; opacity: .75; }
+.rc-cell.skel { min-height: 56px; background: var(--surface2); }
+.rc-cell.t-wn { border-color: var(--warning); }
+.rc-cell.t-dg { border-color: var(--danger); }
+.rc-big { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.rc-big b { font: 700 17px/1.2 var(--font-display, var(--font-body)); overflow-wrap: anywhere; }
+.rc-cell.t-wn .rc-big b { color: var(--warning); }
+.rc-cell.t-dg .rc-big b { color: var(--danger); }
+.rc-small { font-size: 12px; line-height: 1.3; color: var(--text2); overflow-wrap: anywhere; }
+
+/* Sync everything */
+.rc-all { margin: 0 0 6px; }
+.rc-allbtn { width: 100%; min-height: var(--touch-min); }
+.rc-allline { margin: 6px 0 0; font-size: 13px; color: var(--text2); overflow-wrap: anywhere; }
+.rc-allline.bad { color: var(--danger); }
+.rc-counts2 { display: block; min-height: var(--touch-min); padding: 0; font-size: 13px; text-align: left; overflow-wrap: anywhere; }
+
+/* Group header extras (feed.css has the fold itself) */
+.rc-group > summary { gap: 8px; }
+.rc-group > summary .chip { font-size: 11px; padding: 1px 8px; }
+.rc-gmeta { font-size: 12px; color: var(--text2); }
+
+/* One row per action: dot, name + when, result (2 lines, tap for all), Run. */
+.rc-rows { display: grid; }
+@media (min-width: 900px) { .rc-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; } }
+.rc-row, .rc-sw {
+  display: flex; align-items: center; gap: 10px; min-height: var(--touch-min); padding: 6px 0;
+  border-bottom: var(--border-w) solid var(--border);
+}
+.rc-row:last-child, .rc-sw:last-child { border-bottom: 0; }
+.rc-row .fd-dot { margin-top: 0; }
+.rc-nodot { visibility: hidden; }
+.rc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.rc-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.rc-name b, .rc-sw .rc-main > b { font: 600 15px/1.25 var(--font-body); }
+.rc-when { margin-left: auto; flex: 0 0 auto; font-size: 12px; color: var(--text2); white-space: nowrap; }
+.rc-res2 {
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 13px; line-height: 1.35; color: var(--text); overflow-wrap: break-word; word-break: normal;
+}
+.rc-res2.muted { color: var(--text2); }
+.rc-res2.wide { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+button.rc-res2 { padding: 0; margin: 0; border: 0; background: none; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.rc-res2.skel-line { min-height: 14px; width: 70%; background: var(--surface2); border-radius: 4px; }
+.rc-go { flex: 0 0 auto; min-width: 64px; min-height: var(--touch-min); }
+.rc-row.bad .rc-res2 { color: var(--danger); }
+.rc-aphead { border-bottom: var(--border-w) solid var(--border); }
+.rc-sub { margin: 12px 0 2px; font: 700 11px/1.3 var(--font-body); letter-spacing: .12em; text-transform: uppercase; color: var(--text2); }
+.rc-sub::before, .rc-sub::after { content: none !important; }
+.rc-sw .ap-switch { flex: 0 0 auto; }
+@media (min-width: 900px) {
+  .rc-group#rc-autopilot[open] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+  .rc-group#rc-autopilot > summary, .rc-group#rc-autopilot > .rc-aphead { grid-column: 1 / -1; }
+}
+
+/* Agents */
+.rc-note { margin: 6px 0 0; font-size: 13px; color: var(--text2); overflow-wrap: anywhere; }
+.rc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 8px; }
+.rc-acts .btn, .rc-acts .linkbtn { min-height: var(--touch-min); }
+
+/* Run log: one line per run (tap-and-hold shows the whole line as a tooltip on desktop). */
+.rc-log2 li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; white-space: nowrap; }
+.rc-log2 li b { flex: 0 0 auto; font-weight: 600; }
+.rc-lres { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rc-lwhen { flex: 0 0 auto; color: var(--text2); font-size: 12px; }
+
+.rc-health { margin-top: 6px; font-size: 13px; }
+.rc-health > summary { min-height: var(--touch-min); display: flex; align-items: center; cursor: pointer; color: var(--text2); }
 .rc-health ul { margin: 6px 0 0; padding-left: 18px; }
 .rc-health li { margin: 2px 0; color: var(--text2); overflow-wrap: anywhere; }
 .rc-health li.bad { color: var(--danger); }

@@ -15,7 +15,7 @@ import '../styles/salesdesk.css';
 import '../styles/agents.css';
 import '../styles/research.css';
 import { h } from '../lib/dom';
-import { takeAgents, takeTellEveryone } from '../lib/agentslink';
+import { takeAgentFeed, takeAgents, takeTellEveryone } from '../lib/agentslink';
 import { peekItem } from '../lib/deeplink';
 import {
   broadcast, fetchSalesDesk, finalizeFromProposal, finalizeLead, finalStatus, retryFinalize, saveAgent, sendCommand, whenText,
@@ -65,6 +65,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   let research: HTMLElement | null = null; // Research tab (0059): loads itself once per load()
   let shootIds = new Map<string, string>(); // Finalized: Notion Shoot URL → synced shoot (Assign ▾, 0052)
   if (takeAgents()) tab = 'agents';
+  if (takeAgentFeed()) agentsView = 'feed';
 
   const draw = () => {
     if (!data) {

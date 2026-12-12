@@ -7,7 +7,7 @@ export interface RemoteRun {
   id: string; status: 'running' | 'ok' | 'error'; result: string | null; detail: Record<string, unknown> | null;
   started_at: string; done_at: string | null; wait_s: number;
 }
-export interface RemoteState { now: string; runs: Partial<Record<RemoteAction, RemoteRun>>; proposals: number }
+export interface RemoteState { now: string; runs: Partial<Record<RemoteAction | 'all', RemoteRun>>; proposals: number }
 
 /** The last run of each button. null = didn't load. */
 export async function remoteState(): Promise<RemoteState | null> {
@@ -21,6 +21,17 @@ export async function remoteRun(action: RemoteAction): Promise<string | null> {
   if (!error) return null;
   const m = /TOO_SOON:(\d+)/.exec(error.message);
   if (m) return `Ran a moment ago. Try again in ${m[1]} s.`;
+  if (/OWNER_ONLY/.test(error.message)) return 'Only Zuhayr can do this.';
+  return navigator.onLine ? "That didn't go through. Try again." : 'No signal. Try again when you have signal.';
+}
+
+/** Sync everything (0062): Notion, leads, brain + agent feed, Autopilot in one call. Each keeps
+ *  its own 2-minute guard on the server; one that ran a moment ago is skipped. */
+export async function remoteRunAll(): Promise<string | null> {
+  const { error } = await supabase.rpc('remote_run_all');
+  if (!error) return null;
+  const m = /TOO_SOON:(\d+)/.exec(error.message);
+  if (m) return `Synced a moment ago. Try again in ${m[1]} s.`;
   if (/OWNER_ONLY/.test(error.message)) return 'Only Zuhayr can do this.';
   return navigator.onLine ? "That didn't go through. Try again." : 'No signal. Try again when you have signal.';
 }

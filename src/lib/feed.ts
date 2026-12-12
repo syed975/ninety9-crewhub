@@ -80,6 +80,13 @@ export interface Panel extends RemoteState {
   leads: { synced_at: string | null; error: string | null; setup: boolean; mirror_at: string | null };
   counts: { total: number; warm: number; contacted_week: number; booked: number };
   agents: { id: string; name: string; kind: string; last_at: string | null; health: Health }[];
+  // 0062 (absent on an older server; the screen falls back):
+  /** Pipeline deals past their expected time (pipeline_stuck()). */
+  stuck?: { count: number; top: { reason: string; client: string; key: string }[] } | null;
+  /** Needs you rows plus open booking proposals. */
+  needs?: number;
+  /** autopilot_switches (0059), e.g. stage_from_tags. */
+  switches?: { key: string; enabled: boolean; last_run_at: string | null; last_result: string | null }[];
 }
 
 /** Everything the panel draws. null = didn't load (or not Zuhayr). */

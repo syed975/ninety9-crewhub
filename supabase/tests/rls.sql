@@ -6104,5 +6104,65 @@ begin
 end $$;
 reset role;
 
+-- 62. Remote clean-up (0062): Sync everything (remote_run_all) and remote_panel v3.
+-- Owner: starts the four jobs through remote_run, skips one that ran under 2 minutes ago (not an
+-- error), logs one 'all' run, refuses a second tap within 2 minutes (TOO_SOON). remote_panel has
+-- stuck, needs and switches. Crew and partner (money on): OWNER_ONLY and no panel. Anon: denied.
+-- Server actions only queue pg_net calls, which this transaction rolls back.
+delete from public.remote_runs where action in ('all', 'sync', 'leads', 'brain', 'autopilot') and started_at > now() - interval '3 minutes';
+insert into public.remote_runs (id, action, status, result, started_at, done_at)
+values ('00000000-0000-0000-0000-0000000062a1', 'leads', 'ok', 'RLS 62 leads a moment ago', now() - interval '30 seconds', now())
+on conflict (id) do nothing;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  r uuid;
+  d jsonb;
+  j jsonb;
+begin
+  r := public.remote_run_all();
+  select detail into d from public.remote_runs where id = r and action = 'all' and status = 'ok';
+  if d is null then raise exception 'FAIL: remote_run_all logged no ok all run'; end if;
+  if not (d -> 'runs' ? 'sync' and d -> 'runs' ? 'brain' and d -> 'runs' ? 'autopilot') then raise exception 'FAIL: remote_run_all missed a job'; end if;
+  if d -> 'runs' ? 'leads' or not (d -> 'skipped') ? 'leads' then raise exception 'FAIL: remote_run_all ran leads inside its 2-minute guard'; end if;
+  if not exists (select 1 from public.remote_runs where id = (d -> 'runs' ->> 'sync')::uuid and action = 'sync') then raise exception 'FAIL: all run points at no sync run'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_run_all()$q$, 'TOO_SOON');
+  j := public.remote_panel();
+  if not (j ? 'stuck' and j ? 'needs' and j ? 'switches') or jsonb_typeof(j -> 'needs') <> 'number' then raise exception 'FAIL: remote_panel v3 shape'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'switches') e where e ->> 'key' = 'stage_from_tags') then raise exception 'FAIL: remote_panel misses stage_from_tags'; end if;
+  if j -> 'runs' -> 'all' ->> 'id' <> r::text then raise exception 'FAIL: remote_panel misses the all run'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.remote_run_all()$q$, 'OWNER_ONLY');
+  if public.remote_panel() is not null then raise exception 'FAIL: crew gets remote_panel v3'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.remote_run_all()$q$, 'OWNER_ONLY');
+  if public.remote_panel() is not null then raise exception 'FAIL: partner gets remote_panel v3'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.remote_run_all()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

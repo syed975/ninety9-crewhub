@@ -51,7 +51,7 @@ export async function invitePerson(name: string, contact: string, role: Exclude<
   return fail(e2);
 }
 
-export async function updatePerson(id: string, patch: Partial<Pick<PersonRow, 'active' | 'role' | 'name' | 'slack_id' | 'brain_key' | 'notion_aliases'>>): Promise<string | null> {
+export async function updatePerson(id: string, patch: Partial<Pick<PersonRow, 'active' | 'role' | 'name' | 'slack_id' | 'brain_key' | 'notion_aliases'>> & { skills?: string[] }): Promise<string | null> {
   const { error } = await supabase.from('people').update(patch).eq('id', id);
   return fail(error);
 }

@@ -39,6 +39,7 @@ export function megaStep(m: MegaMe, refresh: Refresh): HTMLElement {
         h('p', {}, 'Make a free account at mega.nz. Use any email you check.'),
         h('p', { class: 'muted' }, 'Enter that email here. Zuhayr shares the Ninety9 Crew folder with it, so you can upload to your jobs.'),
         h('a', { class: 'btn', href: MEGA_SIGNUP, target: '_blank', rel: 'noopener noreferrer' }, 'Open mega.nz'),
+        megaAppHint(),
         emailForm(m, refresh));
       break;
     case 'email_given': {
@@ -67,12 +68,17 @@ export function megaStep(m: MegaMe, refresh: Refresh): HTMLElement {
           h('li', {}, 'Go to Shared items → Incoming. Ninety9 Crew is there.'),
           h('li', {}, 'Tap Done here.')),
         h('div', { class: 'actions' }, h('a', { class: 'btn', href: MEGA_FM, target: '_blank', rel: 'noopener noreferrer' }, 'Open MEGA'), done),
+        megaAppHint(),
         msg);
       break;
     }
     case 'accepted':
       box.append(h('p', { class: 'muted' }, `Ninety9 Crew is in your MEGA${m.email ? ' (' + m.email + ')' : ''}. Job links open the right folder.`));
       break;
+  }
+  // One link to the whole folder (0049), once it's shared with me and the sorter saved its handle.
+  if (m.top_url && (m.status === 'shared' || m.status === 'accepted')) {
+    box.append(h('a', { class: 'btn mega-top', href: m.top_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open Ninety9 Crew in MEGA'), megaAppHint());
   }
   return box;
 }
@@ -88,7 +94,12 @@ export async function megaSection(refresh: Refresh): Promise<HTMLElement | null>
 
 /** One MEGA link with the note under it (tasks, Home upload row, deliveries). null stays null. */
 export function withMegaNote(link: HTMLElement | null): HTMLElement | null {
-  return link ? h('span', { class: 'up-links' }, link, megaNote()) : null;
+  return link ? h('span', { class: 'up-links' }, link, megaNote(), megaAppHint()) : null;
+}
+
+/** Under MEGA links, phones only (CSS): what tapping one does. */
+export function megaAppHint(): HTMLElement {
+  return h('p', { class: 'meta muted mega-app-hint' }, "Opens in the MEGA app if it's installed; otherwise sign in on the page.");
 }
 
 /** Under a job link: "You need the Ninety9 Crew folder in MEGA first", with a way there.

@@ -7,7 +7,7 @@ import { ask } from '../lib/ask';
 import { toast, undoable } from '../lib/undo';
 import { ago, at } from '../lib/when';
 import type { Ctx } from '../modules/types';
-import { megaNote } from './megastep';
+import { megaAppHint, megaNote } from './megastep';
 import '../styles/upload.css';
 import '../styles/delivery.css';
 
@@ -40,7 +40,7 @@ export function folderMaking(): HTMLElement {
 export function megaLinks(raw: string | null | undefined, delivery: { url: string | null; label: string } | null): HTMLElement | null {
   const a = [openLink(raw, 'Open Raw'), delivery ? openLink(delivery.url, 'Open ' + delivery.label) : null].filter(Boolean) as HTMLElement[];
   // Links only open for people who accepted the Ninety9 Crew share (0043): say so, with a way there.
-  return a.length ? h('span', { class: 'up-links' }, ...a, megaNote()) : null;
+  return a.length ? h('span', { class: 'up-links' }, ...a, megaNote(), megaAppHint()) : null;
 }
 
 /** "What are you delivering?" when the job title doesn't say (slot null). Kept on this phone

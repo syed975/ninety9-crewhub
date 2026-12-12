@@ -301,3 +301,19 @@ Deno.test('nothing to do: logs out and writes nothing', async () => {
   assertEquals(saved.length, 0);
   assert(acc.closed);
 });
+
+Deno.test('top folder handle (0049): saved each logged-in run, even with nothing to make', async () => {
+  const fake: Fake = { calls: { mkdir: 0, link: 0 } };
+  const acc = account(fake);
+  await runMegaFolders(deps(acc, [todo('s1')]).d); // makes /Ninety9 Crew
+  const top = findTop(acc).node!;
+  const { d } = deps(acc, []);
+  const got: string[] = [];
+  d.saveTop = (h) => { got.push(h); return Promise.resolve(); };
+  await runMegaFolders(d);
+  assertEquals(got, [top.nodeId]);
+  // A failing save never stops the run.
+  const { d: d2 } = deps(account(fake), [todo('s9')]);
+  d2.saveTop = () => Promise.reject(new Error('db down'));
+  assertEquals(await runMegaFolders(d2), 'made 1, errors 0');
+});

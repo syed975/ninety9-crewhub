@@ -12,3 +12,13 @@
 .mega-need { display: grid; gap: 6px; justify-items: start; width: 100%; margin-top: 4px; }
 .mega-need p { margin: 0; color: var(--text2); }
 .nrow-a .btn.mega-copied { border-color: var(--accent); }
+/* "Opens in the MEGA app..." under MEGA links: phones only (0049). */
+.mega-app-hint { display: none; margin: 0; width: 100%; font-size: 13px; }
+@media (max-width: 600px) { .mega-app-hint { display: block; } }
+/* Zuhayr's Onboarding group inside Needs you (0049). */
+.ngroup { margin-top: 12px; }
+.ngroup .nhead h3 { margin: 0; }
+/* Onboarding rows carry 2-4 buttons: buttons go under the text at every width (the Needs you
+   column is narrow on laptops too). */
+.ngroup .nrow { grid-template-columns: 68px minmax(0, 1fr); }
+.ngroup .nrow .nrow-a { grid-column: 2; flex-wrap: wrap; justify-content: flex-start; }

@@ -12,6 +12,7 @@
 import { admin } from './db.ts';
 import { sendPush } from './push.ts';
 import { CHANNELS, dm, post } from './slack.ts';
+import { linkInvitedSlack, slackLookup } from './slack_invite.ts';
 import { megaOpsText, pushUrl, SLACK_HERE, slackText, type Kind } from './notify_text.ts';
 
 export { SLACK_HERE, type Kind };
@@ -63,5 +64,8 @@ export async function sendNotifications(): Promise<string> {
     try { if ((await post(CHANNELS.ops, megaOpsText(a.name))).ok) ops++; }
     catch (e) { console.error(`mega ops: ${(e as Error).message}`); }
   }
-  return `notifications ${total}, pushed ${pushed}, slack ${slacked}${ops ? `, mega ops ${ops}` : ''}`;
+  // People Zuhayr invited to Slack (0049): link them once they've joined.
+  const token = Deno.env.get('SLACK_BOT_TOKEN');
+  const linked = token ? await linkInvitedSlack(admin(), slackLookup(token)) : 0;
+  return `notifications ${total}, pushed ${pushed}, slack ${slacked}${ops ? `, mega ops ${ops}` : ''}${linked ? `, slack linked ${linked}` : ''}`;
 }

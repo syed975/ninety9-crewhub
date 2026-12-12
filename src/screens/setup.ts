@@ -8,7 +8,7 @@ import type { Person } from '../lib/auth';
 import { finishSetup, myProfile, saveProfile, type Profile } from '../lib/data';
 import { slackInviteLink } from '../lib/claims';
 
-const ROLES = ['Photo', 'Video', 'Editing', 'Graphic design'];
+export const ROLES = ['Photo', 'Video', 'Editing', 'Graphic design'];
 const SIZES = ['S', 'M', 'L', 'XL', '2XL', '3XL'];
 const RULES = [
   'I never confirm a date or price to a client myself. Zuhayr confirms.',

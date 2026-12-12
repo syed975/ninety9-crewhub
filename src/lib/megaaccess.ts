@@ -10,7 +10,7 @@ import { supabase } from './supabase';
 import { remember } from './offline';
 
 export type MegaStatus = 'none' | 'email_given' | 'shared' | 'accepted' | 'removed';
-export interface MegaMe { applies: boolean; status: MegaStatus; email?: string | null; shared_at?: string | null; accepted_at?: string | null }
+export interface MegaMe { applies: boolean; status: MegaStatus; email?: string | null; shared_at?: string | null; accepted_at?: string | null; /** https://mega.nz/fm/<Ninety9 Crew handle> once shared (0049) */ top_url?: string | null }
 export interface MegaTodo { kind: 'share' | 'remove'; person_id: string; name: string; email: string | null; since: string | null }
 
 export const MEGA_FM = 'https://mega.nz/fm';

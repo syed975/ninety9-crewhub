@@ -6164,5 +6164,71 @@ begin
 end $$;
 reset role;
 
+-- 63. Owner Home in one call (0063, F49): home_dashboard() carries Zuhayr's extras (briefs, feed,
+-- asks, proposals, stuck, tasks), the same answers as the separate RPCs. Partner (with or without
+-- partner_money) and crew get none of these keys. home_dashboard_cards() is wrapper-only.
+-- nav_badges(): inbox for anyone signed in, crewhub for the owner only.
+reset role;
+insert into public.crew_tasks (id, title, person_id, due, status) values
+  ('00000000-0000-0000-0000-0000000f4901', 'RLS f49 task', '00000000-0000-0000-0000-0000000000c1', public.central_today() - 1, 'open')
+on conflict (id) do nothing;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.home_dashboard(); b jsonb := public.nav_badges();
+begin
+  if not (j ?& array['briefs', 'feed', 'asks', 'proposals', 'stuck', 'tasks']) then raise exception 'FAIL: owner home_dashboard misses the 0063 keys'; end if;
+  if j -> 'feed' is distinct from public.feed_needs() then raise exception 'FAIL: owner home feed <> feed_needs()'; end if;
+  if j -> 'proposals' is distinct from public.booking_proposals_open() then raise exception 'FAIL: owner home proposals <> booking_proposals_open()'; end if;
+  if j -> 'stuck' is distinct from public.pipeline_stuck() then raise exception 'FAIL: owner home stuck <> pipeline_stuck()'; end if;
+  if j -> 'briefs' is distinct from public.home_briefs() then raise exception 'FAIL: owner home briefs <> home_briefs()'; end if;
+  if jsonb_array_length(j -> 'asks') <> (select count(*) from public.onboarding_asks()) then raise exception 'FAIL: owner home asks <> onboarding_asks()'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'tasks') t where t ->> 'id' = '00000000-0000-0000-0000-0000000f4901' and t -> 'who' ->> 'name' is not null)
+    then raise exception 'FAIL: owner home tasks miss the crew task'; end if;
+  if not (j ?& array['needs', 'nums', 'days']) then raise exception 'FAIL: owner home lost its cards behind the 0063 wrapper'; end if;
+  if not (b ? 'inbox' and b ? 'crewhub') then raise exception 'FAIL: owner nav_badges misses inbox or crewhub'; end if;
+  perform pg_temp.rls_expect($q$select public.home_dashboard_cards()$q$, 'permission denied');
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.home_dashboard();
+begin
+  if j ?| array['briefs', 'feed', 'asks', 'proposals', 'stuck', 'tasks'] then raise exception 'FAIL: partner (partner_money on) gets owner Home keys'; end if;
+  if public.nav_badges() ? 'crewhub' then raise exception 'FAIL: partner gets the owner crewhub badge'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.home_dashboard() ?| array['briefs', 'feed', 'asks', 'proposals', 'stuck', 'tasks'] then raise exception 'FAIL: partner gets owner Home keys'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.home_dashboard(); b jsonb := public.nav_badges();
+begin
+  if j ?| array['briefs', 'feed', 'asks', 'proposals', 'stuck', 'tasks'] then raise exception 'FAIL: crew gets owner Home keys'; end if;
+  if j::text like '%RLS f49 task%' then raise exception 'FAIL: crew Home carries the team task list'; end if;
+  if not (b ? 'inbox') or b ? 'crewhub' then raise exception 'FAIL: crew nav_badges wrong: %', b; end if;
+  perform pg_temp.rls_expect($q$select public.home_dashboard_cards()$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.nav_badges()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.home_dashboard_cards()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

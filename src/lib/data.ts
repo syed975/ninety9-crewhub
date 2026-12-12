@@ -3,6 +3,7 @@
 // Crew never touch tickets directly; they grab/release/finish through RPC functions.
 import { supabase } from './supabase';
 import { remember } from './offline';
+import { forgetFrame, once } from './frame';
 
 export type Part = 'shoot' | 'edit' | 'design';
 export type TicketStatus = 'open' | 'grabbed' | 'in_progress' | 'done' | 'cancelled';
@@ -182,7 +183,11 @@ export async function myProfile(personId: string): Promise<Profile | null> {
   return remember<Profile | null>(`profile:${personId}`, error ? null : (data as Profile) ?? null, null);
 }
 
+/** myProfile() shared by the shell and the theme for one app load (F49, frame.ts). */
+export const frameProfile = (personId: string) => once('profile:' + personId, () => myProfile(personId));
+
 export async function saveProfile(personId: string, patch: Partial<Profile>): Promise<string | null> {
+  forgetFrame('profile:' + personId);
   const { error } = await supabase.from('profiles').upsert({ person_id: personId, ...patch });
   return fail(error);
 }

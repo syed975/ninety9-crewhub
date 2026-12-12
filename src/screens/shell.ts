@@ -9,8 +9,9 @@
 import { h, brandMark } from '../lib/dom';
 import { icon } from '../lib/icons';
 import type { Person } from '../lib/auth';
-import { myProfile, onChanges, settings, setupDone, type Profile } from '../lib/data';
-import { moduleRows, openNeedCount, syncStatus, type ModuleRow } from '../lib/hub';
+import { frameProfile, onChanges, settings, setupDone, type Profile } from '../lib/data';
+import { frameModules, openNeedCount, syncStatus, type ModuleRow } from '../lib/hub';
+import { forgetFrame } from '../lib/frame';
 import { MODULES, navFor, preloadAll, tabsFor, type Ctx, type Nav, type NavRole, type Tab } from '../modules';
 import { setToastHost, undoPending, whenSettled } from '../lib/undo';
 import { expireHome } from '../lib/home';
@@ -20,7 +21,7 @@ import { installGuideSeen, installScreen } from './install';
 import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../lib/offline';
 import { pendingClaimCount } from '../lib/claims';
 import { askSeg, homeTab, resolveTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
-import { markRead, unreadCount } from '../lib/notify';
+import { markRead, navBadges, unreadCount } from '../lib/notify';
 import { clearShootLink, shootParam } from '../lib/shootlink';
 import { searchButton } from './search';
 import { startOutbox } from '../lib/outbox';
@@ -131,7 +132,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const navSig = () => tabs.map((t) => t.key + t.label).join() + navRole;
 
   // Saved copies first (instant), fresh ones right after.
-  const fresh = Promise.all([myProfile(me.id), me.role === 'partner' ? settings() : Promise.resolve(null), moduleRows()]);
+  const fresh = Promise.all([frameProfile(me.id), me.role === 'partner' ? settings() : Promise.resolve(null), frameModules()]); // once per app load (frame.ts)
   const [savedProfile, savedRows] = await Promise.all([peek<Profile>(`profile:${me.id}`), peek<ModuleRow[]>('modules')]);
   if (savedRows) applyBase(savedProfile, savedRows, null);
   else { const [p, s, r] = await fresh; applyBase(p, r, s); }
@@ -174,7 +175,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   // saved copy underneath; nothing is blanked. Retry draws the open screen again.
   const slowBar = h('div', { class: 'offline slow', role: 'status', hidden: true },
     h('span', {}, 'Still loading… (slow connection)'),
-    h('button', { type: 'button', class: 'btn small', onclick: (() => { slowBar.hidden = true; syncChecked = 0; expireHome(); void draw(); }) as EventListener }, 'Retry'));
+    h('button', { type: 'button', class: 'btn small', onclick: (() => { slowBar.hidden = true; syncChecked = 0; forgetFrame(); expireHome(); void draw(); }) as EventListener }, 'Retry'));
   const pane = h('div', { class: 'pane', id: 'main' });
   const toastEl = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' });
   const mainCol = h('div', { class: 'main' }, top, offline, slowBar, ptr, pane);
@@ -208,11 +209,16 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     clearTimeout(counting);
     if (current === 'home' && !viewing) return; // Home sends its counts (crewhub:badges below): no extra requests
     counting = window.setTimeout(async () => {
-      if (me.role === 'owner') {
-        const [c, n] = await Promise.all([pendingClaimCount(), openNeedCount()]);
-        badges.crewhub = c + n;
-      } // crew: no Hub tab since 0030 (its counts are on Home)
-      badges.inbox = await unreadCount();
+      // One call (nav_badges, 0063); the three counts as before on a server without it.
+      const b = await navBadges();
+      if (b) Object.assign(badges, b);
+      else {
+        if (me.role === 'owner') {
+          const [c, n] = await Promise.all([pendingClaimCount(), openNeedCount()]);
+          badges.crewhub = c + n;
+        } // crew: no Hub tab since 0030 (its counts are on Home)
+        badges.inbox = await unreadCount();
+      }
       if (!stale()) drawNav();
     }, 300);
   };
@@ -220,10 +226,14 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   // Sync dot: green = up to date, amber = saved data or a sync is behind, red = offline or a sync error.
   let syncChecked = 0;
   let syncState: [string, string] = ['ok', 'Synced'];
+  // On Home the state comes with Home's payload (crewhub:sync below), so the dot asks for nothing.
+  let homeSync: { source: string; last_synced: string | null; last_error: string | null }[] | null = null;
   async function drawSync(): Promise<void> {
-    if (me.role === 'owner' && navigator.onLine && Date.now() - syncChecked > 60_000) {
+    const onHome = current === 'home' && !viewing;
+    if (me.role === 'owner' && (homeSync || (navigator.onLine && !onHome && Date.now() - syncChecked > 60_000))) {
       syncChecked = Date.now();
-      const { state } = await syncStatus();
+      const state = homeSync ?? (await syncStatus()).state;
+      homeSync = null;
       // Setup waiting on Zuhayr (a secret not set, Leads not shared) isn't a failure: it's a
       // "Needs setup" row on Home, not a red dot (F24, lib/syncsetup.ts).
       const real = state.filter((x) => !setupNeed(x.source, x.last_error));
@@ -341,6 +351,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (startY >= 0 && pulled > PULL) {
       ptr.className = 'ptr pull busy'; ptr.textContent = 'Refreshing';
       syncChecked = 0;
+      forgetFrame(); // the next app frame read asks the server again
       expireHome(); // Home's 5-second cache doesn't skip a pull
       void draw().then(() => { ptr.className = 'ptr'; });
     } else ptr.className = 'ptr';
@@ -379,6 +390,14 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   window.removeEventListener('crewhub:badges', onHomeBadges);
   onHomeBadges = (e: Event) => { if (stale()) return; Object.assign(badges, (e as CustomEvent<Record<string, number>>).detail); drawNav(); };
   window.addEventListener('crewhub:badges', onHomeBadges);
+  window.removeEventListener('crewhub:sync', onHomeSync);
+  onHomeSync = (e: Event) => {
+    if (stale()) return;
+    homeSync = (e as CustomEvent<{ source: string; last: string | null; error: string | null }[]>).detail
+      .map((x) => ({ source: x.source, last_synced: x.last, last_error: x.error }));
+    void drawSync();
+  };
+  window.addEventListener('crewhub:sync', onHomeSync);
 
   // Live badges: a claim, request or ticket change anywhere updates the counts.
   unsubscribeBadges = onChanges(['name_claims', 'needs', 'tickets', 'notifications'], countBadges);
@@ -402,6 +421,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
 }
 
 let onHomeBadges: (e: Event) => void = () => {};
+let onHomeSync: (e: Event) => void = () => {};
 
 // Back online: redraw the open tab so the saved copy is replaced by fresh data.
 // One listener for the whole app; it calls whichever shell is current.

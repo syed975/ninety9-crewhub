@@ -1,5 +1,6 @@
 // Remote control (0052, v2 in 0054, cleaned up in 0062): Zuhayr's buttons for the whole business,
-// at the top of Home and Command and as its own screen (Office → Remote). Phone first: the top
+// on Command (when scrolled into view) and as its own screen (Office → Remote); Home shows a small
+// summary from its own data instead (remotesummary.ts, F49). Phone first: the top
 // answers "is everything OK and what needs me", the rest is compact rows.
 //   Status strip  Leads freshness (Sync now) · Stuck in pipeline · Needs you · last Health check
 //   Sync everything  Notion, leads, brain + agent feed and Autopilot in one tap (remote_run_all)

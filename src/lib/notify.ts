@@ -35,6 +35,13 @@ export async function notes(limit = 80): Promise<Note[] | null> {
   return remember<Note[] | null>('notifications', error ? null : (data as Note[]) ?? [], null);
 }
 
+/** Tab badges in one call (nav_badges(), 0063): { inbox, crewhub? }. null when it failed or the
+ *  server doesn't have it yet (the caller counts the old way). */
+export async function navBadges(): Promise<Record<string, number> | null> {
+  const { data, error } = await supabase.rpc('nav_badges');
+  return error || !data || typeof data !== 'object' || Array.isArray(data) ? null : (data as Record<string, number>);
+}
+
 /** Unread count for the bell. 0 on any error. */
 export async function unreadCount(): Promise<number> {
   const { count, error } = await supabase.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null);

@@ -29,10 +29,15 @@
 //   5. Agent feed (0054, brain-feed.mjs), prod only (write-back runs): every Inbox/Slate/*.json
 //      report → agent_feed_import(), then the files move to Inbox/Slate/done/<day>/ (bad JSON to
 //      Inbox/Slate/failed/<day>/). Files only move after the import worked. Never deleted.
+//   6. F38 (0056), prod only, each behind its Autopilot switch:
+//        .tools/state/followups-due.json  (S4: Leads due a follow-up, grouped by agent; no money)
+//        team last-log (S5): the newest "## <Role>, <time>" section per role in today's and
+//        yesterday's Logs/ → one status row per role through agent_feed_import().
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { buildSnapshot, centralDay, frontMatter, validateSnapshot, TZ } from './brain-snapshot.mjs';
+import { buildSnapshot, centralDay, frontMatter, lastLogs, validateSnapshot, TZ } from './brain-snapshot.mjs';
+import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
 import { brainBookings } from './brain-bookings.mjs';
 import { moveOut, readInbox } from './brain-feed.mjs';
 
@@ -122,6 +127,8 @@ export async function syncOnce(o) {
   let todos = [];
   let commands = [];
   let ccTables = false;
+  let f38 = null; // 0056: { fuOn, logOn, followups } from prod, null before 0056
+
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
       (select coalesce(json_agg(json_build_object('task_key', task_key, 'title', title, 'done', done, 'done_at', ${iso('done_at')}) order by task_key), '[]')
@@ -155,9 +162,18 @@ export async function syncOnce(o) {
         where c.status in ('queued', 'exported')`);
       commands = (r?.cmds ?? []).filter((c) => UUID.test(String(c.id)));
     }
+    // 0056: the Autopilot switches for the follow-up list and team last-log, and the list itself.
+    const [hasF38] = await query(writeBackFrom, `select to_regproc('public.followups_due') is not null as ok`);
+    if (hasF38?.ok) {
+      const [r] = await query(writeBackFrom, `select public.ap_on('followup_list') as fu_on, public.ap_on('team_last_log') as log_on,
+        (select coalesce(json_agg(json_build_object('agent', f.agent, 'owner_chat', f.owner_chat, 'lead_id', f.lead_id, 'business', f.business,
+           'follow_up', f.follow_up, 'days_late', f.days_late, 'stage', f.stage, 'status', f.status, 'deal_stage', f.deal_stage,
+           'next_move', f.next_move, 'url', f.url)), '[]') from public.followups_due() f) as followups`);
+      f38 = { fuOn: Boolean(r?.fu_on), logOn: Boolean(r?.log_on), followups: r?.followups ?? [] };
+    }
   }
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]) })).digest('hex');
+    commands: commands.map((c) => [c.id, c.status]), f38 })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -270,6 +286,13 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       log(`commands: ${sql.length} updated`);
     }
 
+    // S4 (0056): the follow-up list the sales chats read (an "off" file when switched off).
+    if (f38) {
+      const before = changed.length;
+      await writeIfChanged('.tools/state/followups-due.json', followupsFile(f38.followups, now, f38.fuOn));
+      if (f38.fuOn) await query(writeBackFrom, `select public.autopilot_ran('followup_list', ${lit(`${f38.followups.length} due${changed.length > before ? ', file written' : ''}`)})`);
+    }
+
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),
       source: 'CrewHub prod',
@@ -318,6 +341,18 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
         }
       }
     } catch (e) { log(`agent feed skipped: ${e.message}`); }
+  }
+
+  // ------------------------------------------------------------ 6. team last-log (prod only, 0056)
+  if (writeBackFrom && f38?.logOn) {
+    try {
+      const rows = teamStatusRows(await lastLogs(brain, logDays(now)));
+      if (rows.length) {
+        const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(rows))}::jsonb) as r`);
+        await query(writeBackFrom, `select public.autopilot_ran('team_last_log', ${lit(`${rows.length} role(s)`)})`);
+        log(`team last-log: ${rows.length} role(s) ${JSON.stringify(r?.r ?? {})}`);
+      }
+    } catch (e) { log(`team last-log skipped: ${e.message}`); }
   }
 
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');

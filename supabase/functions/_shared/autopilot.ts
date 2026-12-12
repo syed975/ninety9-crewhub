@@ -8,6 +8,7 @@
 //                     for the same rule + date (recurring_made).
 //   7:30 AM brief     owner_brief data → Inbox + push; Slack DM to Zuhayr with counts only.
 //   8:15 PM digest    ops_digest data → #ops, counts only.
+//   F38 (0056)        pay status, stalled Nurture/Lost, intake matcher, open tickets: ai_jobs.ts.
 //
 // Notion and Slack writes happen on the live project only: staging shares the Notion token and
 // the Slack workspace, so it would make real pages and posts. Staging still runs the in-app jobs.
@@ -16,6 +17,7 @@ import { DS, getDataSource, createPage, updatePage } from './notion.ts';
 import { notify } from './notify.ts';
 import { CHANNELS, dm, post } from './slack.ts';
 import { projectRef } from './mega_dispatch.ts';
+import { intakeMatch, payStatus, stalledWrites, ticketEscalation } from './ai_jobs.ts';
 import type { Schema } from './sales_desk.ts';
 import { briefLines, briefNote, central, digestText, inWindow, paidProps, paidUpdate, recurringProps, WINDOWS,
   type Brief, type Digest, type PaidMark, type PlanRow } from './autopilot_text.ts';
@@ -43,7 +45,7 @@ async function owner(): Promise<{ id: string; slack_id: string | null } | null> 
   return data ?? null;
 }
 
-/** All five jobs, in order. Returns one short line per job for the sync result. */
+/** Every job, in order. Returns one short line per job for the sync result. */
 export async function runAutopilot(now = new Date()): Promise<string> {
   const on = await jobsOn();
   const out: string[] = [];
@@ -57,6 +59,11 @@ export async function runAutopilot(now = new Date()): Promise<string> {
   await each('recurring_shoots', () => recurringShoots(now));
   await each('owner_brief', () => ownerBrief(now));
   await each('ops_digest', () => opsDigest(now));
+  // F38 (0056): pay status, stalled Nurture/Lost, Booking Intake matcher, ticket escalation.
+  await each('pay_status', () => payStatus(isLive()));
+  await each('stalled_writes', () => stalledWrites(isLive()));
+  await each('intake_match', () => intakeMatch(isLive()));
+  await each('ticket_escalation', () => ticketEscalation());
   return out.join('; ') || 'all off';
 }
 
@@ -149,7 +156,7 @@ async function ownerBrief(now: Date): Promise<string> {
 
 // ---------------------------------------------------------------- remote control (0052)
 
-/** "Run Autopilot now": deal clock, Got it → Notion and recurring shoots, at any hour. Jobs
+/** "Run Autopilot now": deal clock, Got it → Notion, recurring shoots and the F38 jobs. Jobs
  *  Zuhayr switched off stay off. */
 export async function autopilotNow(now = new Date()): Promise<string> {
   const on = await jobsOn();
@@ -162,6 +169,10 @@ export async function autopilotNow(now = new Date()): Promise<string> {
   await each('deal_clock', 'Deal clock', () => dealClock());
   await each('paid_to_notion', 'Got it → Notion', () => paidToNotion());
   await each('recurring_shoots', 'Recurring shoots', () => recurringShoots(now, true));
+  await each('pay_status', 'Pay status', () => payStatus(isLive()));
+  await each('stalled_writes', 'Nurture / Lost', () => stalledWrites(isLive()));
+  await each('intake_match', 'Intake matcher', () => intakeMatch(isLive()));
+  await each('ticket_escalation', 'Open tickets', () => ticketEscalation());
   return out.join(' · ');
 }
 

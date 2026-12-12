@@ -42,7 +42,7 @@ const GROUPS: { key: Group; label: string; buttons: Btn[] }[] = [
     { key: 'brief', label: 'Send 7:30 brief now', hint: 'To you only' },
   ] },
   { key: 'agents', label: 'Agents', buttons: [] },
-  { key: 'autopilot', label: 'Autopilot', buttons: [{ key: 'autopilot', label: 'Run Autopilot now', hint: 'Deal clock, recurring shoots, Got it' }] },
+  { key: 'autopilot', label: 'Autopilot', buttons: [{ key: 'autopilot', label: 'Run Autopilot now', hint: 'Deal clock, pay status, intake, tickets' }] },
 ];
 
 const POLL_MS = 3000;

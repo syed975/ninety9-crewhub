@@ -126,8 +126,9 @@ export async function syncOnce(o) {
     ccTables = Boolean(has?.ok);
     if (ccTables) {
       const [cc] = await query(writeBackFrom, `select
-        (select coalesce(json_agg(json_build_object('lead_id', lead_id, 'deal', deal, 'pay_status', pay_status, 'amount', amount, 'url', url, 'marked_at', ${iso('marked_at')}) order by lead_id), '[]')
-           from public.deal_paid_marks) as paygot,
+        (select coalesce(json_agg(json_build_object('lead_id', lead_id, 'deal', deal, 'pay_status', pay_status, 'amount', amount, 'url', url, 'marked_at', ${iso('marked_at')},
+                                                    'notion_written_at', to_jsonb(m) ->> 'notion_at') order by lead_id), '[]')
+           from public.deal_paid_marks m) as paygot,
         (select coalesce(json_agg(json_build_object('key', 'todo:' || t.id, 'title', t.title, 'created_at', ${iso('t.created_at')},
                                                     'done', coalesce(d.done, false)) order by t.created_at), '[]')
            from public.office_todos t left join public.office_task_done d on d.task_key = 'todo:' || t.id) as todos`);
@@ -222,7 +223,7 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
     if (ccTables) await writeIfChanged('.tools/state/crewhub-paygot.json', {
       as_of: now.toISOString(),
       source: 'CrewHub prod',
-      note: 'Written by CrewHub (scripts/brain-sync.mjs) from Command → Deals, live app only. Each row = Zuhayr tapped "Got it": the money for that Leads page landed. Deal Desk: mark it paid in Notion (Pay status, Collected, Paid on). The row goes away once Notion shows it paid.',
+      note: 'Written by CrewHub (scripts/brain-sync.mjs) from Command → Deals, live app only. Each row = Zuhayr tapped "Got it": the money for that Leads page landed. Since 0046 Slate writes Pay status, Collected and Paid on to Notion itself: notion_written_at set = already done, nothing for Deal Desk to do. Only a row with notion_written_at null for more than 15 minutes still needs Deal Desk. Rows go away once Notion shows it paid (Slate-written rows after 2 days).',
       marks: paygot,
     });
     if (ccTables) await writeIfChanged('.tools/state/crewhub-todos.json', {

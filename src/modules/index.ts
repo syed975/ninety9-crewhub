@@ -92,6 +92,8 @@ export const MODULES: Record<string, ModuleDef> = {
   salesdesk: { label: 'Sales desk', roles: ['owner'], sort: 9, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/salesdesk')).salesDeskScreen(c) },
   // Who's free (0044): the team's week of Availability and the open jobs to fill. Leads only.
   free:     { label: "Who's free", roles: LEADS, sort: 31, group: 'Crew', load: async (c) => (await import('../screens/whosfree')).whosFreeScreen(c) },
+  // Autopilot (0046): the jobs Slate runs on its own, deal reminders, numbers, retainers, recurring shoots. Owner only.
+  autopilot: { label: 'Autopilot', roles: ['owner'], sort: 11, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/autopilot')).autopilotScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

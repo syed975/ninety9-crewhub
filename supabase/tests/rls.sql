@@ -4524,5 +4524,168 @@ begin
 end $$;
 reset role;
 
+-- 46. Autopilot (0046). Every table is owner-only: crew and the partner (money on too) read
+-- nothing and every write refuses them; the server functions refuse everyone signed in.
+-- The deal clock makes each reminder once, only 8 AM–9 PM, and closes ones that stop applying.
+-- Recurring rules skip dates already made or already in Notion. Got it marks Slate wrote to
+-- Notion are kept 2 days for the brain. The digest carries no client names and no amounts.
+-- Test rows by fixed id; the clock runs on prod data inside this rolled-back transaction.
+reset role;
+update public.autopilot_jobs set enabled = true where key in ('deal_clock', 'owner_brief');
+insert into public.leads_mirror (notion_id, business, stage, status, warm, job_value, source, url, deal_stage, deal_date,
+                                 pay_status, deposit, pay_due, edited_at) values
+  ('rls-46-kick',  'RLS46 Kick Co',  10, 'Won', false, 400, 'RLS46src', 'https://www.notion.so/rls46a', 'Booked',    public.central_today() + 2, null, null, null, now()),
+  ('rls-46-dep',   'RLS46 Dep Co',   10, 'Proposal sent', false, 500, 'RLS46src', 'https://www.notion.so/rls46b', 'Approved', public.central_today() + 20, 'Deposit due', 250, public.central_today() - 3, now()),
+  ('rls-46-stall', 'RLS46 Stall Co',  8, 'Proposal sent', false, 300, 'RLS46src', 'https://www.notion.so/rls46c', 'Quoted',   null, null, null, null, now() - interval '10 days'),
+  ('rls-46-lost',  'RLS46 Lost Co',   8, 'Lost', false, 300, 'RLS46src', 'https://www.notion.so/rls46d', 'Lost',     null, null, null, null, now())
+on conflict (notion_id) do nothing;
+insert into public.recurring_shoots (id, title, weekdays, start_time, hours, from_day) values
+  ('00000000-0000-0000-0000-00000046a001', 'RLS46 weekly', '{1,2,3,4,5,6,7}', '18:00', 2, public.central_today());
+insert into public.shoots (id, title, day, status) values
+  ('00000000-0000-0000-0000-00000046a5a1', 'RLS46 weekly', public.central_today() + 1, 'scheduled');
+insert into public.deal_paid_marks (lead_id, deal, pay_status, amount, url) values
+  ('rls-46-dep', 'RLS46 Dep Co', 'Deposit due', 250, 'https://www.notion.so/rls46b');
+insert into public.client_retainers (id, client, monthly) values ('00000000-0000-0000-0000-00000046c001', 'RLS46 Retainer', 900);
+
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare
+  ten timestamptz := (public.central_today()::timestamp + interval '10 hours') at time zone 'America/Chicago';
+  six timestamptz := (public.central_today()::timestamp + interval '6 hours') at time zone 'America/Chicago';
+  n int;
+  j jsonb;
+begin
+  if public.deal_clock(six) <> 0 then raise exception 'FAIL: deal clock ran before 8 AM'; end if;
+  if exists (select 1 from public.deal_reminders where lead_id like 'rls-46-%') then raise exception 'FAIL: reminders before 8 AM'; end if;
+  perform public.deal_clock(ten);
+  if (select count(*) from public.deal_reminders where lead_id = 'rls-46-kick' and kind = 'kickoff' and done_at is null) <> 1 then raise exception 'FAIL: no kickoff reminder'; end if;
+  if (select count(*) from public.deal_reminders where lead_id = 'rls-46-dep' and kind = 'deposit_late') <> 1 then raise exception 'FAIL: no deposit overdue reminder'; end if;
+  if (select count(*) from public.deal_reminders where lead_id = 'rls-46-stall' and kind = 'stalled') <> 1 then raise exception 'FAIL: no stalled reminder'; end if;
+  if exists (select 1 from public.deal_reminders where lead_id = 'rls-46-lost') then raise exception 'FAIL: reminder for a Lost deal'; end if;
+  if not exists (select 1 from public.notifications where person_id = public.ap_owner() and kind = 'deal'
+                   and ref = 'dealclock:' || to_char(ten, 'YYYY-MM-DD HH24')) then raise exception 'FAIL: no deal push to Zuhayr'; end if;
+  if exists (select 1 from public.notifications n join public.people p on p.id = n.person_id
+              where n.kind = 'deal' and p.role <> 'owner') then raise exception 'FAIL: a deal reminder went to someone other than Zuhayr'; end if;
+  n := (select count(*) from public.deal_reminders where lead_id like 'rls-46-%');
+  perform public.deal_clock(ten + interval '5 minutes');
+  if (select count(*) from public.deal_reminders where lead_id like 'rls-46-%') <> n then raise exception 'FAIL: deal clock repeated a reminder'; end if;
+  -- Deposit paid in Notion → the overdue reminder closes itself.
+  update public.leads_mirror set pay_status = 'Deposit paid' where notion_id = 'rls-46-dep';
+  perform public.deal_clock(ten + interval '10 minutes');
+  if not exists (select 1 from public.deal_reminders where lead_id = 'rls-46-dep' and kind = 'deposit_late' and done_how = 'auto') then
+    raise exception 'FAIL: paid deposit reminder still open'; end if;
+  update public.leads_mirror set pay_status = 'Deposit due' where notion_id = 'rls-46-dep';
+  -- Stage log: entering a stage is logged.
+  if not exists (select 1 from public.deal_stage_log where lead_id = 'rls-46-kick' and stage = 'Booked') then raise exception 'FAIL: stage not logged'; end if;
+  -- Recurring: tomorrow already in Slate (existing), today not; marking removes a date.
+  if not exists (select 1 from public.recurring_plan(public.central_today(), 3) where rule_id = '00000000-0000-0000-0000-00000046a001'
+                   and day = public.central_today() + 1 and existing) then raise exception 'FAIL: recurring missed an existing shoot'; end if;
+  perform public.recurring_mark('00000000-0000-0000-0000-00000046a001', public.central_today(), 'rls-page', 'made');
+  if exists (select 1 from public.recurring_plan(public.central_today(), 3) where rule_id = '00000000-0000-0000-0000-00000046a001'
+               and day = public.central_today()) then raise exception 'FAIL: recurring would make a date twice'; end if;
+  if (select count(*) from public.recurring_plan(public.central_today(), 3) where rule_id = '00000000-0000-0000-0000-00000046a001') <> 2 then
+    raise exception 'FAIL: recurring plan count'; end if;
+  -- Got it → Notion: listed, written, kept 2 days though the Pay status moved on.
+  if not exists (select 1 from public.paid_marks_to_write() where lead_id = 'rls-46-dep') then raise exception 'FAIL: mark not listed to write'; end if;
+  perform public.paid_mark_written('rls-46-dep', null, 'Deposit paid', 'Deposit', 250);
+  if (select pay_status from public.leads_mirror where notion_id = 'rls-46-dep') <> 'Deposit paid' then raise exception 'FAIL: mirror not updated'; end if;
+  perform public.tidy_paid_marks();
+  if not exists (select 1 from public.deal_paid_marks where lead_id = 'rls-46-dep' and notion_at is not null) then raise exception 'FAIL: written mark tidied too soon'; end if;
+  if exists (select 1 from public.paid_marks_to_write() where lead_id = 'rls-46-dep') then raise exception 'FAIL: written mark listed again'; end if;
+  -- Done-once keys.
+  if not public.autopilot_claim('rls46:once') or public.autopilot_claim('rls46:once') then raise exception 'FAIL: claim not once'; end if;
+  -- Brief and digest from the server; the digest has no names and no amounts.
+  j := public.ap_brief(ten);
+  if j is null or not (j ? 'open_tickets') then raise exception 'FAIL: brief missing'; end if;
+  j := public.ap_digest(ten);
+  if j is null or j::text ~ 'RLS46|\$' then raise exception 'FAIL: digest carries a name or amount'; end if;
+  if public.autopilot_page() is not null or public.owner_brief() is not null or public.autopilot_numbers() is not null then
+    raise exception 'FAIL: owner reads answer the service role'; end if;
+end $$;
+reset role;
+
+-- Owner: the page, numbers, switches and lists.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb; rid uuid; rem uuid;
+begin
+  j := public.autopilot_page();
+  if j is null or jsonb_array_length(j -> 'jobs') <> 5 then raise exception 'FAIL: owner autopilot_page'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'retainers') r where r ->> 'client' = 'RLS46 Retainer') then raise exception 'FAIL: owner retainers'; end if;
+  if not exists (select 1 from jsonb_array_elements(public.autopilot_numbers() -> 'sources') x where x ->> 'source' = 'RLS46src'
+                   and (x ->> 'lost')::int >= 1) then raise exception 'FAIL: numbers by source'; end if;
+  if (public.retainer_mix() ->> 'now')::numeric < 900 then raise exception 'FAIL: retainer mix'; end if;
+  perform public.cc_autopilot_set('ops_digest', false);
+  rid := public.cc_retainer_save(null, 'RLS46 Retainer 2', 100, 200, null, null, true);
+  perform public.cc_retainer_delete(rid);
+  rid := public.cc_recurring_save(null, 'RLS46 rule 2', '{3}', '17:30', 2);
+  perform public.cc_recurring_save(rid, 'RLS46 rule 2', '{3,5}', '17:30', 3, 'Video', 'Plano', '{Julian}', null, null, false);
+  if (select hours from public.recurring_shoots where id = rid) <> 3 then raise exception 'FAIL: recurring save'; end if;
+  perform public.cc_recurring_delete(rid);
+  select id into rem from public.deal_reminders where lead_id = 'rls-46-kick' limit 1;
+  perform public.cc_reminder_done(rem);
+  if (select done_how from public.deal_reminders where id = rem) <> 'owner' then raise exception 'FAIL: reminder done'; end if;
+  perform pg_temp.rls_expect($q$insert into public.client_retainers (client) values ('x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.deal_clock()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- Crew A, then the partner with partner_money off and on: nothing at all.
+create or replace function pg_temp.rls46_none(who text) returns void language plpgsql as $f$
+begin
+  if exists (select 1 from public.autopilot_jobs) or exists (select 1 from public.autopilot_marks)
+     or exists (select 1 from public.deal_reminders) or exists (select 1 from public.deal_stage_log)
+     or exists (select 1 from public.client_retainers) or exists (select 1 from public.recurring_shoots)
+     or exists (select 1 from public.recurring_made) then raise exception 'FAIL: % reads an Autopilot table', who; end if;
+  if public.autopilot_page() is not null or public.owner_brief() is not null or public.ops_digest() is not null
+     or public.autopilot_numbers() is not null or public.retainer_mix() is not null then raise exception 'FAIL: % gets an Autopilot read', who; end if;
+  perform pg_temp.rls_expect($q$select public.cc_autopilot_set('deal_clock', false)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_reminder_done('00000000-0000-0000-0000-000000000000')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_retainer_save(null, 'x', 1)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_retainer_delete('00000000-0000-0000-0000-00000046c001')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_recurring_save(null, 'x', '{1}', null, 1)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_recurring_delete('00000000-0000-0000-0000-00000046a001')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.ap_brief()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.ap_digest()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.deal_clock()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.recurring_plan()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.paid_marks_to_write()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.paid_mark_written('rls-46-dep')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.autopilot_claim('x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.recurring_shoots (title, weekdays) values ('x', '{1}')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.autopilot_jobs set enabled = false$q$, 'permission denied');
+end $f$;
+grant execute on function pg_temp.rls46_none(text) to authenticated, anon;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+select pg_temp.rls46_none('crew');
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+select pg_temp.rls46_none('partner');
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+select pg_temp.rls46_none('partner with partner_money');
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.autopilot_page()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.deal_reminders$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.retainer_mix()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

@@ -18,6 +18,7 @@ import { notify } from './notify.ts';
 import { CHANNELS, dm, post } from './slack.ts';
 import { projectRef } from './mega_dispatch.ts';
 import { intakeMatch, payStatus, stalledWrites, ticketEscalation } from './ai_jobs.ts';
+import { stageFromTags } from './stage_tags.ts';
 import type { Schema } from './sales_desk.ts';
 import { briefLines, briefNote, central, digestText, inWindow, paidProps, paidUpdate, recurringProps, WINDOWS,
   type Brief, type Digest, type PaidMark, type PlanRow } from './autopilot_text.ts';
@@ -64,6 +65,9 @@ export async function runAutopilot(now = new Date()): Promise<string> {
   await each('stalled_writes', () => stalledWrites(isLive()));
   await each('intake_match', () => intakeMatch(isLive()));
   await each('ticket_escalation', () => ticketEscalation());
+  // F43 (0059): Stage from tags. Its switch is in autopilot_switches (stageFromTags reads it).
+  try { const r = await stageFromTags(isLive()); if (r !== null) out.push(`stage_from_tags: ${r}`); }
+  catch (e) { const m = `error: ${(e as Error).message}`; out.push(`stage_from_tags: ${m}`); await admin().rpc('ap2_ran', { k: 'stage_from_tags', result: m }); }
   return out.join('; ') || 'all off';
 }
 
@@ -173,6 +177,8 @@ export async function autopilotNow(now = new Date()): Promise<string> {
   await each('stalled_writes', 'Nurture / Lost', () => stalledWrites(isLive()));
   await each('intake_match', 'Intake matcher', () => intakeMatch(isLive()));
   await each('ticket_escalation', 'Open tickets', () => ticketEscalation());
+  try { out.push(`Stage from tags: ${(await stageFromTags(isLive())) ?? 'off'}`); }
+  catch (e) { out.push(`Stage from tags: error ${(e as Error).message}`); }
   return out.join(' · ');
 }
 

@@ -4,6 +4,10 @@ import { h } from '../../lib/dom';
 import type { CcChannel, CcChat, CcHandoff, CcRetainer, CcSaved } from '../../lib/command-types';
 import { ago, centralHour, dayShort } from '../../lib/when';
 import { bars, card, k$, list, none, part, section, svg, usd, type CC, type Env } from './parts';
+import { srcTip } from '../../lib/command';
+
+/** The tile with its source as a tooltip (owner debug, 0059). */
+const from = (el: HTMLElement, src: 'slate' | 'brain' | undefined, what: string) => { const t = srcTip(src, what); if (t) el.title = t; return el; };
 
 function mix(d: CC, env: Env): HTMLElement {
   const ch = d.channels;
@@ -22,17 +26,17 @@ function mix(d: CC, env: Env): HTMLElement {
       h('span', {}, x.client), h('b', {}, usd(x.monthly_now) + '/mo')))),
       d.mix && d.mix.jan !== d.mix.now ? h('p', { class: 'meta' }, `${usd(d.mix.now)}/mo now · ${usd(d.mix.jan)}/mo from January`) : null);
   });
-  return card('Today · revenue mix',
+  return from(card('Today · revenue mix',
     h('div', { class: 'cc-bigs' },
       h('div', {}, h('p', { class: 'hx-big hx-glow' }, booked === null ? '—' : usd(booked)), h('p', { class: 'meta' }, `booked today · ${jobs ?? '—'} jobs`)),
       h('div', {}, h('p', { class: 'hx-big' }, d.gauges && d.at?.leads ? k$(d.gauges.quotes.value) : '—'), h('p', { class: 'meta' }, d.at && !d.at.leads ? 'quoted · leads not connected yet' : 'quoted, waiting'))),
-    body);
+    body), d.src?.mix, `Revenue mix; booked today: ${d.src?.channels ?? '?'}`);
 }
 
 function channels(d: CC, env: Env): HTMLElement {
-  return card(`Channels · ${d.channels?.day ? dayShort(d.channels.day) : 'today'}`, list(env, d.channels?.rows, 'No channel numbers today.', (r: CcChannel[]) => h('div', { class: 'hx-tbl' }, h('table', {},
+  return from(card(`Channels · ${d.channels?.day ? dayShort(d.channels.day) : 'today'}`, list(env, d.channels?.rows, 'No channel numbers today.', (r: CcChannel[]) => h('div', { class: 'hx-tbl' }, h('table', {},
     h('thead', {}, h('tr', {}, h('th', {}, 'Channel'), h('th', {}, 'Leads'), h('th', {}, 'Booked'), h('th', {}, '$'))),
-    h('tbody', {}, ...r.map((x) => h('tr', {}, h('td', {}, x.channel), h('td', {}, String(x.leads)), h('td', {}, String(x.bookings)), h('td', {}, usd(x.booked)))))))));
+    h('tbody', {}, ...r.map((x) => h('tr', {}, h('td', {}, x.channel), h('td', {}, String(x.leads)), h('td', {}, String(x.bookings)), h('td', {}, usd(x.booked))))))))), d.src?.channels, 'Channels');
 }
 
 function saved(d: CC, env: Env): HTMLElement {
@@ -46,7 +50,7 @@ function saved(d: CC, env: Env): HTMLElement {
       big(usd(x.build_high), 'one-time builds', `${usd(x.build_low)}–${usd(x.build_high)}`)),
     x.work.length ? bars([...x.work].sort((a, b) => b.hours - a.hours), (w) => `${w.work} · ${w.units} ${w.unit} · ${w.owner}`, [{ v: (w) => w.hours, cls: 'b1', name: '' }], (n) => `${n}h`, 'Hours saved by task, latest day') : null,
     h('p', { class: 'meta' }, 'Estimate: logged output × minutes per item × $20–25/hr (outreach, ops) or $50–75/hr (builds). Big numbers show the high end.')));
-  return card('Hours saved by the Claude team · what the same work would cost to hire', body);
+  return from(card('Hours saved by the Claude team · what the same work would cost to hire', body), d.src?.saved, 'Hours saved');
 }
 
 function team(d: CC, env: Env): HTMLElement {

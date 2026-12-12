@@ -1,6 +1,7 @@
 // Sales desk (0039, owner only): Zuhayr runs the sales and research agents from Slate.
 //
 // Tabs: Warming (live convos by agent), Due today (0056: follow-ups by agent + Booking Intake items), Finalize (deals → a Notion Shoot → open tickets),
+// Research (0059: leads by agent, niche and source, src/screens/research.ts),
 // Agents (every Ninety9 agent since 0042, grouped Sales / Research / Deals desk / Ops / Build:
 // open handoffs, last log, a command box, Outreach now / Research round now / Status check, and
 // Tell everyone at the top) and Log (the last 50 commands). Command's "Agents" chip and the
@@ -12,6 +13,7 @@
 // scheduled tasks are never edited, fired or moved from here.
 import '../styles/salesdesk.css';
 import '../styles/agents.css';
+import '../styles/research.css';
 import { h } from '../lib/dom';
 import { takeAgents, takeTellEveryone } from '../lib/agentslink';
 import { peekItem } from '../lib/deeplink';
@@ -29,9 +31,11 @@ import { agentFeed, type Feed } from '../lib/feed';
 import { feedView, healthLine, leadsLine } from './agentfeed';
 import { fetchSalesDue, type SalesDue } from '../lib/salesdue';
 import { dueTab } from './salesdue';
+import { researchView } from './research';
+import { fetchQueues, queueSize, type AgentQueue, type Queues } from '../lib/agentqueue';
 import type { Ctx } from '../modules/types';
 
-type Tab = 'warming' | 'due' | 'finalize' | 'agents' | 'log';
+type Tab = 'warming' | 'due' | 'finalize' | 'research' | 'agents' | 'log';
 let tab: Tab = 'warming';
 // Agents tab (0054): the agent cards, or the Feed of what agents reported to Slate.
 let agentsView: 'cards' | 'feed' = 'cards';
@@ -57,6 +61,8 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   let data: SalesDesk | null = null;
   let feed: Feed | null = null;
   let due: SalesDue | null = null; // Due today (0056)
+  let queues: Queues | null = null; // Next up on each agent card (0059)
+  let research: HTMLElement | null = null; // Research tab (0059): loads itself once per load()
   let shootIds = new Map<string, string>(); // Finalized: Notion Shoot URL → synced shoot (Assign ▾, 0052)
   if (takeAgents()) tab = 'agents';
 
@@ -70,13 +76,13 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
     const fin = d.leads.filter((l) => l.finalize);
     const segs: [Tab, string, number | null][] = [['warming', 'Warming', warming.length],
       ['due', 'Due today', due ? due.followups.length + due.items.length : null], ['finalize', 'Finalize', fin.length],
-      ['agents', 'Agents', d.agents.filter((a) => a.active).length], ['log', 'Log', null]];
+      ['research', 'Research', null], ['agents', 'Agents', d.agents.filter((a) => a.active).length], ['log', 'Log', null]];
     const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sales desk' }, ...segs.map(([k, label, n]) =>
       h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: (() => { tab = k; draw(); }) as EventListener },
         label, n != null ? h('span', { class: 'n' }, String(n)) : null)));
-    const env: Env = { d, reload: load, ctx, shootIds, feed, redraw: draw };
+    const env: Env = { d, reload: load, ctx, shootIds, feed, redraw: draw, queues };
     const body = tab === 'warming' ? warmingTab(env, warming) : tab === 'due' ? dueTab(due, load) : tab === 'finalize' ? finalizeTab(env, fin)
-      : tab === 'agents' ? agentsTab(env) : logTab(env);
+      : tab === 'research' ? (research ??= researchView()) : tab === 'agents' ? agentsTab(env) : logTab(env);
     // Leads freshness (0054): amber over 15 min, red over 60, with Sync now.
     const asof = d.brain_at ? `Brain synced ${ago(d.brain_at).toLowerCase()}` : 'Brain not synced yet';
     root.replaceChildren(h('div', { class: 'sd-head' }, h('h2', {}, tab === 'agents' ? 'Agents' : 'Sales desk'), leadsLine(() => void load()),
@@ -84,7 +90,8 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   };
 
   async function load(): Promise<void> {
-    [data, feed, due] = await Promise.all([fetchSalesDesk(), agentFeed(), fetchSalesDue()]);
+    [data, feed, due, queues] = await Promise.all([fetchSalesDesk(), agentFeed(), fetchSalesDue(), fetchQueues()]);
+    research = null;
     shootIds = await shootsForUrls((data?.finals ?? []).map((f) => f.shoot_url).filter((u): u is string => !!u));
     // A link to one lead (0051) opens the segment it is on; the shell scrolls to it.
     const want = peekItem('salesdesk', 'lead');
@@ -104,7 +111,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   return root;
 }
 
-interface Env { d: SalesDesk; reload: () => Promise<void>; ctx?: Ctx; shootIds?: Map<string, string>; feed?: Feed | null; redraw?: () => void }
+interface Env { d: SalesDesk; reload: () => Promise<void>; ctx?: Ctx; shootIds?: Map<string, string>; feed?: Feed | null; redraw?: () => void; queues?: Queues | null }
 
 // ---------------------------------------------------------------- Warming
 
@@ -220,9 +227,30 @@ function agentCard(env: Env, a: SdAgent): HTMLElement {
       leadsToo ? stat('Warm leads', String(warm)) : null,
       stat('Last log', chat?.last_at ? ago(chat.last_at) : '—')),
     h('p', { class: 'meta sd-log' }, chat?.last_line ?? (d.brain_at ? 'No log in the last 3 days.' : 'Brain not synced yet.')),
+    a.active && env.queues ? nextUp(env.queues[a.name]) : null,
     hand.length ? h('ul', { class: 'sd-hand' }, ...hand.slice(0, 3).map((x) => h('li', { class: x.overdue ? 'late' : '' }, x.title, x.due ? ` · due ${dayShort(x.due)}` : '')),
       hand.length > 3 ? h('li', { class: 'muted' }, `${hand.length - 3} more`) : null) : null,
     a.active ? h('div', { class: 'sd-cmd' }, box, h('div', { class: 'sd-acts' }, send, push)) : null);
+}
+
+// Next up (0059): what this agent reads at the start of its next run (the same lists go to
+// .tools/state/agent-queues.json): Slate commands not done, follow-ups due, Pipeline cards
+// where it has the next move. Folded when empty; first 3 of each.
+function nextUp(q: AgentQueue | undefined): HTMLElement {
+  const n = queueSize(q);
+  if (!q || !n) return h('p', { class: 'meta muted' }, 'Next up: nothing queued.');
+  const more = (len: number) => (len > 3 ? h('li', { class: 'muted' }, `${len - 3} more`) : null);
+  const part = (label: string, items: HTMLElement[], len: number) => (len ? [h('li', { class: 'klbl' }, label), ...items.slice(0, 3), more(len)] : []);
+  const ext = (label: string, url: string | null) => (url && /^https:\/\//.test(url) ? h('a', { href: url, target: '_blank', rel: 'noopener' }, label) : h('span', {}, label));
+  return h('details', { class: 'sd-next', open: n <= 4 },
+    h('summary', {}, `Next up · ${n}`),
+    h('ul', {},
+      ...part('From Slate', q.commands.map((c) => h('li', {}, c.urgent ? 'Urgent: ' : '', c.body.slice(0, 140),
+        h('small', {}, [c.status === 'queued' ? 'Going to the brain' : 'In the brain', c.lead, ago(c.created_at)].filter(Boolean).join(' · ')))), q.commands.length),
+      ...part('Follow-ups due', q.followups.map((f) => h('li', {}, ext(f.business, f.url),
+        h('small', {}, [f.days_late > 0 ? `${f.days_late} day${f.days_late === 1 ? '' : 's'} late` : 'Due today', f.next_move].filter(Boolean).join(' · ')))), q.followups.length),
+      ...part('Pipeline', q.pipeline.map((p) => h('li', {}, ext(p.client, p.url),
+        h('small', {}, [p.what, p.stuck].filter(Boolean).join(' · ')))), q.pipeline.length)));
 }
 
 // Tell everyone: one command, one handoff note per active agent. The sheet lists who gets it.

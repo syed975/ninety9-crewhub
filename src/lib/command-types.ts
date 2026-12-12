@@ -105,7 +105,9 @@ export interface CcRetainer { client: string; monthly_now: number; monthly_jan: 
 export interface CcMix { now: number; jan: number; rows: CcRetainer[] }
 
 export interface CcChannel { channel: string; owner: string | null; leads: number; quotes: number; replies: number; bookings: number; quoted: number; booked: number; spend: number }
-export interface CcChannels { day: string | null; booked: number; bookings: number; rows: CcChannel[] }
+export interface CcChannels { day: string | null; booked: number; bookings: number; rows: CcChannel[]; src?: 'slate' | 'brain' }
+/** Where each brain-or-Slate tile came from (0059), for Zuhayr's tooltip only. */
+export interface CcSrc { channels: 'slate' | 'brain'; mix: 'slate' | 'brain'; saved: 'brain'; board: 'brain' }
 
 export interface CcSavedWork { work: string; owner: string; units: number; unit: string; hours: number; low: number; high: number }
 export interface CcSaved {
@@ -177,4 +179,5 @@ export interface CommandCenter {
   brainmap: CcBrainMap | null;
   you: CcYou;
   at: CcAt;
+  src?: CcSrc;           // set in fetchCommand (src/lib/command.ts), not by the server
 }

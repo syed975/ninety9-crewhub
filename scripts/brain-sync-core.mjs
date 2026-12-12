@@ -33,6 +33,8 @@
 //        .tools/state/followups-due.json  (S4: Leads due a follow-up, grouped by agent; no money)
 //        team last-log (S5): the newest "## <Role>, <time>" section per role in today's and
 //        yesterday's Logs/ → one status row per role through agent_feed_import().
+//   7. F43 (0059), prod only: .tools/state/agent-queues.json (brain-queues.mjs): per agent its
+//      queued Slate commands, due follow-ups and pipeline cards where it has the next move.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -40,6 +42,7 @@ import { buildSnapshot, centralDay, frontMatter, lastLogs, validateSnapshot, TZ 
 import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
 import { brainBookings } from './brain-bookings.mjs';
 import { moveOut, readInbox } from './brain-feed.mjs';
+import { queuesFile } from './brain-queues.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -128,6 +131,7 @@ export async function syncOnce(o) {
   let commands = [];
   let ccTables = false;
   let f38 = null; // 0056: { fuOn, logOn, followups } from prod, null before 0056
+  let queues = null; // 0059: agent_queues_export() from prod, null before 0059
 
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
@@ -171,9 +175,15 @@ export async function syncOnce(o) {
            'next_move', f.next_move, 'url', f.url)), '[]') from public.followups_due() f) as followups`);
       f38 = { fuOn: Boolean(r?.fu_on), logOn: Boolean(r?.log_on), followups: r?.followups ?? [] };
     }
+    // 0059: each agent's queue.
+    const [hasQ] = await query(writeBackFrom, `select to_regproc('public.agent_queues_export') is not null as ok`);
+    if (hasQ?.ok) {
+      const [r] = await query(writeBackFrom, `select public.agent_queues_export() as q`);
+      queues = r?.q ?? {};
+    }
   }
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]), f38 })).digest('hex');
+    commands: commands.map((c) => [c.id, c.status]), f38, queues })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -292,6 +302,8 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       await writeIfChanged('.tools/state/followups-due.json', followupsFile(f38.followups, now, f38.fuOn));
       if (f38.fuOn) await query(writeBackFrom, `select public.autopilot_ran('followup_list', ${lit(`${f38.followups.length} due${changed.length > before ? ', file written' : ''}`)})`);
     }
+    // F43 (0059): one queue file every agent reads at the start of its run.
+    if (queues) await writeIfChanged('.tools/state/agent-queues.json', queuesFile(queues));
 
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),

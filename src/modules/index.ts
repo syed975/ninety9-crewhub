@@ -100,6 +100,7 @@ export const MODULES: Record<string, ModuleDef> = {
   remote: { label: 'Remote', roles: ['owner'], sort: 7, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/remote')).remoteScreen(c) },
   // Pipeline (0057): every deal from research to paid. Owner's bar slot 3 (Jobs moved to the sidebar); partner without money.
   pipeline: { label: 'Pipeline', roles: LEADS, sort: 6, group: 'Office', primary: { owner: 3 }, noLiveRedraw: true, load: async (c) => (await import('../screens/pipeline')).pipelineScreen(c) },
+  research: { label: 'Research', roles: LEADS, sort: 10, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/research')).researchScreen(c) }, // F43 (0059): leads by agent, niche, source; partner without money
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

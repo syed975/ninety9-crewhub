@@ -10,7 +10,7 @@ const date = (start: string | null) => ({ type: 'date', date: start ? { start } 
 
 // Fixture only: made-up business, no real lead data.
 const page = {
-  id: 'lead-1', url: 'https://www.notion.so/lead1', last_edited_time: '2026-12-10T00:00:00.000Z',
+  id: 'lead-1', url: 'https://www.notion.so/lead1', last_edited_time: '2026-12-10T00:00:00.000Z', created_time: '2026-12-01T00:00:00.000Z',
   properties: {
     Business: { type: 'title', title: [{ plain_text: 'Fixture Dental (Plano)' }] },
     Stage: num(10), Status: sel('Proposal sent'), Warm: { type: 'checkbox', checkbox: true },
@@ -20,7 +20,7 @@ const page = {
     'Next move': text('Send the \\$450 deposit link'), 'Move due': date('2026-12-11'),
     'Pay status': sel('Deposit due'), Deposit: num(450), 'Pay due': date('2026-12-13'),
     Collected: num(null), 'Paid on': date(null),
-    Notes: text('1) 2100 Legacy Dr, Plano\n2) 6-9 PM'),
+    Notes: text('1) 2100 Legacy Dr, Plano\n2) 6-9 PM [replied]'), Industry: text('Dental'), 'Lead cost': num(12),
     // Never read: contact details.
     Email: { type: 'email', email: 'fixture@example.test' }, Phone: { type: 'phone_number', phone_number: '555-0100' },
   },
@@ -33,7 +33,8 @@ Deno.test('leads: page → row, only the fields Command uses, plus Notes (0051)'
     job_value: 900, source: 'Thumbtack', deal_type: 'One-off', next_follow_up: '2026-12-12', url: 'https://www.notion.so/lead1',
     deal_stage: 'Deposit', owner_chat: 'Marketplace Closer', deal_date: '2026-12-20', crew: 'Juvsionz',
     next_move: 'Send the $450 deposit link', move_due: '2026-12-11', pay_status: 'Deposit due', deposit: 450,
-    pay_due: '2026-12-13', collected: null, paid_on: null, notes: '1) 2100 Legacy Dr, Plano\n2) 6-9 PM', edited_at: '2026-12-10T00:00:00.000Z',
+    pay_due: '2026-12-13', collected: null, paid_on: null, notes: '1) 2100 Legacy Dr, Plano\n2) 6-9 PM [replied]', edited_at: '2026-12-10T00:00:00.000Z',
+    industry: 'Dental', lead_cost: 12, note_tags: '[REPLIED]', notion_created_at: '2026-12-01T00:00:00.000Z',
   });
   assert(!JSON.stringify(r).includes('example.test'), 'contact details never copied');
   assert(!JSON.stringify(r).includes('555-0100'), 'phone never copied');
@@ -51,7 +52,11 @@ Deno.test('leads: which rows the mirror keeps', () => {
   assertEquals(keepLead({ ...base, stage: 5, status: 'Lost' }), false);
   assertEquals(keepLead({ ...base, stage: 0, warm: true }), true);             // warm pipeline
   assertEquals(keepLead({ ...base, stage: 1, deal_stage: 'Booked' }), true);   // live deal
+  assertEquals(keepLead({ ...base, stage: 2, status: 'Contacted' }), true);    // 0059: contacted by Status
+  assertEquals(keepLead({ ...base, stage: 3, note_tags: '[REPLIED]' }), true);  // 0059: tagged
+  assertEquals(keepLead({ ...base, stage: 3, note_tags: '[REPLIED] [LOST]' }), false);
+  assertEquals(keepLead({ ...base, stage: 3, status: 'Lost', note_tags: '[REPLIED]' }), false);
   // The Notion filter names the same properties.
-  const props = KEEP_FILTER.or.map((f) => f.property);
-  assertEquals(props, [LEAD_PROPS.dealStage, LEAD_PROPS.warm, LEAD_PROPS.stage]);
+  const props = [...new Set(KEEP_FILTER.or.map((f) => f.property))];
+  assertEquals(props, [LEAD_PROPS.dealStage, LEAD_PROPS.warm, LEAD_PROPS.stage, LEAD_PROPS.status, LEAD_PROPS.notes]);
 });

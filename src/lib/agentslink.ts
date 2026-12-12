@@ -21,3 +21,9 @@ export function takeAgents(): boolean {
   want = false;
   return w;
 }
+
+// Remote control (0052) "Tell all agents": open the Agents tab with the Tell everyone box focused.
+let tell = false;
+export function askTellEveryone(): void { tell = true; }
+/** Sales desk after drawing the Agents tab: was the Tell everyone box asked for? (read once) */
+export function takeTellEveryone(): boolean { const t = tell; tell = false; return t; }

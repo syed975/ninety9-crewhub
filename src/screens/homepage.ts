@@ -116,6 +116,8 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   // the first paint so Home stays fast). Crew and partner never load that code.
   const owner = me.role === 'owner';
   const cmd = owner ? h('div', { class: 'command-cc' }) : null;
+  // Zuhayr's remote control (0052), above Command; loaded after the first paint like Command.
+  const rc = owner ? h('div', { class: 'rc-host' }) : null;
   if (owner) root.classList.add('cc-home'); // wider page on laptops (command.css)
 
   let data = await savedHome(me.id);
@@ -133,7 +135,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     const shown = order.filter((k) => !hidden.has(k) && !skip.includes(k) && !(cmd && k === 'decisions'));
     const els = shown.map((k) => card(k, data!, ctx, act));
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
-    cards.replaceChildren(...(cmd ? [cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
+    cards.replaceChildren(...(cmd && rc ? [rc, cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
         quiet.length ? h('p', { class: 'meta muted' }, `${quiet.join(', ')}: nothing right now.`) : null,
         h('div', { class: 'row-line' },
@@ -159,6 +161,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   draw();
   if (!homeIsFresh(me.id)) void reload();
   if (cmd) requestAnimationFrame(() => window.setTimeout(() => { void import('./command/index').then((m) => m.mountCommand(ctx, cmd)); }, 0));
+  if (rc) requestAnimationFrame(() => window.setTimeout(() => { void import('./remote').then((m) => m.mountRemote(ctx, rc)); }, 0));
 
   // Live: changes on what Home shows ask for it again (RLS decides which events arrive).
   unsubscribe?.();
@@ -514,10 +517,15 @@ function daysCard(d: HomeData, ctx: Ctx, today: boolean): HTMLElement | null {
   if (!rows.length) return null;
   return list(...rows.map((x) => {
     const tag = x.status === 'tentative' ? 'Quoted' : x.crew.length ? x.crew.join(', ') : 'Needs crew';
-    return h('button', { type: 'button', class: 'hline tap', onclick: (() => openShoot(ctx, x.id, 'home')) as EventListener },
+    // Zuhayr: Assign ▾ beside the line (0052); the line itself still opens the shoot.
+    // Loaded after paint so Home's first download stays small (crew never load it).
+    const am = ctx.me.role === 'owner' ? h('span', { class: 'am-slot' }) : null;
+    if (am) void import('./assignmenu').then((m) => { const c = m.assignControl(ctx, { shoot: x.id, title: x.title, holder: x.crew.length ? x.crew.join(', ') : null }); if (c) am.replaceWith(c); });
+    const line = h('button', { type: 'button', class: 'hline tap', onclick: (() => openShoot(ctx, x.id, 'home')) as EventListener },
       h('span', { class: 'when' }, today ? x.start_time || 'All day' : dayShort(x.day, d.today).replace(/,.*$/, '')),
       h('span', { class: 'what' }, x.title, today && (x.place || x.client) ? h('span', { class: 'meta block' }, [x.place, x.client].filter(Boolean).join(' · ')) : null),
       h('span', { class: tag === 'Needs crew' ? 'chip late' : tag === 'Quoted' ? 'chip' : 'chip on' }, tag));
+    return am ? h('div', { class: 'am-row' }, line, am) : line;
   }));
 }
 

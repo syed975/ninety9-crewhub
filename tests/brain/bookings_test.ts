@@ -1,0 +1,46 @@
+// deno test: booking proposals read from the brain (0052, scripts/brain-bookings.mjs).
+import { deepStrictEqual as assertEquals } from 'node:assert/strict';
+import { dealsRows, findDate, findTime, handoffRow, messageRows } from '../../scripts/brain-bookings.mjs';
+
+const today = '2026-12-11';
+
+Deno.test('dates: explicit only, next one from today', () => {
+  assertEquals(findDate('Sat 12/12 7 PM', today), '2026-12-12');
+  assertEquals(findDate('Jan 4', today), '2027-01-04');
+  assertEquals(findDate('12/1', today), '2027-12-01');
+  assertEquals(findDate('2027-02-03', today), '2027-02-03');
+  assertEquals(findDate('2/30', today), null);
+  assertEquals(findDate('next Friday', today), null);
+  assertEquals(findTime('Sun 12/13 6–10 PM'), '6 PM');
+  assertEquals(findTime('4:15 pm'), '4:15 PM');
+});
+
+Deno.test('Deals.md: yes-stage rows with a date', () => {
+  const md = `| Client | Owner chat | Stage | Value | Date | Crew |
+|---|---|---|---|---|---|
+| Fixture Diana (birthday, Dallas) | Zuhayr | Booked | $200 | Sat 12/12 7 PM | ? |
+| Fixture Greg | Closer | Quoted (no reply) | $600 | Sun 12/13 6 PM | — |
+| Fixture Mo | Closer | Yes | $300 | — | — |`;
+  const rows = dealsRows(md, today);
+  assertEquals(rows.length, 1);
+  assertEquals([rows[0].client, rows[0].date, rows[0].time, rows[0].source], ['Fixture Diana', '2026-12-12', '7 PM', 'Deal Desk']);
+});
+
+Deno.test('handoffs: open deal updates with a yes and a date', () => {
+  const note = (stage: string, status = 'open') => `---\nto: Deal Desk\nfrom: Closer\nstatus: ${status}\ntype: deal-update\n---\n# Deal update\n\n- **Client:** Fixture Sam (wedding)\n- **Stage:** ${stage}\n- **Date / time / place asked for:** Jan 9, 5 PM, Frisco\n`;
+  assertEquals(handoffRow('a.md', note('Yes, asked to book'), today)?.date, '2027-01-09');
+  assertEquals(handoffRow('a.md', note('Yes, asked to book'), today)?.client, 'Fixture Sam');
+  assertEquals(handoffRow('a.md', note('Quoted'), today), null);
+  assertEquals(handoffRow('a.md', note('Yes', 'done'), today), null);
+  assertEquals(handoffRow('a.md', note('Quoted / Yes / asked to book / asked to pay / went quiet / Lost'), today), null);
+});
+
+Deno.test('messages file: Messages rows only, capped', () => {
+  const rows = messageRows({ rows: [
+    { source: 'Messages', who: 'Fixture Person', said: 'x'.repeat(900), date: '2027-01-20', time: '5 PM' },
+    { source: 'Messages', who: 'No date', said: 'hi' },
+    { source: 'Lead', who: 'Wrong', date: '2027-01-20' },
+  ] });
+  assertEquals(rows.length, 1);
+  assertEquals(rows[0].said.length, 300);
+});

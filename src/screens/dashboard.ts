@@ -57,7 +57,10 @@ export async function commandScreen(ctx: Ctx): Promise<HTMLElement> {
   const confirmed = shoots.filter((x) => x.status === 'scheduled');
   const noCrew = confirmed.filter((x) => x.day && x.day <= t3 && !crewOn(x).length);
 
-  const root = h('div', { class: 'command' },
+  // Zuhayr's remote control (0052) on top.
+  const rc = h('div', { class: 'rc-host' });
+  void import('./remote').then((m) => m.mountRemote(ctx, rc));
+  const root = h('div', { class: 'command' }, rc,
     needsYou([
       // Today: decisions from the brain (Office, 0025) not answered yet.
       { n: decisions, text: `${plural(decisions, 'decision')} waiting (Today)`, go: () => ctx.go('office', 'decisions') },

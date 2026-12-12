@@ -6,6 +6,7 @@
 // 0031 adds: Got it on the call time (crew; owner/partner see who has confirmed), a parking
 // note, and offline-safe "I'm here" and Got it (lib/outbox.ts). Decline asks once.
 import { openPicker } from './picker';
+import { assignControl } from './assignmenu';
 import { dot, h } from '../lib/dom';
 import { ask } from '../lib/ask';
 import { pending, QUEUED } from '../lib/outbox';
@@ -120,7 +121,9 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   if (fsec) root.append(fsec);
 
   // ---- crew on it
-  root.append(h('section', { class: 'section', id: 'sec-crew' }, h('h3', {}, 'Crew'),
+  // Zuhayr: Assign ▾ for every part of this shoot (0052): holder, seen, move or unassign.
+  root.append(h('section', { class: 'section', id: 'sec-crew' }, h('div', { class: 'row-line' }, h('h3', {}, 'Crew'),
+    assignControl(ctx, { shoot: p.id, title: p.title, holder: p.crew.length ? p.crew.map((c) => c.name.split(' ')[0]).join(', ') : null })),
     p.crew.length ? h('div', { class: 'list' }, ...p.crew.map((c) => crewRow(c, p))) : h('p', { class: 'empty' }, 'No one on it yet.')));
 
   // ---- open slots: crew grab, owner/partner offer to someone
@@ -264,8 +267,10 @@ function openRow(s: OpenSlot, p: ShootPage, _team: { id: string; name: string; r
   }
   const offers = p.offers.filter((o) => o.ticket_id === s.ticket_id && o.status === 'offered');
   // Who's free at that time, best fit first: one tap to assign (Zuhayr) or offer (picker.ts, 0044).
-  const find = h('button', { type: 'button', class: 'btn small', onclick: (() => void openPicker(ctx, { ticket_id: s.ticket_id, title: `${p.title} · ${label}`,
-    when: [p.day ? longDay(p.day) : null, p.start_time].filter(Boolean).join(' · ') })) as EventListener }, ctx.me.role === 'owner' ? 'Assign' : 'Offer');
+  // Zuhayr: Assign ▾ (0052). Huzaifa: Offer through the picker (who's free at that time, best fit first).
+  const find = assignControl(ctx, { ticket: s.ticket_id, title: `${p.title} · ${label}` })
+    ?? h('button', { type: 'button', class: 'btn small', onclick: (() => void openPicker(ctx, { ticket_id: s.ticket_id, title: `${p.title} · ${label}`,
+      when: [p.day ? longDay(p.day) : null, p.start_time].filter(Boolean).join(' · ') })) as EventListener }, 'Offer');
   return h('div', { class: 'job' }, h('b', {}, label),
     offers.length ? h('div', { class: 'list mt8' }, ...offers.map((o) => h('div', { class: 'row-line' },
       h('span', { class: 'meta' }, `Offered to ${o.name}, waiting`),

@@ -79,6 +79,15 @@ export async function finalizeLead(f: FinalizeIn): Promise<{ id?: string; error?
   return error ? { error: why(error.message) } : { id: data as string };
 }
 
+/** Finalize from a booking proposal (0052): `lead` is the proposal id here. */
+export async function finalizeFromProposal(f: FinalizeIn): Promise<{ id?: string; error?: string }> {
+  const { data, error } = await supabase.rpc('booking_proposal_finalize', {
+    proposal: f.lead, day: f.day, start_time: f.start_time, hours: f.hours, place: f.place, service: f.service,
+    crew: f.crew, price: f.price, deposit: f.deposit, note: f.note,
+  });
+  return error ? { error: /NOT_FOUND/.test(error.message) ? 'That one was already handled. Pull down to refresh.' : why(error.message) } : { id: data as string };
+}
+
 export async function retryFinalize(id: string): Promise<string | null> {
   const { error } = await supabase.rpc('cc_sales_finalize_retry', { id });
   return error ? why(error.message) : null;

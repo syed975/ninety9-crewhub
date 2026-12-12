@@ -302,3 +302,27 @@ Slate has 12 looks: 4 styles (Slate, Glass, Grid, Call Sheet) x 3 palettes each,
 ## Home: Now, Next, Needs you
 
 Home (`src/screens/homepage.ts` + `homeframe.ts`) opens first. Same frame for every role: glance header (date, Synced / Offline · saved, greeting, avatar), one hero card, three shortcuts, **Needs you** (max 3 rows by urgency, "See all (n)"), a context block (week strip for crew and owner, edit queue for the partner) and a smart button pinned above the tab bar. Crew's smart button follows the day: Call sheet → Directions (2h before call) → Check in (15 min before) → Upload footage (after wrap) → Log hours, else the top Needs you item or Grab a job. Every other Home card draws under the frame and keeps Edit home layout. Data: `home_dashboard()` (0030) and `home_frame()` (0033: 7-day strip, owner-only booked $, my next shoot's shot count / upload / hours state, empty availability, edit queue and next delivery for owner/partner).
+
+## Remote control, Add to schedule?, Assign ▾ (0052)
+
+**Remote** (Zuhayr only, top of Home and Command): Sync Notion now, Scan for bookings, Make MEGA
+folders now, Sync brain now, Send my brief now, Run Autopilot now, Remind unconfirmed crew, Nudge
+availability, Fill open jobs (Who's free, unfilled shoots), Tell all agents (Sales desk → Tell
+everyone), Health check (secrets and the sync status list). Each button shows its last run and
+result and is off while it runs. `remote_run(action)` (owner only) records a `remote_runs` row and
+refuses the same action within 2 minutes. Scan, Remind and Nudge run in SQL at once; the rest run
+in the `remote` Edge Function (pg_net with the cron secret), which reports back with
+`remote_done()`. MEGA and brain need `GH_DISPATCH_TOKEN` to start at once; without it the button
+says when they will run. Only Remind and Nudge (they message crew) ask first, listing who.
+
+**Add to schedule?** (Home → Needs you): `booking_proposals`, owner only. Lead yeses with a Deal
+date and no Shoot, Booking intake requests not booked, Deal Desk lines with a date
+(Closer/Deals.md, open Deal update handoffs) and the outside scanner's messages
+(`.tools/state/booking-proposals.json`, format in `scripts/README.md`). Scanned hourly by the sync
+and by the button. Add to schedule opens Finalize filled in (a proposal with no lead makes the
+Shoot with no lead); Not a shoot and Already booked have Undo. Nothing makes a shoot by itself.
+
+**Assign ▾** (Zuhayr): on every ticket or shoot row (Jobs, All tickets, Schedule, shoot page,
+Who's free, Home, Sales desk Finalized). Opens the F27 picker under the row: parts, holder and
+seen, best fit first; one tap assigns or moves (`owner_assign`), a clash asks once, Unassign has
+Undo (`owner_unassign`). Huzaifa keeps Offer.

@@ -32,6 +32,7 @@ import { logHours } from '../lib/data';
 import { confirmCall } from '../lib/shoots';
 import { megaAppHint, megaNote } from './megastep';
 import { askRows } from './onboardasks';
+import { proposalRows } from './proposals';
 import '../styles/crewflow.css';
 import '../styles/megastep.css';
 import { crewBriefNeeds, dayOfBrief, ownerBriefNeeds } from './briefhome';
@@ -330,7 +331,7 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   return out;
 }
 
-function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = []): HTMLElement {
+function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = [], book: NeedRow[] = []): HTMLElement {
   rows.sort((a, b) => a.rank - b.rank);
   const row = (r: NeedRow) => h('div', { class: 'nrow' + (r.wide ? ' wide' : '') },
     h('span', { class: `chip ${r.chip[1]} nrow-chip` }, r.chip[0]),
@@ -345,11 +346,16 @@ function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = []): HTMLElement {
   const group = onboarding.length ? h('div', { class: 'ngroup', id: 'sec-onboarding-asks' },
     h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Onboarding'), h('span', { class: 'chip in' }, String(onboarding.length)), h('span', { class: 'sp' }), fold(olist, onboarding, 4)),
     olist) : null;
-  const total = rows.length + onboarding.length;
+  // Booking proposals (0052): "Add to schedule?", their own group, soonest first.
+  const blist = h('div', { class: 'nlist' }, ...book.slice(0, 3).map(row));
+  const bgroup = book.length ? h('div', { class: 'ngroup', id: 'sec-addschedule' },
+    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Add to schedule?'), h('span', { class: 'chip in' }, String(book.length)), h('span', { class: 'sp' }), fold(blist, book, 3)),
+    blist) : null;
+  const total = rows.length + onboarding.length + book.length;
   return h('section', { class: 'nblock', id: 'sec-needsyou' },
     h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'Needs you'), total ? h('span', { class: 'chip dg' }, String(total)) : null, h('span', { class: 'sp' }), fold(list, rows, 3)),
-    rows.length ? list : onboarding.length ? null : h('p', { class: 'ncaught muted' }, 'You\'re all caught up.'),
-    group);
+    rows.length ? list : onboarding.length || book.length ? null : h('p', { class: 'ncaught muted' }, 'You\'re all caught up.'),
+    bgroup, group);
 }
 
 // ---------------------------------------------------------------- 5. context block
@@ -470,7 +476,9 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
   const rows = role === 'owner' ? ownerNeeds(d, ctx) : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
   // Zuhayr: every onboarding step that needs him, as one group (0049).
   const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
-  const needs = needsBlock(rows, ob);
+  const bk: NeedRow[] = role === 'owner' ? proposalRows(d.proposals ?? [], ctx, later, d.today, () => void fetchHome(ctx.me.id).then(() => ctx.refresh()))
+    .map((r, i) => ({ ...r, rank: i, wide: true })) : [];
+  const needs = needsBlock(rows, ob, bk);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
   const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));
   return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, needs, context, smartButton(smart));

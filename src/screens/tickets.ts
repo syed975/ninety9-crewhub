@@ -25,7 +25,7 @@ export function when(t: Pick<Ticket, 'day' | 'due' | 'start_time' | 'end_time'>)
   return (t.day ? '' : 'Due ') + nice + time;
 }
 
-interface Job { parts: Ticket[]; lead: Ticket; client: string; title: string; sortKey: string }
+export interface Job { parts: Ticket[]; lead: Ticket; client: string; title: string; sortKey: string }
 
 export const NO_CLIENT = 'No client';
 const PRIVATE_GROUP = 'Private clients';
@@ -66,7 +66,9 @@ export function jobs(list: Ticket[], lead = true): Job[] {
 // plain reason and no Grab button (the server refuses it anyway, 0032).
 // Past and undated jobs are left out (is_current, 0016); Zuhayr sees those on Command.
 // mine: my held tickets, for the clash check. openShoot (optional): tapping a job opens its shoot page.
-export function openTicketsView(all: Ticket[], onDone: (msg: string) => void, openShoot?: (shootId: string) => void, lead = false, mine: Ticket[] = []): HTMLElement {
+// extra (optional): one more control under each card (Zuhayr's Assign ▾, 0052).
+export function openTicketsView(all: Ticket[], onDone: (msg: string) => void, openShoot?: (shootId: string) => void, lead = false, mine: Ticket[] = [],
+  extra?: (j: Job) => HTMLElement | null): HTMLElement {
   const open = all.filter(isOpenNow);
   const wrap = h('div', { class: 'list' });
   if (!open.length) {
@@ -77,7 +79,10 @@ export function openTicketsView(all: Ticket[], onDone: (msg: string) => void, op
   for (const j of jobs(open, lead).sort((a, b) => a.sortKey.localeCompare(b.sortKey) || byClient(a, b))) {
     const head = j.lead.day ? dayLong(j.lead.day) : j.lead.due ? 'Due ' + dayLong(j.lead.due) : 'No date yet';
     if (head !== last) { wrap.append(h('h3', {}, head)); last = head; }
-    wrap.append(jobCard(j, onDone, openShoot, clashFor(j, mine)));
+    const card = jobCard(j, onDone, openShoot, clashFor(j, mine));
+    const x = extra?.(j);
+    if (x) card.append(x);
+    wrap.append(card);
   }
   return wrap;
 }

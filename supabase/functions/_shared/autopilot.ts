@@ -91,10 +91,10 @@ async function paidToNotion(): Promise<string> {
   return r;
 }
 
-async function recurringShoots(now: Date): Promise<string> {
+async function recurringShoots(now: Date, force = false): Promise<string> {
   if (!isLive()) return 'staging: skipped';
   const c = central(now);
-  if (!inWindow(c.min, WINDOWS.recurring)) return 'waiting';
+  if (!force && !inWindow(c.min, WINDOWS.recurring)) return 'waiting';
   const db = admin();
   const { data, error } = await db.rpc('recurring_plan', { from_day: c.day, days: 42 });
   if (error) throw error;
@@ -145,6 +145,42 @@ async function ownerBrief(now: Date): Promise<string> {
     await unclaim(key);
     throw e;
   }
+}
+
+// ---------------------------------------------------------------- remote control (0052)
+
+/** "Run Autopilot now": deal clock, Got it → Notion and recurring shoots, at any hour. Jobs
+ *  Zuhayr switched off stay off. */
+export async function autopilotNow(now = new Date()): Promise<string> {
+  const on = await jobsOn();
+  const out: string[] = [];
+  const each = async (key: string, label: string, fn: () => Promise<string>) => {
+    if (!on[key]) { out.push(`${label}: off`); return; }
+    try { out.push(`${label}: ${await fn()}`); }
+    catch (e) { out.push(`${label}: error ${(e as Error).message}`); }
+  };
+  await each('deal_clock', 'Deal clock', () => dealClock());
+  await each('paid_to_notion', 'Got it → Notion', () => paidToNotion());
+  await each('recurring_shoots', 'Recurring shoots', () => recurringShoots(now, true));
+  return out.join(' · ');
+}
+
+/** "Send my brief now": the 7:30 AM brief, built now, to Zuhayr only. Doesn't use up the
+ *  daily one. */
+export async function briefNow(now = new Date()): Promise<string> {
+  const { data, error } = await admin().rpc('ap_brief');
+  if (error) throw error;
+  const b = data as Brief;
+  const me = await owner();
+  if (!me) throw new Error('no owner');
+  const n = briefNote(b);
+  await notify(me.id, 'brief', n.title, n.body, '?tab=autopilot', `brief:now:${now.toISOString().slice(0, 16)}`);
+  let slack = '';
+  if (isLive() && me.slack_id && Deno.env.get('SLACK_BOT_TOKEN')) {
+    const r = await dm(me.slack_id, ['Slate brief', ...briefLines(b, false)].join('\n'));
+    slack = r?.ok ? ' and Slack' : ` (Slack: ${r?.error ?? 'failed'})`;
+  }
+  return `Sent to your Inbox${slack}.`;
 }
 
 async function opsDigest(now: Date): Promise<string> {

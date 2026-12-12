@@ -37,5 +37,13 @@ export function stageShows(page: NotionPage, from: number | null): boolean {
 
 /** The properties for a Stage write: only when Leads has a number Stage. */
 export function stageProps(schema: Schema, to: number): Record<string, unknown> {
-  return schema[STAGE]?.type === 'number' && Number.isInteger(to) && to >= 0 && to <= 12 ? { [STAGE]: { number: to } } : {};
+  if (!(schema[STAGE]?.type === 'number' && Number.isInteger(to) && to >= 0 && to <= 12)) return {};
+  const props: Record<string, unknown> = { [STAGE]: { number: to } };
+  // Zuhayr 12/12: Slate also keeps the Warm box, so the Lead stage keeper task can retire.
+  // Stage 6+ (replied or better) is warm; Lost (0) is not; 1-5 leave Warm as it is.
+  if (schema['Warm']?.type === 'checkbox') {
+    if (to >= 6) props['Warm'] = { checkbox: true };
+    else if (to === 0) props['Warm'] = { checkbox: false };
+  }
+  return props;
 }

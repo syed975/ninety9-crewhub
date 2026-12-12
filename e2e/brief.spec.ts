@@ -40,6 +40,7 @@ const shootPage = async (page: Page, id: string, job: string) => {
 test('brief: owner edits it; crew on the shoot get What to do with the contact and "Brief updated"; others never see the contact', async ({ as, phone }) => {
   const job = `E2E brief ${tag()}`;
   const { id } = await briefShoot(job);
+  const pages: Page[] = [];
   try {
     // Owner: the shoot page's Brief → When and where → contact → Save brief.
     const owner = await as('owner');
@@ -59,6 +60,7 @@ test('brief: owner edits it; crew on the shoot get What to do with the contact a
 
     // Crew one (holds the shoot part): Jobs → To shoot card says Brief updated; What to do has the contact.
     const crew = await as('crew1');
+    pages.push(crew);
     await expect(title(crew)).toHaveText('Home');
     await goTab(crew, 'Jobs', phone);
     const card = crew.locator('#sec-shoot .job').filter({ hasText: job }).first();
@@ -80,8 +82,13 @@ test('brief: owner edits it; crew on the shoot get What to do with the contact a
 
     // Crew two (not on it, its edit part is open to grab): no contact anywhere.
     const other = await as('crew2');
+    pages.push(other);
     await expect(title(other)).toHaveText('Home');
+    // Crew two can't see crew one's shoot part, so the open edit part is an edit job for them:
+    // Jobs → To edit → Open to grab.
     await goTab(other, 'Jobs', phone);
+    await other.getByRole('tablist', { name: 'Jobs' }).getByRole('tab', { name: /^To edit/ }).click();
+    await ready(other);
     const openText = await pageText(other);
     expect(openText, 'open jobs show the job').toContain(job.toLowerCase());
     expect(openText, 'contact name in open jobs').not.toContain(NAME.toLowerCase());
@@ -102,6 +109,9 @@ test('brief: owner edits it; crew on the shoot get What to do with the contact a
     expect(api.brief).not.toContain(NAME);
     expect(api.rows, 'crew two reading job_brief_contacts').toBe(0);
   } finally {
+    // Close crew pages first: deleting the shoot makes an open What to do redraw and call
+    // brief_seen on a brief that is no longer theirs (a 400 that isn't part of this test).
+    for (const p of pages) await p.context().close();
     await dropShoot(id);
   }
 });

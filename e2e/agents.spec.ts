@@ -85,7 +85,8 @@ test('Autopilot is owner only: the screen, the link and the API', async ({ as })
   await owner.goto('/#/autopilot');
   await expect(title(owner)).toHaveText('Autopilot');
   await ready(owner);
-  await expect(owner.getByRole('heading', { name: 'Autopilot', level: 2 })).toBeVisible();
+  await expect(owner.getByRole('heading', { name: 'Jobs', level: 3 })).toBeVisible(); // the screen loaded (title is the h1)
+  await expect(owner.getByRole('switch', { name: /^Deal clock: (on|off)$/ })).toBeVisible();
   await expect(owner.locator('#main')).not.toContainText('Autopilot is for Zuhayr.');
 
   for (const who of ['crew1', 'partner'] as const) {

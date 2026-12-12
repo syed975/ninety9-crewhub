@@ -8,6 +8,7 @@
 import { supabase } from './supabase';
 import { peek, remember } from './offline';
 import { listTasks, type Task } from './tasks';
+import { crewFlow, type CrewFlow } from './crewflow';
 
 export interface Layout { order: string[]; hidden: string[]; at?: string }
 
@@ -65,6 +66,9 @@ export interface HomeData {
   tasks?: Task[];
   /** My ticket parts marked Done uploading (0036), newest first: moves the smart button on. */
   uploads?: string[];
+  /** Crew flow (0044): parts to say Got it to, shoots to upload, the day-of details. Missing
+   *  on an old saved copy or when that call failed. */
+  flow?: CrewFlow | null;
 }
 
 /** home_frame() (0033). booked $ comes for the owner only; crew never get queue or delivery. */
@@ -95,16 +99,16 @@ export const homeIsFresh = (personId: string, ms = 5000) => !!mem && mem.pid ===
 /** Pull to refresh: the next Home draw asks the server even if the copy is a second old. */
 export function expireHome(): void { if (mem) mem.got = 0; }
 
-/** Ask the server (four calls side by side: the cards, the frame, the MEGA folder links and the
- *  tasks). Returns null when offline or the cards failed; the saved copy stays. A failed frame
+/** Ask the server (calls side by side: the cards, the frame, the MEGA folder links, the
+ *  tasks, my uploads and crew_flow()). Returns null when offline or the cards failed; the saved copy stays. A failed frame
  *  or tasks call only leaves that part empty. */
 export async function fetchHome(personId: string): Promise<HomeData | null> {
-  const [main, fr, fo, tk, up] = await Promise.all([supabase.rpc('home_dashboard'), supabase.rpc('home_frame'), supabase.rpc('my_footage_folders'), listTasks(),
-    supabase.from('tickets').select('id').eq('person_id', personId).not('uploaded_at', 'is', null).order('uploaded_at', { ascending: false }).limit(20)]);
+  const [main, fr, fo, tk, up, fl] = await Promise.all([supabase.rpc('home_dashboard'), supabase.rpc('home_frame'), supabase.rpc('my_footage_folders'), listTasks(),
+    supabase.from('tickets').select('id').eq('person_id', personId).not('uploaded_at', 'is', null).order('uploaded_at', { ascending: false }).limit(20), crewFlow()]);
   const { data, error } = main;
   if (error || !data) return null;
   const d = { ...(data as HomeData), frame: fr.error ? null : (fr.data as HFrame | null), folders: fo.error ? {} : ((fo.data as Record<string, string>) ?? {}), tasks: tk ?? [],
-    uploads: up.error ? [] : (up.data ?? []).map((r) => r.id as string) };
+    uploads: up.error ? [] : (up.data ?? []).map((r) => r.id as string), flow: fl };
   mem = { pid: personId, data: d, got: Date.now() };
   await remember(key(personId), d, null);
   return d;

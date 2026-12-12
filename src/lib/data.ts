@@ -17,6 +17,8 @@ export interface Ticket {
   is_current?: boolean;
   /** 0036: when the holder tapped Done uploading. */
   uploaded_at?: string | null;
+  /** 0044: Zuhayr assigned it (who, when) and when the holder tapped Got it. */
+  assigned_by?: string | null; assigned_at?: string | null; seen_at?: string | null;
 }
 export interface Edit {
   id: string; ticket_id: string | null; project: string; client_name: string | null;
@@ -151,13 +153,6 @@ export async function myAvailability(personId: string, from: string): Promise<Re
   const out: Record<string, Record<string, string>> = {};
   for (const r of data ?? []) out[r.day as string] = (r.slots as Record<string, string>) ?? {};
   return remember(`avail:${personId}:${from}`, error ? null : out, {});
-}
-
-export async function saveAvailability(personId: string, days: Record<string, Record<string, string>>): Promise<string | null> {
-  const rows = Object.entries(days).map(([day, slots]) => ({ person_id: personId, day, slots }));
-  if (!rows.length) return null;
-  const { error } = await supabase.from('availability').upsert(rows);
-  return fail(error);
 }
 
 // ---------------------------------------------------------------- hours and pay

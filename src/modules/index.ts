@@ -90,6 +90,8 @@ export const MODULES: Record<string, ModuleDef> = {
   clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
   // Sales desk (0039): Zuhayr runs the sales and research agents (Warming, Finalize, Agents, Log).
   salesdesk: { label: 'Sales desk', roles: ['owner'], sort: 9, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/salesdesk')).salesDeskScreen(c) },
+  // Who's free (0044): the team's week of Availability and the open jobs to fill. Leads only.
+  free:     { label: "Who's free", roles: LEADS, sort: 31, group: 'Crew', load: async (c) => (await import('../screens/whosfree')).whosFreeScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

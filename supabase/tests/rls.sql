@@ -5896,6 +5896,19 @@ begin
   perform pg_temp.rls_expect($q$select public.pipeline_deal('x', null)$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.pipeline_stuck()$q$, 'permission denied');
 end $$;
+
+-- 60. Scanner rows: CONFIRMED / REQUEST read from the start of "said" (0060).
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if public.bp_confidence('{"said":"CONFIRMED: see you Sat at 5"}') is distinct from 'CONFIRMED' then raise exception 'FAIL: said CONFIRMED not read'; end if;
+  if public.bp_confidence('{"said":" request: can you do the 20th?"}') is distinct from 'REQUEST' then raise exception 'FAIL: said REQUEST not read'; end if;
+  if public.bp_confidence('{"said":"maybe next week"}') is not null then raise exception 'FAIL: said with no tag read as something'; end if;
+  if public.bp_confidence('{"confidence":"REQUEST","said":"CONFIRMED: x"}') is distinct from 'REQUEST' then raise exception 'FAIL: confidence field should win'; end if;
+end $$;
+
 reset role;
 
 select 'RLS OK' as result;

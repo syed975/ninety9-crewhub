@@ -19,6 +19,7 @@ export const DS = {
 export type NotionPage = {
   id: string;
   last_edited_time: string;
+  created_time?: string;
   archived?: boolean;
   in_trash?: boolean;
   url?: string;

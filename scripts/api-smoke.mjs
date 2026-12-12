@@ -97,6 +97,11 @@ const READ_ONLY_RPCS = {
   pipeline_board: { filter: '{}' },
   pipeline_deal: { lead: 'smoke' },
   pipeline_stuck: {},
+  // 0059 research, channels, agent queue, stage from tags: owner (research: + partner); null without a signed-in person
+  research_stats: { days: 30 },
+  channel_rows: {},
+  agent_queues: {},
+  stage_tags_page: {},
 };
 
 // ---------- scanner ----------

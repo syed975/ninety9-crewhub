@@ -3,7 +3,7 @@
 // list. A tick moves the task to Done at once with Undo for 5 s; cc_task_done goes out after.
 // Claude's board falls back to open handoffs until the Chief of Staff writes a board (0034).
 import { h } from '../../lib/dom';
-import { ccTaskDone } from '../../lib/command';
+import { ccTaskDone, srcTip } from '../../lib/command';
 import type { CcClaudeTask, CcMyTask } from '../../lib/command-types';
 import { undoable } from '../../lib/undo';
 import { day, plusDays } from '../../lib/when';
@@ -61,7 +61,7 @@ function mine(env: Env, rows: CcMyTask[]): HTMLElement {
     done.length ? h('details', { class: 'fold' }, h('summary', {}, `Done · ${done.length}`), h('ul', { class: 'cc-tasks' }, ...done.map((t) => taskRow(env, t)))) : null);
 }
 
-function claude(rows: CcClaudeTask[]): HTMLElement {
+function claude(rows: CcClaudeTask[], tip?: string): HTMLElement {
   // The fallback (open handoffs due) comes as plain to-dos: nothing being worked on or done.
   const handoffs = rows.length > 0 && rows.every((x) => x.status === 'todo');
   const by = (st: CcClaudeTask['status']) => {
@@ -74,12 +74,12 @@ function claude(rows: CcClaudeTask[]): HTMLElement {
   };
   const out = handoffs ? groups([{ name: 'From open handoffs', items: by('todo') }])
     : groups([{ name: 'Working on', items: by('doing') }, { name: 'Up next', items: by('todo') }, { name: 'Done', items: by('done') }]);
-  return h('div', { class: 'cc-card' }, h('p', { class: 'cc-l' }, "Claude's board"), ...(out.length ? out : [none('Nothing on the board.')]));
+  return h('div', { class: 'cc-card', title: tip }, h('p', { class: 'cc-l' }, "Claude's board"), ...(out.length ? out : [none('Nothing on the board.')]));
 }
 
 export function tasks(d: CC, env: Env): HTMLElement {
   if (!env.ready) return section('tasks', 'Tasks', null, skel());
   if (!d.tasks) return section('tasks', 'Tasks', null, waiting());
   const n = d.tasks.mine.filter((t) => !isDone(t)).length;
-  return section('tasks', 'Tasks', n ? String(n) : null, h('div', { class: 'cc-two' }, mine(env, d.tasks.mine), claude(d.tasks.claude)));
+  return section('tasks', 'Tasks', n ? String(n) : null, h('div', { class: 'cc-two' }, mine(env, d.tasks.mine), claude(d.tasks.claude, srcTip(d.src?.board, "Claude's board"))));
 }

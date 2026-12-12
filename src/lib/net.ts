@@ -11,12 +11,12 @@ const RETRY_WAIT_MS = 600;
 
 // RPCs that only read. A network error on one of these is safe to send again.
 const READ_RPC = new Set([
-  'assign_picker', 'autopilot_page', 'board_receipts', 'command_center', 'copy_last_brief', 'crew_flow', 'crew_workload',
+  'agent_queues', 'assign_picker', 'autopilot_page', 'board_receipts', 'channel_rows', 'command_center', 'copy_last_brief', 'crew_flow', 'crew_workload',
   'current_person', 'edit_board', 'edit_folders', 'gear_desk', 'gear_shoots', 'home_briefs', 'home_dashboard', 'home_frame',
   'hub_counts', 'job_brief', 'lead_notes', 'mega_last_run_at', 'mega_me', 'mega_queue', 'my_claim',
   'my_footage_folders', 'my_offers', 'my_pay_statements', 'my_pay_summary', 'my_week', 'onboarding_asks', 'onboarding_progress',
-  'pay_period_preview', 'payroll_ready_count', 'retainer_mix', 'sales_desk', 'schedule_lanes', 'schedule_shoots', 'search_all',
-  'shoot_extras', 'shoot_folder', 'shoot_page', 'task_folders', 'team_board', 'team_cards', 'team_list', 'team_look',
+  'pay_period_preview', 'payroll_ready_count', 'research_stats', 'retainer_mix', 'sales_desk', 'schedule_lanes', 'schedule_shoots', 'search_all',
+  'shoot_extras', 'shoot_folder', 'shoot_page', 'stage_tags_page', 'task_folders', 'team_board', 'team_cards', 'team_list', 'team_look',
   'team_person_shoots', 'team_schedule', 'team_week', 'ticket_briefs', 'ticket_links', 'unclaimed_names', 'who_is_free',
 ]);
 

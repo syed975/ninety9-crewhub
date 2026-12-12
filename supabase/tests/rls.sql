@@ -5925,5 +5925,184 @@ end $$;
 
 reset role;
 
+
+-- 59. Last rules (0059): S6 Stage from tags (tag → Stage, never lower, job off by default, once
+-- per lead + from + to, the mirror check), S8 Command channels from Slate, Research numbers and
+-- each agent's queue. Owner sees all; the partner gets Research without money; crew and anon
+-- nothing; the queue export is server only. Test rows by fixed id only.
+insert into public.sales_agents (id, name, kind, owner_chat_match, sort)
+values ('00000000-0000-0000-0000-00000059a6e1', 'Rls59 Agent', 'sales', '{rls59chat}', 1)
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, stage, status, owner_chat, industry, notes, edited_at, next_follow_up) values
+  ('59000000-0000-0000-0000-00000000000a', 'Rls59 Alpha', 4, 'Contacted', 'rls59chat', 'Rls59 Niche', 'sent intro [replied] said maybe [Interested]', now(), public.central_today() - 1),
+  ('59000000-0000-0000-0000-00000000000b', 'Rls59 Bravo', 7, 'Contacted', null, null, 'call notes [REPLIED]', now() - interval '2 days', null),
+  ('59000000-0000-0000-0000-00000000000c', 'Rls59 Charlie', 9, 'Meeting booked', null, null, '[CALL BOOKED] then missed it [call  owed]', now() - interval '2 days', null),
+  ('59000000-0000-0000-0000-00000000000d', 'Rls59 Delta', 5, 'Contacted', null, null, 'FOLLOW-UP sent, nothing yet', now() - interval '2 days', null),
+  ('59000000-0000-0000-0000-00000000000e', 'Rls59 Echo', 6, 'Contacted', null, null, '[REPLIED] then [LOST] not now', now() - interval '2 days', null);
+insert into public.leads_mirror (notion_id, business, stage, status, deal_stage, source, industry, job_value, lead_cost, edited_at)
+values ('59000000-0000-0000-0000-00000000000f', 'Rls59 Foxtrot', 11, 'Contacted', 'Booked', 'Rls59 Src', 'Rls59 Niche', 900, 25, now());
+insert into public.agent_reports (agent_id, kind, title, src_key, data, notion_id)
+values ('00000000-0000-0000-0000-00000059a6e1', 'lead', 'Rls59 Alpha logged', 'rls59-alpha', '{"niche":"Rls59 Niche","source":"Cold email or DM"}', '5900000000000000000000000000000a')
+on conflict do nothing;
+insert into public.agent_reports (agent_id, kind, title, src_key, data)
+select '00000000-0000-0000-0000-00000059a6e1', 'lead', 'Rls59 Dead ' || i, 'rls59-dead-' || i, '{"niche":"Rls59 Dead","source":"Rls59 Src"}'
+  from generate_series(1, 30) i
+on conflict do nothing;
+insert into public.agent_commands (id, agent_id, kind, body)
+values ('00000000-0000-0000-0000-0000000059c1', '00000000-0000-0000-0000-00000059a6e1', 'command', 'Rls59 do the thing')
+on conflict (id) do nothing;
+insert into public.sync_state (source, last_synced) values ('notion_leads', now())
+on conflict (source) do update set last_synced = coalesce(public.sync_state.last_synced, now());
+update public.autopilot_jobs set enabled = true where key = 'followup_list';
+
+do $$
+declare
+  n int;
+begin
+  -- Tags: the last one by position wins, any case, extra spaces ok.
+  if public.lead_last_tag('x [replied] y [Call  Owed] z') <> 'CALL OWED' or public.lead_last_tag('[CALL OWED] then [replied]') <> 'REPLIED'
+     or public.lead_last_tag('[no reply]') <> 'NO REPLY' or public.lead_last_tag('no tag [maybe] REPLIED') is not null
+     or public.lead_last_tag(null) is not null then raise exception 'FAIL: lead_last_tag'; end if;
+  -- Tag + Status + Deal stage + contacted → Stage.
+  if public.lead_stage_calc('Contacted', null, 'REPLIED', '', true) <> 6 or public.lead_stage_calc('Contacted', null, 'LOST', '', true) <> 0
+     or public.lead_stage_calc('Won', null, 'LOST', '', true) <> 12 or public.lead_stage_calc('Contacted', null, 'NO REPLY', 'FOLLOW-UP 12/1', true) <> 5
+     or public.lead_stage_calc('Proposal sent', null, 'REPLIED', '', true) <> 10 or public.lead_stage_calc('Contacted', 'Quoted', 'INTERESTED', '', true) <> 10
+     or public.lead_stage_calc(null, null, 'AGREED', '', false) <> 11 or public.lead_stage_calc('New', null, null, '', false) <> 1
+     or public.lead_stage_calc('Meeting booked', null, 'CALL OWED', '', true) <> 8 or public.lead_stage_calc('Meeting booked', null, 'REPLIED', '', true) <> 9 then
+    raise exception 'FAIL: lead_stage_calc'; end if;
+  -- Never lower, except to 0 or 9 → 8.
+  if public.lead_stage_next(7, 6) is not null or public.lead_stage_next(6, 7) <> 7 or public.lead_stage_next(9, 8) <> 8
+     or public.lead_stage_next(5, 0) <> 0 or public.lead_stage_next(null, 4) <> 4 or public.lead_stage_next(8, 8) is not null then
+    raise exception 'FAIL: lead_stage_next'; end if;
+  -- Due now: Alpha 4 → 7, Charlie 9 → 8, Echo 6 → 0. Bravo (would go down), Delta (no tag) never.
+  if (select count(*) from public.lead_stage_due() where lead_id like '59000000-%') <> 3
+     or not exists (select 1 from public.lead_stage_due() where lead_id = '59000000-0000-0000-0000-00000000000a' and calc = 7)
+     or not exists (select 1 from public.lead_stage_due() where lead_id = '59000000-0000-0000-0000-00000000000c' and calc = 8)
+     or not exists (select 1 from public.lead_stage_due() where lead_id = '59000000-0000-0000-0000-00000000000e' and calc = 0) then
+    raise exception 'FAIL: lead_stage_due'; end if;
+  -- Off by default: the column default, and nothing queued while off.
+  if (select column_default from information_schema.columns where table_schema = 'public' and table_name = 'autopilot_switches' and column_name = 'enabled') <> 'false'
+    then raise exception 'FAIL: stage_from_tags should default off'; end if;
+  update public.autopilot_switches set enabled = false where key = 'stage_from_tags';
+  if public.stage_tags_queue() is not null or exists (select 1 from public.stage_writes where lead_id like '59000000-%') then
+    raise exception 'FAIL: queued while off'; end if;
+  update public.autopilot_switches set enabled = true where key = 'stage_from_tags';
+  perform public.stage_tags_queue();
+  perform public.stage_tags_queue();
+  if (select count(*) from public.stage_writes where lead_id like '59000000-%') <> 3 then raise exception 'FAIL: stage writes not once each'; end if;
+  -- Changed in Notion since: set aside, never written.
+  update public.leads_mirror set stage = 5 where notion_id = '59000000-0000-0000-0000-00000000000e';
+  perform * from public.stage_writes_to_write();
+  if (select skipped from public.stage_writes where lead_id = '59000000-0000-0000-0000-00000000000e') <> 'Changed in Notion' then
+    raise exception 'FAIL: changed stage not skipped'; end if;
+  perform public.stage_write_done((select id from public.stage_writes where lead_id = '59000000-0000-0000-0000-00000000000a'));
+  if (select stage from public.leads_mirror where notion_id = '59000000-0000-0000-0000-00000000000a') <> 7 then raise exception 'FAIL: mirror not updated'; end if;
+  perform public.stage_write_done((select id from public.stage_writes where lead_id = '59000000-0000-0000-0000-00000000000c'), 'Notion 500');
+  if (select notion_tries from public.stage_writes where lead_id = '59000000-0000-0000-0000-00000000000c') <> 1 then raise exception 'FAIL: error not counted'; end if;
+  -- Server-only functions.
+  if has_function_privilege('authenticated', 'public.stage_tags_queue()', 'execute')
+     or has_function_privilege('authenticated', 'public.stage_write_done(uuid, text, text)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_queues_export()', 'execute')
+     or has_function_privilege('authenticated', 'public.agq_build()', 'execute')
+     or has_function_privilege('authenticated', 'public.ap2_ran(text, text)', 'execute')
+     or has_function_privilege('anon', 'public.research_stats(int)', 'execute')
+     or has_function_privilege('anon', 'public.channel_rows()', 'execute') then
+    raise exception 'FAIL: the app can run a server-only 0059 function'; end if;
+  if public.agent_queues_export() -> 'Rls59 Agent' is null then raise exception 'FAIL: export misses the agent'; end if;
+  if not exists (select 1 from public.modules where key = 'research' and 'partner' = any (roles) and not ('crew' = any (roles))) then
+    raise exception 'FAIL: research module row'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  c jsonb;
+begin
+  if (select count(*) from public.stage_writes where lead_id like '59000000-%') <> 3 then raise exception 'FAIL: owner cannot read stage writes'; end if;
+  j := public.stage_tags_page();
+  if j is null or not (j ->> 'on')::boolean or jsonb_typeof(j -> 'writes') <> 'array' then raise exception 'FAIL: stage tags page %', j; end if;
+  perform public.cc_switch_set('stage_from_tags', false);
+  if public.ap2_on('stage_from_tags') then raise exception 'FAIL: switch off'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_switch_set('nope_nope', true)$q$, 'NOT_FOUND');
+  -- Channels: Foxtrot came in today from Rls59 Src, booked today for $900 with $25 lead cost;
+  -- 30 agent leads from the same source.
+  j := public.channel_rows();
+  select e into c from jsonb_array_elements(j -> 'rows') e where e ->> 'channel' = 'Rls59 Src';
+  if j ->> 'src' <> 'slate' or c is null or (c ->> 'leads')::int <> 31 or (c ->> 'bookings')::int <> 1 or (c ->> 'booked')::numeric <> 900
+     or (c ->> 'spend')::numeric <> 25 or c ->> 'owner' <> 'Rls59 Agent' then raise exception 'FAIL: owner channel row %', c; end if;
+  -- Research.
+  j := public.research_stats(90);
+  if not (j ->> 'money')::boolean then raise exception 'FAIL: owner research money flag'; end if;
+  select e into c from jsonb_array_elements(j -> 'niches') e where e ->> 'name' = 'Rls59 Niche';
+  if c is null or (c ->> 'leads')::int <> 2 or (c ->> 'contacted')::int <> 2 or (c ->> 'replied')::int <> 2 or (c ->> 'booked')::int <> 1
+     or (c ->> 'per_booked')::numeric <> 25 then raise exception 'FAIL: owner niche row %', c; end if;
+  select e into c from jsonb_array_elements(j -> 'niches') e where e ->> 'name' = 'Rls59 Dead';
+  if c is null or (c ->> 'leads')::int <> 30 or (c ->> 'replied')::int <> 0 or j ->> 'dead_line' not like '%Rls59 Dead (30 leads, 0 replies)%' then
+    raise exception 'FAIL: dead niche % %', c, j ->> 'dead_line'; end if;
+  select e into c from jsonb_array_elements(j -> 'per_day' -> 'agents') e where e ->> 'agent' = 'Rls59 Agent';
+  if c is null or (c ->> 'total')::int <> 31 or jsonb_array_length(c -> 'counts') <> 14 or (c -> 'counts' ->> 13)::int <> 31 then
+    raise exception 'FAIL: per day %', c; end if;
+  if j ->> 'best_line' not like 'Best niche this month: %' then raise exception 'FAIL: best line'; end if;
+  -- Queue: the command, Alpha's follow-up and Alpha's pipeline card.
+  c := public.agent_queues() -> 'Rls59 Agent';
+  if c is null or jsonb_array_length(c -> 'commands') <> 1 or c -> 'commands' -> 0 ->> 'body' <> 'Rls59 do the thing'
+     or not exists (select 1 from jsonb_array_elements(c -> 'followups') e where e ->> 'business' = 'Rls59 Alpha')
+     or not exists (select 1 from jsonb_array_elements(c -> 'pipeline') e where e ->> 'key' = 'l:5900000000000000000000000000000a') then
+    raise exception 'FAIL: owner agent queue %', c; end if;
+  perform pg_temp.rls_expect($q$select public.agent_queues_export()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- Partner: Research without money; nothing else.
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+begin
+  j := public.research_stats(90);
+  if j is null or (j ->> 'money')::boolean or j -> 'totals' ->> 'cost' is not null
+     or exists (select 1 from jsonb_array_elements(j -> 'niches') e where e ->> 'cost' is not null or e ->> 'per_booked' is not null)
+     or exists (select 1 from jsonb_array_elements(j -> 'sources') e where e ->> 'cost' is not null or e ->> 'per_booked' is not null) then
+    raise exception 'FAIL: partner research shows money'; end if;
+  if public.channel_rows() is not null or public.agent_queues() is not null or public.stage_tags_page() is not null then
+    raise exception 'FAIL: partner gets owner-only 0059 data'; end if;
+  if exists (select 1 from public.stage_writes) or exists (select 1 from public.autopilot_switches) then raise exception 'FAIL: partner reads 0059 tables'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_switch_set('stage_from_tags', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.lead_stage_due()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.agent_queues_export()$q$, 'permission denied');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+
+-- Crew: nothing. Anon: no access.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.research_stats(90) is not null or public.channel_rows() is not null or public.agent_queues() is not null
+     or public.stage_tags_page() is not null then raise exception 'FAIL: crew gets 0059 data'; end if;
+  if exists (select 1 from public.stage_writes) or exists (select 1 from public.autopilot_switches) then raise exception 'FAIL: crew reads 0059 tables'; end if;
+  perform pg_temp.rls_expect($q$select public.cc_switch_set('stage_from_tags', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.stage_tags_queue()$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.research_stats(90)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.channel_rows()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.agent_queues()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.stage_writes$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

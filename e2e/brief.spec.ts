@@ -1,6 +1,7 @@
 // Job brief (0048, F30). Zuhayr edits a shoot's brief on its shoot page (with the on-site
 // contact). Crew one holds the shoot part: Jobs shows "Brief updated", and the shoot page's What
-// to do has the contact (the badge goes once opened). Crew two isn't on the shoot; its edit
+// to do has the contact (the badge goes once opened). Its Inbox notification opens the shoot
+// page at the brief (0051). Crew two isn't on the shoot; its edit
 // part is open to grab: the contact never reaches them (page, open jobs, API, table).
 // Its own shoot, removed at the end.
 import { test, expect, title, toast, ready, goTab, fold, pageText } from './app';
@@ -65,10 +66,14 @@ test('brief: owner edits it; crew on the shoot get What to do with the contact a
     await goTab(crew, 'Jobs', phone);
     const card = crew.locator('#sec-shoot .job').filter({ hasText: job }).first();
     await expect(card.getByText('Brief updated')).toBeVisible();
-    await card.getByRole('button', { name: 'What to do' }).click();
+    await expect(card.getByRole('button', { name: 'What to do' })).toBeVisible();
+    // The "Brief updated" notification (0051 exact link) opens the shoot page at its brief.
+    await goTab(crew, 'Inbox', phone);
+    await crew.getByRole('button').filter({ hasText: 'Brief updated' }).filter({ hasText: job }).first().click();
     await expect(crew.getByRole('heading', { name: job, exact: true })).toBeVisible();
     await ready(crew);
     const todo = crew.locator('#sec-brief');
+    await expect(todo).toBeInViewport();
     await expect(todo.getByRole('heading', { name: 'What to do' })).toBeVisible();
     await expect(todo.getByText('Brief updated')).toBeVisible();
     await expect(todo).toContainText(NAME);

@@ -12,7 +12,7 @@ const rpc = (page: Page, fn: string, args: object = {}) => page.evaluate(async (
 
 test('each role sees its 4 tabs', async ({ as, phone }) => {
   const bars: [Parameters<typeof as>[0], string[]][] = [
-    ['owner', ['Home', 'Schedule', 'Jobs', 'Team']],
+    ['owner', ['Home', 'Schedule', 'Pipeline', 'Team']],
     ['partner', ['Home', 'Schedule', 'Edits', 'Crew']],
     ['crew1', ['Home', 'Schedule', 'Jobs', 'Me']],
   ];

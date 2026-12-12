@@ -17,7 +17,7 @@ test('owner lands on Home; each Command "Needs you" row opens the right place', 
   const page = await as('owner');
   await expect(title(page)).toHaveText('Home');
   await ready(page);
-  await checkLayout(page, phone, ['Home', 'Schedule', 'Jobs', 'Team']);
+  await checkLayout(page, phone, ['Home', 'Schedule', 'Pipeline', 'Team']);
   await noOverflow(page, phone, 'Home');
   await goTab(page, 'Command', phone);
 

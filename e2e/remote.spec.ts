@@ -26,6 +26,11 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
   const page = await as('owner');
   await expect(title(page)).toHaveText('Home');
   await ready(page);
+  // F49 (0063): Home shows only a Remote status strip; "Open Remote" opens Office → Remote.
+  await expect(page.locator('#main').getByRole('region', { name: 'Remote control' })).toHaveCount(0);
+  await page.getByRole('group', { name: 'Remote status' }).locator('#rs-open').click();
+  await expect(title(page)).toHaveText('Remote');
+  await ready(page);
   const remote = page.getByRole('region', { name: 'Remote control' });
   await expect(remote).toBeVisible();
   // F47 (0062): compact rows; Health check is a row in Data (open by default) with its own Run.

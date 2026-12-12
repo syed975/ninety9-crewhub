@@ -18,12 +18,18 @@ const rpc = (page: Page, fn: string) => page.evaluate(async (f) => {
   return { data, error: error?.message ?? null };
 }, fn);
 
+/** F49: Command on Home loads only once it scrolls into view. Bring it in and wait for it. */
+async function showCommand(page: Page): Promise<void> {
+  await ready(page);
+  await page.locator('.command-cc').scrollIntoViewIfNeeded();
+  await expect(page.locator('#cc-overview')).toBeVisible();
+  await ready(page);
+}
+
 async function ownerHome(as: (w: 'owner') => Promise<Page>): Promise<Page> {
   const page = await as('owner');
   await expect(title(page)).toHaveText('Home');
-  await ready(page);
-  await expect(page.locator('#cc-overview')).toBeVisible();
-  await ready(page);
+  await showCommand(page);
   return page;
 }
 
@@ -108,7 +114,7 @@ test('task tick with Undo changes nothing on the server', async ({ as }) => {
     await page.waitForTimeout(7_000); // past the window: a call would have gone out by now
     expect(await ticked(t.key), 'tick saved despite Undo').toBeNull();
     await page.reload();
-    await ready(page);
+    await showCommand(page);
     await expect(openBox(page, t.title)).not.toBeChecked();
   } finally {
     await resetFixtureTasks();
@@ -126,7 +132,7 @@ test('task tick without Undo is saved and moves the task to Done', async ({ as }
     // cc_task_done goes out when the toast closes; the title comes from the brain snapshot.
     await expect.poll(() => ticked(t.key), { timeout: 20_000 }).toEqual({ done: true, title: t.title });
     await page.reload();
-    await ready(page);
+    await showCommand(page);
     // Command can draw twice after a load (data, then realtime), which closes the fold again:
     // open it until the box shows.
     await expect(async () => {
@@ -160,7 +166,7 @@ test('Focus layout hides Sales', async ({ as, phone }) => {
   await page.getByRole('button', { name: 'Focus', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Focus', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await goTab(page, 'Home', phone);
-  await expect(page.locator('#cc-overview')).toBeVisible();
+  await showCommand(page);
   await expect(page.locator('#cc-sales')).toHaveCount(0);
   await expect(page.locator('#cc-money')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'Command sections' }).getByRole('button', { name: 'Sales', exact: true })).toHaveCount(0); // "Sales desk" stays (F25)

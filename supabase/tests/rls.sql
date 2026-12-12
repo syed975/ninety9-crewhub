@@ -2632,9 +2632,13 @@ begin
                  where o.job->>'ticket_id' = '00000000-0000-0000-0000-0000000030f3' and o.job->>'clash' is not null) then
     raise exception 'FAIL: crew Home job that does not overlap is missing or shows a clash'; end if;
   if (j->'jobs'->>'n')::int <> (select count(*) from public.home_open_jobs())
-     or j->'jobs'->'list' <> coalesce((select jsonb_agg(z.job order by z.sort_key)
-                                         from (select * from public.home_open_jobs() o order by o.sort_key limit 4) z), '[]'::jsonb) then
+     -- sort_key is unique since 0053 (ends with the ticket id); the extra tie-break keeps this
+     -- check exact even if that ever changes.
+     or j->'jobs'->'list' <> coalesce((select jsonb_agg(z.job order by z.sort_key, z.job->>'ticket_id')
+                                         from (select * from public.home_open_jobs() o order by o.sort_key, o.job->>'ticket_id' limit 4) z), '[]'::jsonb) then
     raise exception 'FAIL: crew Home jobs card is not the first 4 of home_open_jobs()'; end if;
+  if (select count(*) from public.home_open_jobs()) <> (select count(distinct o.sort_key) from public.home_open_jobs() o) then
+    raise exception 'FAIL: home_open_jobs() sort_key is not unique (0053)'; end if;
   if exists (select 1 from public.home_open_jobs() o where o.job::text ~* '(zedprivate|private person|secret st|1 home st|\$500)') then
     raise exception 'FAIL: crew open jobs leak a private client name or place'; end if;
 end $$;

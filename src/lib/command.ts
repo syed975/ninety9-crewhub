@@ -5,6 +5,7 @@
 import { supabase } from './supabase';
 import { peek, remember } from './offline';
 import type { CommandCenter } from './command-types';
+import { retainerMix } from './autopilot';
 
 export type { CommandCenter } from './command-types';
 
@@ -21,9 +22,13 @@ export const commandIsFresh = (ms = 5000) => !!mem && Date.now() - mem.got < ms;
 
 /** Ask the server. null when offline, not the owner, or the call failed (the saved copy stays). */
 export async function fetchCommand(): Promise<CommandCenter | null> {
-  const { data, error } = await supabase.rpc('command_center');
+  const [{ data, error }, mix] = await Promise.all([supabase.rpc('command_center'), retainerMix()]);
   if (error || !data) return null;
-  mem = { data: data as CommandCenter, got: Date.now() };
+  const cc = data as CommandCenter;
+  // Autopilot (0046): Slate's own retainer list wins once it has a client; until then the
+  // brain's dash_inputs list (inside command_center) stays.
+  if (mix) { cc.mix = mix; cc.gauges = { ...cc.gauges, mrr: { now: mix.now, jan: mix.jan } }; }
+  mem = { data: cc, got: Date.now() };
   await remember(KEY, mem.data, null);
   return mem.data;
 }
@@ -42,7 +47,7 @@ export async function ccTaskDone(id: string, done: boolean): Promise<string | nu
   return fail(error);
 }
 
-/** "Got it": the money for this deal landed. Deal Desk marks it paid in Notion on its next run. */
+/** "Got it": the money for this deal landed. Slate marks the Notion lead paid within 5 minutes (Autopilot, 0046). */
 export async function ccDealPaid(leadId: string): Promise<string | null> {
   const { error } = await supabase.rpc('cc_deal_paid', { lead_id: leadId });
   return fail(error);

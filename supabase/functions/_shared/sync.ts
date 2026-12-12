@@ -26,6 +26,7 @@ import { expireOffers } from './offers.ts';
 import { overdueGear } from './gear.ts';
 import { fieldNudges } from './field.ts';
 import { megaFolders } from './mega_step.ts';
+import { runAutopilot } from './autopilot.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -531,6 +532,10 @@ export async function runSync(): Promise<Record<string, string>> {
 
   // Field nudges (0031): "Still clocked in?" and the 8 PM not-confirmed alert. Before notify too.
   await step(out, 'field', 'field', () => fieldNudges(), syncLog);
+
+  // Autopilot (0046): deal clock, Got it → Notion, recurring shoots, 7:30 AM brief, 8:15 PM
+  // #ops digest. After the Leads step (fresh mirror) and before notify (pushes go this run).
+  await step(out, 'autopilot', 'autopilot', () => runAutopilot(), syncLog);
 
   // MEGA folders (0035, 0037): dispatches the GitHub Actions sorter (via mega-folders) when there is work.
   try { out.mega = await megaFolders(); }

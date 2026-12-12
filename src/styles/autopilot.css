@@ -1,0 +1,40 @@
+/* Autopilot (0046): owner screen. Phone first; tokens from themes.css only. */
+.autopilot .ap-sec h4 { font: 600 var(--text-footnote, 13px) var(--font-body); color: var(--text2); margin: 14px 0 6px; text-transform: none; letter-spacing: normal; }
+.autopilot .ap-job .row-line, .autopilot .ap-rem .row-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.autopilot .ap-job p { margin: 4px 0 0; }
+.autopilot .ap-err { color: var(--danger); overflow-wrap: anywhere; }
+.autopilot .ap-warn { color: var(--warning); }
+.autopilot .ap-title { margin: 6px 0 0; overflow-wrap: anywhere; }
+
+/* On/off switch: 44px tall tap target, a 26px track inside. */
+.ap-switch { flex: 0 0 auto; position: relative; width: 56px; min-height: var(--touch-min, 44px); border: 0; background: none; padding: 0; cursor: pointer; }
+.ap-switch::before { content: ''; position: absolute; left: 4px; right: 4px; top: 50%; height: 26px; margin-top: -13px; border-radius: 13px;
+  background: var(--surface2); border: 1px solid var(--border); transition: background .15s; }
+.ap-switch span { position: absolute; left: 8px; top: 50%; width: 20px; height: 20px; margin-top: -10px; border-radius: 50%; background: var(--text2); transition: transform .15s, background .15s; }
+.ap-switch.on::before { background: var(--accent); border-color: var(--accent); }
+.ap-switch.on span { transform: translateX(20px); background: #fff; }
+.ap-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 14px; }
+@media (prefers-reduced-motion: reduce) { .ap-switch::before, .ap-switch span { transition: none; } }
+
+.autopilot .ap-today, .autopilot .ap-lines { margin: 6px 0; padding-left: 18px; }
+.autopilot .ap-today li, .autopilot .ap-lines li { margin: 4px 0; }
+.autopilot .ap-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 4px; }
+.autopilot .ap-stats .stat b { font-size: 18px; }
+
+.autopilot .ap-table { display: grid; gap: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.autopilot .ap-tr { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.autopilot .ap-tr:first-child { border-top: 0; }
+.autopilot .ap-tr span:not(:first-child) { text-align: right; color: var(--text2); }
+
+.autopilot details.job > summary { min-height: var(--touch-min, 44px); cursor: pointer; padding: 4px 0; }
+.autopilot .ap-form input:not([type='checkbox']), .autopilot .ap-form select { width: 100%; box-sizing: border-box; min-width: 0; font-size: 16px; min-height: var(--touch-min, 44px); }
+.autopilot .ap-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.autopilot .ap-check { display: flex; align-items: center; gap: 8px; min-height: var(--touch-min, 44px); }
+.autopilot .ap-check input, .autopilot .ap-day input { width: 20px; height: 20px; accent-color: var(--accent); }
+.autopilot .ap-days { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.autopilot .ap-days legend { font-size: var(--text-footnote, 13px); color: var(--text2); margin-bottom: 4px; padding: 0; }
+.autopilot .ap-day { display: inline-flex; align-items: center; gap: 6px; min-height: var(--touch-min, 44px); padding: 0 10px; border: 1px solid var(--border); border-radius: 22px; }
+.autopilot .ap-day:has(input:checked) { border-color: var(--accent); }
+@media (max-width: 360px) { .autopilot .ap-two { grid-template-columns: 1fr; } }
+.autopilot .ap-sum { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.autopilot .ap-form .field { min-width: 0; }

@@ -25,6 +25,8 @@
 // Nothing outside /Ninety9 Crew is ever moved.
 
 export const TOP = 'Ninety9 Crew';
+/** In-MEGA folder address (works for anyone the folder is shared with; never public). */
+export const fmLink = (n: { nodeId?: string } | undefined | null): string | null => (n?.nodeId ? `https://mega.nz/fm/${n.nodeId}` : null);
 export const RETAINERS = 'Retainers';
 export const MARKETPLACE = 'Marketplace jobs';
 export const MAX_NAME = 120;
@@ -267,7 +269,11 @@ export async function makeShoot(acc: MegaAccount, top: MegaNode, t: Todo, deps: 
     const parent = i < 0 ? job : made[path.slice(0, i)];
     made[path] = await r(() => ensureDir(parent, path.slice(i + 1)));
   }
-  const link = async (n: MegaNode | undefined) => (n ? await r(() => n.link()) : null);
+  // F28: the folder's place in MEGA (https://mega.nz/fm/<handle>), not a public export link.
+  // Only the owner can export links from a shared folder (the helper got EACCESS), and export
+  // links are view-only anyway. An /fm/ link opens the folder in the person's own MEGA, where a
+  // crew member with the Ninety9 Crew share can upload. No MEGA call needed.
+  const link = async (n: MegaNode | undefined) => fmLink(n);
   const folder_url = await link(job);
   const raw_url = await link(made[RAW]);
   const delivery_url = await link(made[DELIVERY]);

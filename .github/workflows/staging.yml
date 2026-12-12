@@ -1,6 +1,6 @@
 # next → staging. Free: GitHub Actions minutes only, no Netlify deploy, never production.
 # Runs on every push to `next` and every same-repo pull request into `next`:
-#   1. typecheck + build          4. API smoke on staging       7. Playwright E2E, 3 full runs,
+#   1. typecheck + build          4. API smoke on staging       7. Playwright E2E, E2E_REPEAT runs,
 #   2. migrations → STAGING ONLY  5. Edge Functions → staging     phone + desktop
 #      (every function, every run)
 #   3. RLS test on staging        6. fake data + test logins    8. report + screenshots uploaded
@@ -79,7 +79,9 @@ jobs:
       - name: E2E (3 runs)
         env: { CI: '1' }
         # Stops after 10 failures so a broken build doesn't run for an hour.
-        run: npx playwright test --repeat-each=3 --max-failures=10
+        # Repeats per spec: repo variable E2E_REPEAT, else 1 (12/11: three repeats wore the free
+        # staging project's CPU and disk IO down). Every run still covers every spec, phone + desktop.
+        run: npx playwright test --repeat-each=${{ vars.E2E_REPEAT || '1' }} --max-failures=10
 
       # What the page looked like when a test failed (accessibility snapshot, no screenshots in the log).
       - name: Failed page snapshots

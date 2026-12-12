@@ -97,7 +97,7 @@ test('owner shoot page: Make folders now queues it; the MEGA run log is empty an
     const crew = await as('crew1');
     await expect(title(crew)).toHaveText('Home');
     await shootPageOf(crew, id, name);
-    await expect(crew.locator('#sec-folder')).toContainText('The folder shows here once it is made.');
+    await expect(crew.locator('#sec-folder')).toContainText('Folder is being made, check back in a few minutes.');
     await expect(crew.locator('#sec-folder .mega-status')).toHaveCount(0);
     await expect(crew.locator('#sec-folder .mega-run')).toHaveCount(0);
   } finally {

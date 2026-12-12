@@ -4,7 +4,7 @@
 // All tickets keeps its sort through a reload and shows Move to client only on _Inbox folders,
 // only to Zuhayr; crew never see tickets of Tentative shoots, and private clients only as
 // "Private clients". Each test makes its own rows and removes them.
-import { test, expect, title, toast, ready, goTab, pageText, fold, expectConsole } from './app';
+import { test, expect, title, toast, ready, goTab, pageText, fold, expectConsole, answer } from './app';
 import type { Page } from '@playwright/test';
 import { account, day, lit, resetTodayShoot, sql, tag } from './staging';
 
@@ -59,19 +59,21 @@ test('To edit: Raw and Delivery links; Delivered moves the edit to In review and
     const card = crew.locator(`#job-${ticket}`);
     await expect(card.getByRole('link', { name: 'Open Raw' })).toHaveAttribute('href', mega(t, 'Raw'));
     await expect(card.getByRole('link', { name: 'Open Delivery' })).toHaveAttribute('href', mega(t, 'Delivery'));
-    await expect(card).toContainText('Finished work → Delivery, then tap Delivered.');
+    await expect(card).toContainText('Open Delivery.'); // steps for the Delivery folder (F22)
+    await expect(card).toContainText('Wait until MEGA shows 100%, then tap Delivered.');
     await fold(card, 'Send another link instead').click();
     await expect(card.getByLabel('Review link')).toHaveValue(mega(t, 'Delivery'));
     await card.getByRole('button', { name: 'Delivered', exact: true }).click();
+    await answer(crew, 'Yes, delivered'); // asks once (F22)
     await expect(toast(crew)).toContainText('Marked delivered. Zuhayr gets the link.');
     const state = async () => (await sql<{ status: string; review_link: string; delivered: boolean; told: boolean }>(`
       select e.status, e.review_link, t.delivered_at is not null as delivered,
              exists (select 1 from public.notifications n where n.person_id = ${lit(account('owner').personId)} and n.kind = 'delivered'
-                      and n.ref = ${lit('delivered:' + ticket)} and n.body like ${lit('%' + mega(t, 'Delivery') + '%')}) as told
+                      and n.ref like ${lit('delivered:' + ticket + '%')} and n.body like ${lit('%' + mega(t, 'Delivery') + '%')}) as told
         from public.edits e join public.tickets t on t.id = e.ticket_id where e.ticket_id = ${lit(ticket)}`))[0];
     await expect.poll(state, { timeout: 20_000 }).toEqual({ status: 'In review', review_link: mega(t, 'Delivery'), delivered: true, told: true });
-    await expect(crew.locator(`#job-${ticket}`)).toContainText('Sent. Waiting on Zuhayr or Huzaifa.');
-    await expect(crew.locator(`#job-${ticket} .up-row .chip.ok`)).toHaveText(/^Delivered .+/);
+    await expect(crew.locator(`#job-${ticket}`)).toContainText('v1 sent. Waiting on Zuhayr or Huzaifa.');
+    await expect(crew.locator(`#job-${ticket}`).getByRole('button', { name: 'Delivered', exact: true })).toHaveCount(0);
 
     // Zuhayr sees it in his Inbox.
     const owner = await as('owner');
@@ -79,7 +81,7 @@ test('To edit: Raw and Delivery links; Delivered moves the edit to In review and
     await goTab(owner, 'Inbox', phone);
     await expect(owner.getByRole('button').filter({ hasText: `Delivered: ${name}` }).first()).toBeVisible();
   } finally {
-    await sql(`delete from public.notifications where ref = ${lit('delivered:' + ticket)}`);
+    await sql(`delete from public.notifications where ref like ${lit('delivered:' + ticket + '%')}`);
     await dropTickets([ticket]);
   }
 });
@@ -114,7 +116,7 @@ test('Done uploading: the chip changes and Home moves on to Log hours', async ({
     await jobsSeg(crew, phone, /^To shoot/);
     const card = crew.locator(`#job-${ticket}`);
     await expect(card.getByRole('link', { name: 'Open Raw' })).toHaveAttribute('href', mega(t, 'Shoot')); // no Raw yet: the job folder
-    await expect(card).toContainText("Footage → Raw (flat, don't rename)");
+    await expect(card).toContainText('Wait until MEGA shows 100%, then tap Done uploading.');
     await card.getByRole('button', { name: 'Done uploading' }).click();
     await expect(toast(crew)).toContainText('Upload marked done. Zuhayr is told.');
     await expect(card.locator('.up-row').getByText('Uploaded', { exact: true })).toBeVisible(); // at once

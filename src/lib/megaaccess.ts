@@ -3,7 +3,6 @@
 //   mega_me()          my state (applies = false for Zuhayr: his account owns the folder)
 //   mega_give_email()  I enter the email of my MEGA account
 //   mega_accepted()    I accepted it in MEGA (only after Zuhayr marked it Shared)
-//   mega_share_todo()        Zuhayr's Needs you rows: share with / remove from the folder
 //   mega_mark()        Zuhayr: Shared / Removed
 // RLS: own row only; owner all; partner only with settings.partner_mega.
 import { supabase } from './supabase';
@@ -11,7 +10,6 @@ import { remember } from './offline';
 
 export type MegaStatus = 'none' | 'email_given' | 'shared' | 'accepted' | 'removed';
 export interface MegaMe { applies: boolean; status: MegaStatus; email?: string | null; shared_at?: string | null; accepted_at?: string | null; /** https://mega.nz/fm/<Ninety9 Crew handle> once shared (0049) */ top_url?: string | null }
-export interface MegaTodo { kind: 'share' | 'remove'; person_id: string; name: string; email: string | null; since: string | null }
 
 export const MEGA_FM = 'https://mega.nz/fm';
 export const MEGA_SIGNUP = 'https://mega.nz/register';
@@ -56,12 +54,6 @@ export async function megaAccepted(): Promise<string | null> {
   const { error } = await supabase.rpc('mega_accepted');
   forgetMegaMe();
   return fail(error);
-}
-
-/** Zuhayr's share / remove rows. [] for anyone else or on failure. */
-export async function megaTodo(): Promise<MegaTodo[]> {
-  const { data, error } = await supabase.rpc('mega_share_todo');
-  return error ? [] : ((data as MegaTodo[]) ?? []);
 }
 
 export async function megaMark(pid: string, what: 'shared' | 'removed' | 'accepted' | 'none'): Promise<string | null> {

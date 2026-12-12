@@ -34,3 +34,16 @@
 .bf-card { margin-top: 8px; }
 .bf-card.upd > summary { color: var(--warning); }
 .bf-dayof { margin-top: 10px; }
+
+/* From the lead's notes (0051): read-only intake answers, Copy into brief per line. */
+.bf-lead { margin-top: 8px; padding: 0 10px 10px; border: var(--border-w, 1px) solid var(--border); border-radius: var(--r-control, 10px); background: var(--surface2); }
+.bf-lead > summary { min-height: var(--touch-min, 44px); display: flex; align-items: center; font-weight: 600; }
+.bf-lead-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.bf-lead-list li { display: grid; gap: 6px; padding-top: 8px; border-top: var(--border-w, 1px) solid var(--border); }
+.bf-lead-line { margin: 0; color: var(--text); white-space: pre-line; overflow-wrap: break-word; }
+.bf-lead-act { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.bf-lead-act select { width: 100%; font-size: 16px; min-height: var(--touch-min, 44px); min-width: 0; }
+.bf-lead-act .btn { min-height: var(--touch-min, 44px); min-width: 9.5em; white-space: nowrap; }
+@media (min-width: 900px) {
+  .bf-lead-list li { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); align-items: center; }
+}

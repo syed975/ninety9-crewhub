@@ -1,0 +1,4 @@
+/* "Still loading… (slow connection)" with Retry (shell.ts, lib/net.ts). Sits where the offline line does. */
+.offline.slow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.offline.slow[hidden] { display: none; }
+.offline.slow .btn { flex: none; }

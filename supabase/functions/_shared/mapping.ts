@@ -18,6 +18,7 @@ export const SHOOT_PROPS = {
   editing: 'Editing',   // optional checkbox: overrides the "has editing" guess from Type
   editor: 'Editor',     // text: who edits it. A name here = the edit part is crewed (no open edit part)
   crewhub: 'CrewHub',   // text (added 12/10): CrewHub writes its status line here
+  lead: 'Lead',         // relation to Leads (0051: shoot_leads, owner only; its Notes fill the brief panel)
 } as const;
 
 /**
@@ -40,6 +41,7 @@ export type ShootFacts = {
   hours: number;
   crewNames: string[];
   clientNotionIds: string[];
+  leadNotionId: string | null; // first page in the Lead relation (0051)
   editing: boolean;
   editOnly: boolean;        // Type "Edit only": an edit part, no shoot part
   editorNames: string[];    // Notion Editor, as typed
@@ -85,6 +87,7 @@ export function shootFacts(page: NotionPage, P = SHOOT_PROPS): ShootFacts {
     hours: numberOf(p[P.hours]) ?? 0,
     crewNames: names(p[P.crew]),
     clientNotionIds: relationIds(p[P.client]),
+    leadNotionId: relationIds(p[P.lead])[0] ?? null,
     editing,
     editOnly: /^edit/i.test(type ?? ''),
     editorNames: plain(p[P.editor]).split(/[,&+\/]| and /i).map((x) => x.trim()).filter(Boolean),

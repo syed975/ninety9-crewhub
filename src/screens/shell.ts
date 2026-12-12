@@ -19,19 +19,22 @@ import { setupScreen } from './setup';
 import { installGuideSeen, installScreen } from './install';
 import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../lib/offline';
 import { pendingClaimCount } from '../lib/claims';
-import { homeTab, resolveTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
+import { askSeg, homeTab, resolveTab, saveTab, savedTab, takeDeepLink, takeNoteId } from '../lib/nav';
 import { markRead, unreadCount } from '../lib/notify';
 import { clearShootLink, shootParam } from '../lib/shootlink';
 import { searchButton } from './search';
 import { startOutbox } from '../lib/outbox';
 import { clock } from '../lib/when';
 import { setupNeed } from '../lib/syncsetup';
-import { applyTarget, hashPath, resolveHash, takeHash } from '../lib/deeplink';
+import { onSlow } from '../lib/net';
+import '../styles/net.css';
+import { applyTarget, askItem, hashPath, resolveHash, revealItem, takeHash } from '../lib/deeplink';
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
 let unsubscribeBadges: (() => void) | null = null;
 let unsubscribeInbox: (() => void) | null = null;
+let unsubscribeSlow: (() => void) | null = null;
 let shellGen = 0; // a newer shell() call makes older ones stop
 
 const EDITOR_ROLES = ['Editing', 'Graphic design'];
@@ -85,6 +88,9 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const hashLink = link ? null : takeHash(); // #/salesdesk, #/command/brainmap ... (F24, lib/deeplink.ts)
   // Old keys (?tab=shoots) open the tab they moved into (0032).
   let current = resolveTab(link?.tab ?? savedTab(me.id) ?? '');
+  // Exact links (0051): the item to scroll to, and the segment (Jobs > To edit) it sits in.
+  if (link?.item) askItem(current, link.item);
+  if (link?.section) askSeg(current, link.section);
 
   // "Edit my info" on Me reopens the setup steps, then comes back to the app.
   const editSetup = async () => {
@@ -97,7 +103,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { if (key === current && !viewing && !section) scrollMemo.delete(current); clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); saveTab(me.id, current); void draw(undefined, section); },
+    go: (key, section) => { if (key === current && !viewing && !section) scrollMemo.delete(current); clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); if (section) askSeg(current, section); saveTab(me.id, current); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },
@@ -164,9 +170,14 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const bar = h('nav', { class: 'tabbar', 'aria-label': 'Sections' });
   const ptr = h('div', { class: 'ptr', 'aria-hidden': 'true' });
   const offline = h('p', { class: 'offline', role: 'status', hidden: true });
+  // A request waiting over 8 s (net.ts): say so, with Retry. The screen keeps its skeleton or
+  // saved copy underneath; nothing is blanked. Retry draws the open screen again.
+  const slowBar = h('div', { class: 'offline slow', role: 'status', hidden: true },
+    h('span', {}, 'Still loading… (slow connection)'),
+    h('button', { type: 'button', class: 'btn small', onclick: (() => { slowBar.hidden = true; syncChecked = 0; expireHome(); void draw(); }) as EventListener }, 'Retry'));
   const pane = h('div', { class: 'pane', id: 'main' });
   const toastEl = h('div', { class: 'toast', role: 'status', 'aria-live': 'polite' });
-  const mainCol = h('div', { class: 'main' }, top, offline, ptr, pane);
+  const mainCol = h('div', { class: 'main' }, top, offline, slowBar, ptr, pane);
   mount.replaceChildren(h('div', { class: 'app' }, side, mainCol, bar, toastEl));
 
 
@@ -298,6 +309,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     }
     void drawSync();
     if (section) reveal(section);
+    if (!viewing) revealItem(current, pane);
   }
 
   // Scroll to a section (id "sec-<name>") and open it if it's folded.
@@ -336,6 +348,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   });
 
   redrawCurrent = () => { void draw(); };
+  unsubscribeSlow?.();
+  unsubscribeSlow = onSlow((slow) => { if (!stale()) slowBar.hidden = !slow || !navigator.onLine; });
   await draw(undefined, link?.section ?? hashSection);
   // A #/ link tapped while the app is open (a post, a pasted link): go there.
   window.onhashchange = () => {

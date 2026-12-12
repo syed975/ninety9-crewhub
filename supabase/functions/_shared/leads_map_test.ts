@@ -20,19 +20,20 @@ const page = {
     'Next move': text('Send the \\$450 deposit link'), 'Move due': date('2026-12-11'),
     'Pay status': sel('Deposit due'), Deposit: num(450), 'Pay due': date('2026-12-13'),
     Collected: num(null), 'Paid on': date(null),
+    Notes: text('1) 2100 Legacy Dr, Plano\n2) 6-9 PM'),
     // Never read: contact details.
     Email: { type: 'email', email: 'fixture@example.test' }, Phone: { type: 'phone_number', phone_number: '555-0100' },
   },
 } as unknown as NotionPage;
 
-Deno.test('leads: page → row, only the fields Command uses', () => {
+Deno.test('leads: page → row, only the fields Command uses, plus Notes (0051)', () => {
   const r = leadRow(page);
   assertEquals(r, {
     notion_id: 'lead-1', business: 'Fixture Dental (Plano)', stage: 10, status: 'Proposal sent', warm: true,
     job_value: 900, source: 'Thumbtack', deal_type: 'One-off', next_follow_up: '2026-12-12', url: 'https://www.notion.so/lead1',
     deal_stage: 'Deposit', owner_chat: 'Marketplace Closer', deal_date: '2026-12-20', crew: 'Juvsionz',
     next_move: 'Send the $450 deposit link', move_due: '2026-12-11', pay_status: 'Deposit due', deposit: 450,
-    pay_due: '2026-12-13', collected: null, paid_on: null, edited_at: '2026-12-10T00:00:00.000Z',
+    pay_due: '2026-12-13', collected: null, paid_on: null, notes: '1) 2100 Legacy Dr, Plano\n2) 6-9 PM', edited_at: '2026-12-10T00:00:00.000Z',
   });
   assert(!JSON.stringify(r).includes('example.test'), 'contact details never copied');
   assert(!JSON.stringify(r).includes('555-0100'), 'phone never copied');

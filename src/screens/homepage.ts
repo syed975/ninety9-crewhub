@@ -22,7 +22,8 @@ import { fetchHome, homeBadges, homeIsFresh, layoutFor, savedHome, saveLayout, t
 import { checkIn, longDay, partName } from '../lib/shoots';
 import { clockIn } from '../lib/pay';
 import { QUEUED } from '../lib/outbox';
-import { boardGotIt, parseLink, markRead } from '../lib/notify';
+import { boardGotIt, markRead } from '../lib/notify';
+import { openLink } from '../lib/deeplink';
 import { saveAnswer } from '../lib/office';
 import { openShoot } from '../lib/shootlink';
 import { STEP_LABEL } from '../lib/team';
@@ -412,7 +413,7 @@ function inboxCard(d: HomeData, ctx: Ctx): HTMLElement | null {
     i.unread ? h('p', { class: 'hx-al mb8' }, h('b', {}, String(i.unread)), ' unread') : null,
     list(...i.latest.map((n) => h('button', {
       type: 'button', class: 'hrow tap' + (n.read ? '' : ' new'),
-      onclick: (() => { if (!n.read) void markRead([n.id]); const l = parseLink(n.link); ctx.go(l?.tab ?? 'inbox', l?.section); }) as EventListener,
+      onclick: (() => { if (!n.read) void markRead([n.id]); if (!openLink(ctx, n.link, 'home')) ctx.go('inbox'); }) as EventListener,
     }, h('span', { class: 'grow' }, h('b', {}, n.title)), h('span', { class: 'meta' }, shortDate(n.at))))));
 }
 

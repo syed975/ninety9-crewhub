@@ -13,6 +13,7 @@
 // Owner only: Booking intake and Quotes (their own screens, shown here as segments).
 // Only the open segment's data is loaded. Counts come from hub_counts() (one call).
 import { h } from '../lib/dom';
+import { takeSeg } from '../lib/nav';
 import { listTickets, crewList, type Ticket } from '../lib/data';
 import { gearDesk } from '../lib/gear';
 import { myOffers, partName, respondOffer, longDay } from '../lib/shoots';
@@ -64,6 +65,8 @@ export async function jobsScreen(ctx: Ctx): Promise<HTMLElement> {
     ...(lead ? [['all', 'All tickets', counts?.taken] as [Seg, string, number | undefined]] : []),
     ...(owner ? [['booking', 'Booking intake', counts?.booking], ['quotes', 'Quotes', counts?.money?.quotes]] as [Seg, string, number | undefined][] : []),
   ];
+  const asked = takeSeg('jobs'); // a link or ctx.go('jobs', 'edit') names the segment (0051)
+  if (asked && segs.some(([k]) => k === asked)) seg = asked as Seg;
   if (!segs.some(([k]) => k === seg)) seg = 'shoot';
 
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Jobs' }, ...segs.map(([k, label, n]) =>

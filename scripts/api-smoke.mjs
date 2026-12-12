@@ -86,6 +86,8 @@ const READ_ONLY_RPCS = {
   job_brief: { shoot: '00000000-0000-0000-0000-000000000000' },
   ticket_briefs: { ids: '{}' },
   home_briefs: {},
+  // 0051 lead notes: owner only; null without a signed-in person
+  lead_notes: { shoot: '00000000-0000-0000-0000-000000000000' },
 };
 
 // ---------- scanner ----------

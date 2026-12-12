@@ -1,0 +1,63 @@
+// Every Supabase request goes through netFetch() (supabase.ts), F32:
+//   * a read that fails with a network error (no answer at all) is tried once more after a
+//     short wait. Writes are never retried: the first one may have reached the server.
+//   * a request still waiting after 8 seconds counts as slow; the shell shows
+//     "Still loading… (slow connection)" with Retry while any request is slow (onSlow()).
+// When the network is fast nothing changes: one request, no notice.
+// No DOM here, so tests/net can run it in Deno.
+
+export const SLOW_MS = 8000;
+const RETRY_WAIT_MS = 600;
+
+// RPCs that only read. A network error on one of these is safe to send again.
+const READ_RPC = new Set([
+  'assign_picker', 'autopilot_page', 'board_receipts', 'command_center', 'copy_last_brief', 'crew_flow', 'crew_workload',
+  'current_person', 'edit_board', 'edit_folders', 'gear_desk', 'gear_shoots', 'home_briefs', 'home_dashboard', 'home_frame',
+  'hub_counts', 'job_brief', 'lead_notes', 'mega_last_run_at', 'mega_me', 'mega_queue', 'my_claim',
+  'my_footage_folders', 'my_offers', 'my_pay_statements', 'my_pay_summary', 'my_week', 'onboarding_asks', 'onboarding_progress',
+  'pay_period_preview', 'payroll_ready_count', 'retainer_mix', 'sales_desk', 'schedule_lanes', 'schedule_shoots', 'search_all',
+  'shoot_extras', 'shoot_folder', 'shoot_page', 'task_folders', 'team_board', 'team_cards', 'team_list', 'team_look',
+  'team_person_shoots', 'team_schedule', 'team_week', 'ticket_briefs', 'ticket_links', 'unclaimed_names', 'who_is_free',
+]);
+
+/** True when a request can be sent again after a network error: GET / HEAD, or a read-only RPC. */
+export function canRetry(url: string, method = 'GET'): boolean {
+  const m = method.toUpperCase();
+  if (m === 'GET' || m === 'HEAD') return true;
+  const rpc = /\/rest\/v1\/rpc\/([a-z0-9_]+)/.exec(url);
+  return m === 'POST' && !!rpc && READ_RPC.has(rpc[1]);
+}
+
+// ---------------------------------------------------------------- slow requests
+
+let slowNow = 0;
+const listeners = new Set<(slow: boolean) => void>();
+const tell = () => listeners.forEach((f) => f(slowNow > 0));
+/** Called with true while any request has been waiting more than 8 s, false once none is. */
+export function onSlow(fn: (slow: boolean) => void): () => void {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** fetch() with the slow notice and one retry for reads (see the top of this file). */
+export async function netFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const method = init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET');
+  let slow = false;
+  const t = setTimeout(() => { slow = true; slowNow++; tell(); }, SLOW_MS);
+  try {
+    try {
+      return await fetch(input, init);
+    } catch (e) {
+      // AbortError (the caller gave up) and writes go straight back to the caller.
+      if ((e as Error).name === 'AbortError' || init?.signal?.aborted || !canRetry(url, method)) throw e;
+      await wait(RETRY_WAIT_MS);
+      return await fetch(input, init);
+    }
+  } finally {
+    clearTimeout(t);
+    if (slow) { slowNow--; tell(); }
+  }
+}

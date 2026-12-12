@@ -52,11 +52,7 @@ export async function markAllRead(): Promise<string | null> {
   return fail(error);
 }
 
-/** "?tab=hub&section=board" → { tab, section }. Anything else → null. */
-export function parseLink(link: string | null): { tab: string; section?: string } | null {
-  const m = link?.match(/^\?tab=([a-z][a-z0-9_]*)(?:&section=([a-z0-9_-]+))?$/);
-  return m ? { tab: m[1], section: m[2] } : null;
-}
+// Links: parseLink() in notelink.ts (exact links, 0051); opening one: openLink() in deeplink.ts.
 
 // ---------------------------------------------------------------- settings
 

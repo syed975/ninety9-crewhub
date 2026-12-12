@@ -9,7 +9,7 @@ import { ask } from '../lib/ask';
 import { toast } from '../lib/undo';
 import { ago, day } from '../lib/when';
 import {
-  briefSeen, copyLastBrief, isSummary, jobBrief, pricePackages, saveBrief,
+  briefSeen, copyLastBrief, isSummary, jobBrief, leadNotes, pricePackages, saveBrief,
   type Brief, type BriefBody, type BriefSave, type Folders, type TicketBrief,
 } from '../lib/brief';
 import { ASPECTS, callTime, delivLine, delivShort, KINDS, pkgDeliverables, type Deliverable } from '../lib/briefpkg';
@@ -17,6 +17,7 @@ import { openShoot } from '../lib/shootlink';
 import type { ShootPage } from '../lib/shoots';
 import type { Ctx } from '../modules/types';
 import '../styles/brief.css';
+import { COPY_FIELDS, guessField, noteLines, type CopyField, type LeadNotes } from '../lib/leadnotes';
 
 // ---------------------------------------------------------------- small pieces
 
@@ -54,7 +55,18 @@ export interface FormOpts {
   /** Start with these sections open. */
   open?: string[];
 }
-export interface BriefForm { el: HTMLElement; read: () => BriefSave; fill: (b: BriefBody, contact?: { name: string | null; phone: string | null } | null) => void }
+export interface BriefForm {
+  el: HTMLElement; read: () => BriefSave; fill: (b: BriefBody, contact?: { name: string | null; phone: string | null } | null) => void;
+  /** Add one line to a field (lead notes panel, 0051) and open its section. */
+  add: (field: CopyField, text: string) => void;
+}
+
+// The section each copyable field sits in (lead notes panel).
+const FIELD_SECTION: Record<CopyField, typeof SECTIONS[number]> = {
+  address: 'When and where', access: 'When and where', platforms: 'What to deliver',
+  must_shots: 'Client goals', must_people: 'Client goals', featured: 'Client goals', avoid: 'Client goals', cultural: 'Client goals',
+  refs: 'Style', music: 'Style', brand: 'Style', editor_notes: 'Notes for the editor',
+};
 
 export function briefForm(init: BriefSave, o: FormOpts = {}): BriefForm {
   const root = h('div', { class: 'bf' });
@@ -64,20 +76,25 @@ export function briefForm(init: BriefSave, o: FormOpts = {}): BriefForm {
   let readers: (() => Partial<BriefBody>)[] = [];
   let readContact = () => contact;
   let readCall: () => string | null = () => init.call_time;
+  let callNow = init.call_time; // what's in the Call time box, kept across redraws
+  // Before a redraw: keep what's typed in the contact and call time boxes.
+  const keepTyped = () => { const c = readContact(); contact = { name: c.name ?? '', phone: c.phone ?? '' }; callNow = readCall() ?? callNow; };
 
-  const draw = () => {
+  const draw = (also: string[] = []) => {
+    // A redraw keeps the sections that were open (and opens `also`).
+    const wasOpen = [...root.querySelectorAll<HTMLDetailsElement>('details.bf-sec[open] > summary')].map((x) => x.textContent ?? '');
     readers = [];
     const b = body;
     const section = (name: string, ...kids: (HTMLElement | null)[]) => {
       const d = h('details', { class: 'fold bf-sec' }, h('summary', {}, name), h('div', { class: 'stack mt8' }, ...kids));
-      if (o.open?.includes(name)) (d as HTMLDetailsElement).open = true;
+      if (o.open?.includes(name) || wasOpen.includes(name) || also.includes(name)) (d as HTMLDetailsElement).open = true;
       return d;
     };
     const parts: HTMLElement[] = [];
 
     // When and where
     if (!o.editOnly) {
-      const call = inp(init.call_time ?? '', 'Leave empty to use the start time', 20);
+      const call = inp(callNow ?? '', 'Leave empty to use the start time', 20);
       const early = inp(b.arrive_early != null ? String(b.arrive_early) : '', '15', 3, 'number');
       const end = inp(b.end_time ?? '', 'e.g. 5 PM', 20);
       const addr = inp(b.address ?? '', 'Empty: the Location from Notion', 300);
@@ -132,6 +149,7 @@ export function briefForm(init: BriefSave, o: FormOpts = {}): BriefForm {
           const f = pkgDeliverables(p.includes);
           body = { ...readAll(), package: p.label, deliverables: f.deliverables,
             ...(f.revisions != null ? { revisions: f.revisions } : {}), ...(f.captions ? { captions: true } : {}) };
+          keepTyped();
           draw();
           toast(`Filled from ${p.label}. Check the counts, then Save.`);
         };
@@ -204,7 +222,17 @@ export function briefForm(init: BriefSave, o: FormOpts = {}): BriefForm {
       const c = readContact();
       return { body: readAll(), contact_name: c.name ?? '', contact_phone: c.phone ?? '', call_time: readCall() };
     },
-    fill: (b, c) => { body = b; if (c) contact = { name: c.name ?? '', phone: c.phone ?? '' }; draw(); },
+    fill: (b, c) => { keepTyped(); body = b; if (c) contact = { name: c.name ?? '', phone: c.phone ?? '' }; draw(); },
+    add: (field, text) => {
+      keepTyped();
+      const b = readAll() as Record<string, unknown>;
+      const t = text.trim();
+      if (field === 'refs' && !/^https:\/\//.test(t)) field = 'editor_notes'; // only https links are kept
+      if (field === 'refs') b.refs = [...((b.refs as string[] | undefined) ?? []), ...(/^https:\/\//.test(t) ? [t] : [])];
+      else b[field] = b[field] ? `${b[field]}\n${t}` : t;
+      body = b as BriefBody;
+      draw([FIELD_SECTION[field]]);
+    },
   };
 }
 
@@ -212,7 +240,8 @@ export function briefForm(init: BriefSave, o: FormOpts = {}): BriefForm {
 
 /** The brief on a shoot page: Zuhayr's editor, a holder's What to do, an open job's summary. */
 export async function briefSection(ctx: Ctx, p: ShootPage): Promise<HTMLElement | null> {
-  const b = await jobBrief(p.id);
+  const owner = ctx.me.role === 'owner';
+  const [b, ln] = await Promise.all([jobBrief(p.id), owner ? leadNotes(p.id) : Promise.resolve(null)]);
   if (!b) return null;
   if (isSummary(b)) {
     const s = b.summary;
@@ -224,12 +253,12 @@ export async function briefSection(ctx: Ctx, p: ShootPage): Promise<HTMLElement 
         s.deliverables.length ? h('li', {}, h('b', {}, 'Deliver: '), delivShort(s.deliverables) || 'Raw footage') : null),
       h('p', { class: 'meta muted' }, 'The full brief shows once you have the job.'));
   }
-  if (ctx.me.role === 'owner') return ownerBrief(ctx, b, { shoot: p.id, grp: null, crew: p.crew.map((c) => ({ person_id: c.person_id, name: c.name })), editOnly: /^edit/i.test(p.kind ?? '') });
+  if (owner) return ownerBrief(ctx, b, { shoot: p.id, grp: null, crew: p.crew.map((c) => ({ person_id: c.person_id, name: c.name })), editOnly: /^edit/i.test(p.kind ?? ''), lead: ln });
   return whatToDo(ctx, b, p.id);
 }
 
 // Zuhayr: status line, who has seen it, the folded form, Save and Copy from last shoot.
-function ownerBrief(ctx: Ctx, b: Brief, o: { shoot: string | null; grp: string | null; crew: { person_id: string; name: string }[]; editOnly: boolean }, done?: () => void): HTMLElement {
+function ownerBrief(ctx: Ctx, b: Brief, o: { shoot: string | null; grp: string | null; crew: { person_id: string; name: string }[]; editOnly: boolean; lead?: LeadNotes | null }, done?: () => void): HTMLElement {
   const form = briefForm({ body: b.body, contact_name: b.contact?.name ?? '', contact_phone: b.contact?.phone ?? '', call_time: b.shoot?.call_time ?? null },
     { crew: o.crew, editOnly: o.editOnly });
   const msg = h('p', { class: 'msg', role: 'alert' });
@@ -257,8 +286,33 @@ function ownerBrief(ctx: Ctx, b: Brief, o: { shoot: string | null; grp: string |
   return h('section', { class: 'section brief', id: 'sec-brief' },
     h('div', { class: 'row-line' }, h('h3', {}, 'Brief'), status), seen,
     h('p', { class: 'meta muted' }, 'Crew holding the job see it. The contact goes only to crew on the shoot.'),
+    o.lead ? leadPanel(o.lead, form, o.editOnly) : null,
     form.el, msg, h('div', { class: 'actions mt8' }, save, copy,
       btn('Templates', () => ctx.go('jobtemplates'), 'btn small')));
+}
+
+// Zuhayr only: the Lead's Notes (the client's intake answers, 0051), read only, one line each with
+// "Copy into brief". Each line goes to the field it reads like; the picker changes it. Nothing is
+// saved until Save brief.
+function leadPanel(l: LeadNotes, form: BriefForm, editOnly: boolean): HTMLElement {
+  const wrap = (...kids: (HTMLElement | null)[]) => h('details', { class: 'fold bf-lead', open: true }, h('summary', {}, "From the lead's notes"), ...kids);
+  if (l.missing) return wrap(h('p', { class: 'meta muted' }, "This shoot's lead hasn't synced yet. Its notes show here after the next Leads sync."));
+  const list = noteLines(l.notes);
+  if (!list.length) return wrap(h('p', { class: 'meta muted' }, `${l.business ?? 'The lead'} has no notes yet.`));
+  const fields = COPY_FIELDS.filter(([k]) => !editOnly || (k !== 'address' && k !== 'access'));
+  return wrap(
+    h('p', { class: 'meta muted' }, `${l.business ?? 'Lead'} · read only`,
+      ...(l.url && /^https:\/\//.test(l.url) ? [' · ', h('a', { href: l.url, target: '_blank', rel: 'noopener' }, 'Open in Notion')] : [])),
+    h('ul', { class: 'bf-lead-list' }, ...list.map((line) => {
+      const to = sel(fields.map(([k, label]) => [k, label] as [string, string]), guessField(line));
+      to.setAttribute('aria-label', 'Copy into');
+      const copy = btn('Copy into brief', () => {
+        form.add(to.value as CopyField, line);
+        copy.textContent = 'Copied';
+        toast(`Added to ${fields.find(([k]) => k === to.value)?.[1] ?? 'the brief'}. Save brief to keep it.`);
+      });
+      return h('li', {}, h('p', { class: 'bf-lead-line' }, line), h('div', { class: 'bf-lead-act' }, to, copy));
+    })));
 }
 
 /** Zuhayr: the brief for a job with no shoot (All tickets → Brief), in a sheet. */
@@ -376,14 +430,6 @@ export function editCardBrief(tb: TicketBrief | undefined): HTMLElement | null {
 export function shootCardBrief(ctx: Ctx, tb: TicketBrief | undefined, shootId: string | null): HTMLElement | null {
   if (!tb || !shootId) return null;
   return h('div', { class: 'actions mt8' }, tb.updated ? h('span', { class: 'chip wn' }, 'Brief updated') : null,
-    btn('What to do', () => openShootAt(ctx, shootId, 'brief')));
+    btn('What to do', () => openShoot(ctx, shootId, 'jobs', 'brief')));
 }
 
-function openShootAt(ctx: Ctx, id: string, section: string): void {
-  openShoot(ctx, id, 'jobs');
-  let tries = 0;
-  const t = window.setInterval(() => {
-    const el = document.getElementById('sec-' + section);
-    if (el || ++tries > 30) { window.clearInterval(t); el?.scrollIntoView({ block: 'start' }); }
-  }, 100);
-}

@@ -65,7 +65,7 @@ function reminders(list: ApReminder[], ctx: Ctx): HTMLElement {
     h('div', { class: 'list' }, ...list.map((r) => {
       const done = h('button', { type: 'button', class: 'btn small' }, 'Done') as HTMLButtonElement;
       done.onclick = () => void run(done, () => reminderDone(r.id), 'Done.', ctx);
-      return h('div', { class: 'job ap-rem' },
+      return h('div', { class: 'job ap-rem', id: 'rem-' + r.id },
         h('div', { class: 'row-line' }, h('span', { class: 'chip ' + (/late|stalled/.test(r.kind) ? 'dg' : 'in') }, REMINDER_KIND[r.kind] ?? r.kind),
           h('span', { class: 'meta muted' }, ago(r.created_at))),
         h('p', { class: 'ap-title' }, r.title),

@@ -78,16 +78,6 @@ export const acceptOffer = (ctx: Ctx, btn: HTMLElement, rowSel: string, o: { off
 export async function declineOffer(act: Act, o: { offer_id: string }): Promise<void> {
   if (await ask('Decline this shoot?', 'Decline', 'It goes back to Zuhayr to offer to someone else.')) void act(async () => (await respondOffer(o.offer_id, false))[0], 'Declined.');
 }
-/** Open a shoot page, then scroll to one of its sections once it has drawn. */
-function openShootAt(ctx: Ctx, id: string, section?: string): void {
-  openShoot(ctx, id, 'home');
-  if (!section) return;
-  let tries = 0;
-  const t = window.setInterval(() => {
-    const el = document.getElementById('sec-' + section);
-    if (el || ++tries > 30) { window.clearInterval(t); el?.scrollIntoView({ block: 'start' }); }
-  }, 100);
-}
 /** Maps link for an address: Apple Maps on iPhone/iPad/Mac, Google Maps elsewhere. */
 const mapsUrl = (place: string) => (/iPhone|iPad|Macintosh/.test(navigator.userAgent)
   ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(place);
@@ -173,8 +163,8 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
   const shots = m?.shots ?? null;
   return [hero, shortcuts([
     ['Call sheet', () => openShoot(ctx, n.shoot_id, 'home')],
-    [shots === null ? 'Shot list' : `Shot list · ${shots}`, () => openShootAt(ctx, n.shoot_id, 'shots')],
-    ['Crew', () => openShootAt(ctx, n.shoot_id, 'crew')],
+    [shots === null ? 'Shot list' : `Shot list · ${shots}`, () => openShoot(ctx, n.shoot_id, 'home', 'shots')],
+    ['Crew', () => openShoot(ctx, n.shoot_id, 'home', 'crew')],
   ])];
 }
 
@@ -223,7 +213,8 @@ function shortcuts(list: [string, () => void][]): HTMLElement {
 
 // ---------------------------------------------------------------- 4. Needs you
 
-interface NeedRow { id?: string; wide?: boolean; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
+// quiet: listed in Needs you, but never takes the smart button over the day's steps ("Brief updated").
+interface NeedRow { id?: string; wide?: boolean; quiet?: boolean; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
 
 function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   const out: NeedRow[] = [];
@@ -423,11 +414,14 @@ export function smartCrew(d: HomeData, ctx: Ctx, act: Act, now = Date.now(), fir
       return { label: 'Call sheet', icon: 'film', run: () => openShoot(ctx, n.shoot_id, 'home') };
     }
   }
-  // Nothing booked today (or today's shoot is done and logged).
-  if (firstNeed) {
-    const b = firstNeed.actions[0] as HTMLButtonElement;
-    return { label: `${b.textContent}: ${firstNeed.title}`.slice(0, 44), run: () => b.click() };
-  }
+  // Nothing booked today (or today's shoot is done and logged): the top Needs you row. A quiet row
+  // (an unopened "Brief updated") comes after the next shoot's call sheet.
+  const needBtn = (r: NeedRow): Smart => {
+    const b = r.actions[0] as HTMLButtonElement;
+    return { label: `${b.textContent}: ${r.title}`.slice(0, 44), run: () => b.click() };
+  };
+  if (firstNeed?.quiet && n && !n.is_today) return { label: 'Call sheet', icon: 'film', run: () => openShoot(ctx, n.shoot_id, 'home') };
+  if (firstNeed) return needBtn(firstNeed);
   return { label: 'Grab a job', icon: 'up', run: () => (document.getElementById('sec-jobs') ? scrollTo('sec-jobs') : ctx.go('jobs')) };
 }
 
@@ -462,6 +456,13 @@ function smartButton(s: Smart): HTMLElement {
 
 // ---------------------------------------------------------------- the frame
 
+/** The smart button's Needs you row: the top-ranked one, a quiet row counted as just below Log hours (1.9). */
+const QUIET_RANK = 1.95;
+function firstFor(rows: NeedRow[]): NeedRow | undefined {
+  const r = (x: NeedRow) => (x.quiet ? Math.max(x.rank, QUIET_RANK) : x.rank);
+  return [...rows].sort((a, b) => r(a) - r(b))[0];
+}
+
 /** Glance, hero, shortcuts, Needs you, context block and the smart button, for this role. */
 export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLElement {
   const role = d.role;
@@ -471,7 +472,7 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
   const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
   const needs = needsBlock(rows, ob);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
-  const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), [...rows].sort((a, b) => a.rank - b.rank)[0]);
+  const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));
   return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, needs, context, smartButton(smart));
 }
 
@@ -482,4 +483,3 @@ export function frameSkeleton(d: null, ctx: Ctx): HTMLElement {
     h('div', { class: 'skel-block sk-row' }), h('div', { class: 'skel-block sk-row' }), h('div', { class: 'skel-block sk-row' }));
 }
 
-export const _test = { addDays, dayLabel, DAY_MS };

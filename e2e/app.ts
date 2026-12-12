@@ -165,10 +165,11 @@ export async function pageText(page: Page): Promise<string> {
 /** Open a fold (<details>) by its summary text. */
 export const fold = (scope: Page | Locator, text: string) => scope.locator('summary').filter({ hasText: text }).first();
 
-/** Run fn while a console error matching re is expected on this page (a request meant to fail). */
+/** Run fn while a console error matching re is expected on this page (a request meant to fail).
+ *  Kept for 5 s after: on a slow staging the browser logs the failed request after fn returns. */
 export async function expectConsole<T>(page: Page, re: RegExp, fn: () => Promise<T>): Promise<T> {
   allowed.set(page, re);
-  try { return await fn(); } finally { setTimeout(() => allowed.delete(page), 1000); }
+  try { return await fn(); } finally { setTimeout(() => allowed.delete(page), 5000); }
 }
 
 /** Visit every tab this person has (by sidebar position, so repeated labels work); run check(label, text) on each. */

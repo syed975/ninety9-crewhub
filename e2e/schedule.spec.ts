@@ -56,7 +56,8 @@ test('Back from a shoot page keeps the scroll position', async ({ as, phone }) =
   await goTab(page, 'Schedule', phone);
   await view(page, 'Agenda');
   // The last shoot in the next 30 days, far enough down that the list has to scroll.
-  const last = page.locator('#main').getByRole('button', { name: / – / }).last();
+  // (The owner's rows have Assign ▾ beside them since 0052: skip those buttons.)
+  const last = page.locator('#main button:not(.am-btn)').filter({ hasText: / – / }).last();
   await last.scrollIntoViewIfNeeded();
   await page.mouse.wheel(0, 200);
   const before = await page.evaluate(() => window.scrollY);

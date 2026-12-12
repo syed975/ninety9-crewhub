@@ -1,5 +1,5 @@
 // Shoot pages and offers (0020): crew open today's shoot from Home and check in; owner
-// offers an open part to a crew member, who accepts it on Home (Offered to you).
+// offers an open part (Huzaifa, picker; Zuhayr assigns from Assign ▾ since 0052), crew accept on Jobs.
 import { test, expect, title, toast, ready, goTab, rowWith, undo } from './app';
 import type { Page } from '@playwright/test';
 import { account, day, lit, resetTodayShoot, sql, tag } from './staging';
@@ -45,17 +45,25 @@ const state = async (shootId: string) => (await sql<{ status: string; mine: bool
   select t.status, coalesce(t.person_id = ${lit(account('crew1').personId)}, false) as mine, o.status as offer
     from public.tickets t join public.ticket_offers o on o.ticket_id = t.id where t.shoot_id = ${lit(shootId)}`))[0];
 
-/** Shoot page → the open shoot part's Assign → the picker (0044) → E2E Crew One's Assign or Offer. */
-async function pick(owner: Page, job: string, action: 'Assign' | 'Offer'): Promise<void> {
-  await owner.locator('#sec-open').getByRole('button', { name: 'Assign', exact: true }).click();
-  const sheet = owner.getByRole('dialog', { name: new RegExp(`^Who for ${job} · `) });
+/** Shoot page → the open shoot part → E2E Crew One. Owner: Assign ▾ (0052, assigns in one tap).
+ *  Partner: Offer → the picker sheet (0044) → Offer. */
+async function pick(page: Page, job: string, action: 'Assign' | 'Offer'): Promise<void> {
+  const esc = job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (action === 'Assign') {
+    await page.locator('#sec-open').getByRole('button', { name: new RegExp(`^Assign ${esc} · `) }).click();
+    const panel = page.locator('#sec-open').getByRole('group', { name: new RegExp(`^Assign ${esc} · `) });
+    await panel.locator('.am-pick').filter({ hasText: 'E2E Crew One' }).click();
+    // A clash asks once ("Assign anyway"); crew one has no shoot that day, so normally no ask.
+    const anyway = page.getByRole('button', { name: 'Assign anyway' });
+    if (await anyway.waitFor({ timeout: 1_500 }).then(() => true, () => false)) await anyway.click();
+    return;
+  }
+  await page.locator('#sec-open').getByRole('button', { name: 'Offer', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: new RegExp(`^Who for ${esc} · `) });
   await expect(sheet).toBeVisible();
   const row = sheet.locator('.pk-row').filter({ hasText: 'E2E Crew One' });
   await expect(row).toBeVisible(); // the list has loaded
-  await row.getByRole('button', { name: action, exact: true }).click();
-  // A clash asks once ("Assign anyway"); crew one has no shoot that day, so normally no ask.
-  const anyway = owner.getByRole('button', { name: 'Assign anyway' });
-  if (action === 'Assign' && await anyway.waitFor({ timeout: 1_500 }).then(() => true, () => false)) await anyway.click();
+  await row.getByRole('button', { name: 'Offer', exact: true }).click();
   await expect(sheet).toBeHidden();
 }
 
@@ -68,12 +76,12 @@ async function acceptOnJobs(page: Page, phone: boolean, job: string) {
   await expect(toast(page)).toContainText(`It's yours: ${job}`);
 }
 
-test('owner offers an open part; crew accept it and it goes through after the Undo window', async ({ as, phone }) => {
+test('partner offers an open part (owner assigns, F33); crew accept it and it goes through after the Undo window', async ({ as, phone }) => {
   const job = `E2E job ${tag()}`;
   const shootId = await offerShoot(job);
   try {
-    const owner = await as('owner');
-    await expect(title(owner)).toHaveText('Home');
+    const owner = await as('partner'); // Zuhayr assigns from Assign ▾ (0052); Huzaifa offers
+    await expect(title(owner)).not.toHaveText('');
     await owner.goto(`/?tab=shoots&shoot=${shootId}`);
     await expect(owner.getByRole('heading', { name: job, exact: true })).toBeVisible();
     await ready(owner);

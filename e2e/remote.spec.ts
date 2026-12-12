@@ -17,8 +17,11 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
   const owner = account('owner').personId!;
   // One run per action every 2 minutes: clear this test's own recent Health runs first.
   await sql(`delete from public.remote_runs where action = 'health' and by_person = ${lit(owner)} and started_at > now() - interval '3 minutes'`);
+  // Only the run this test starts (older Health runs stay in the log).
+  const [{ t0 }] = await sql<{ t0: string }>('select now()::text as t0');
   const last = async () => (await sql<{ status: string; result: string | null }>(
-    `select status, result from public.remote_runs where action = 'health' order by started_at desc limit 1`))[0] ?? null;
+    `select status, result from public.remote_runs where action = 'health' and started_at > ${lit(t0)}::timestamptz
+      order by started_at desc limit 1`))[0] ?? null;
 
   const page = await as('owner');
   await expect(title(page)).toHaveText('Home');
@@ -28,7 +31,7 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
   const btn = remote.getByRole('button').filter({ hasText: 'Health check' });
   await btn.click();
   // The function answers through pg_net; the button polls every 3 s while it runs.
-  await expect.poll(async () => (await last())?.status, { timeout: 60_000, intervals: [2_000] }).not.toBe('running');
+  await expect.poll(async () => (await last())?.status ?? 'not started', { timeout: 60_000, intervals: [2_000] }).toMatch(/^(ok|error)$/);
   const r = await last();
   expect(r?.result, 'Health check result').toBeTruthy();
   await expect(btn.locator('.rc-last .chip')).toHaveText(r!.status === 'ok' ? 'Done' : 'Failed', { timeout: 15_000 });

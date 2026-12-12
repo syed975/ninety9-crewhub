@@ -4200,6 +4200,177 @@ begin
 end $$;
 reset role;
 
+-- ---------------------------------------------------------------- 0043 MEGA onboarding
+-- 43. MEGA folder share (0043). mega_access: crew read only their own row and change it only
+-- through mega_give_email() / mega_accepted() (accepted only after Zuhayr marked Shared); they
+-- can't set shared / removed or touch anyone else's. Partner reads nothing unless
+-- settings.partner_mega (partner_money doesn't open it). Owner reads all, gets the Needs you
+-- rows, marks Shared (the person is notified). anon nothing. The Slack steps (mega_nudge,
+-- take_mega_ops) are server only and send each message once. Fixed test rows only.
+reset role;
+insert into public.people (id, name, email, role, active, slack_id) values
+  ('00000000-0000-0000-0000-0000000043d1', 'RLS Gone 43', 'rls-gone-43@example.test', 'crew', false, null),
+  ('00000000-0000-0000-0000-0000000043e1', 'RLS New 43', 'rls-new-43@example.test', 'crew', true, 'URLS43NEW')
+on conflict (id) do nothing;
+insert into public.mega_access (person_id, email, status, email_at) values
+  ('00000000-0000-0000-0000-0000000000c2', 'rls-b@mega.test', 'email_given', now())
+on conflict (person_id) do update set email = excluded.email, status = excluded.status;
+insert into public.mega_access (person_id, email, status, shared_at, accepted_at, ops_posted_at) values
+  ('00000000-0000-0000-0000-0000000043d1', 'rls-gone@mega.test', 'accepted', now() - interval '9 days', now() - interval '8 days', now())
+on conflict (person_id) do update set status = excluded.status;
+delete from public.mega_access where person_id in ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000043e1');
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb;
+begin
+  j := public.mega_me();
+  if not (j ->> 'applies')::boolean or j ->> 'status' <> 'none' then raise exception 'FAIL: crew mega_me %', j; end if;
+  if exists (select 1 from public.mega_access where person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew reads someone else''s MEGA email'; end if;
+  if exists (select 1 from public.mega_share_todo()) then raise exception 'FAIL: crew gets mega_todo rows'; end if;
+  perform pg_temp.rls_expect($q$insert into public.mega_access (person_id, email, status) values ('00000000-0000-0000-0000-0000000000c1', 'x@y.co', 'accepted')$q$, 'row-level security');
+  perform pg_temp.rls_expect($q$select public.mega_accepted()$q$, 'NOT_SHARED');
+  perform pg_temp.rls_expect($q$select public.mega_give_email('not an email')$q$, 'BAD_EMAIL');
+  perform public.mega_give_email('  RLS-A@Mega.test ');
+  if (select email || ':' || status from public.mega_access where person_id = '00000000-0000-0000-0000-0000000000c1') <> 'rls-a@mega.test:email_given' then
+    raise exception 'FAIL: mega_give_email'; end if;
+  -- Direct writes don't get through (no update policy for crew).
+  update public.mega_access set status = 'shared' where person_id = '00000000-0000-0000-0000-0000000000c1';
+  update public.mega_access set email = 'hijack@mega.test' where person_id = '00000000-0000-0000-0000-0000000000c2';
+  if (select status from public.mega_access where person_id = '00000000-0000-0000-0000-0000000000c1') <> 'email_given' then
+    raise exception 'FAIL: crew set their own MEGA status'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_accepted()$q$, 'NOT_SHARED');
+  perform pg_temp.rls_expect($q$select public.mega_mark('00000000-0000-0000-0000-0000000000c1', 'shared')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_mark('00000000-0000-0000-0000-0000000000c2', 'removed')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_set_email('00000000-0000-0000-0000-0000000000c2', 'x@y.co')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.mega_nudge(true)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.take_mega_ops()$q$, 'permission denied');
+  if not exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'mega' and not done) then
+    raise exception 'FAIL: crew onboarding has no open MEGA step'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select email from public.mega_access where person_id = '00000000-0000-0000-0000-0000000000c2') <> 'rls-b@mega.test' then
+    raise exception 'FAIL: crew changed someone else''s MEGA email'; end if;
+end $$;
+
+do $$
+declare pm boolean;
+begin
+  foreach pm in array array[false, true] loop
+    update public.settings set partner_money = pm, partner_mega = false where id = 1;
+    set local role authenticated;
+    perform set_config('request.jwt.claims',
+      '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+    if exists (select 1 from public.mega_access where person_id in ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000043d1')) then
+      raise exception 'FAIL: partner reads MEGA emails without partner_mega (partner_money %)', pm; end if;
+    if exists (select 1 from public.mega_share_todo()) then raise exception 'FAIL: partner gets mega_todo rows'; end if;
+    perform pg_temp.rls_expect($q$select public.mega_mark('00000000-0000-0000-0000-0000000000c2', 'shared')$q$, 'OWNER_ONLY');
+    update public.mega_access set status = 'shared' where person_id = '00000000-0000-0000-0000-0000000000c2';
+    if exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000b1' and step = 'mega') then
+      raise exception 'FAIL: partner has a MEGA onboarding step'; end if;
+    reset role;
+  end loop;
+  -- partner_mega on: reads crew rows (read only).
+  update public.settings set partner_money = false, partner_mega = true where id = 1;
+  set local role authenticated;
+  perform set_config('request.jwt.claims',
+    '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+  if not exists (select 1 from public.mega_access where person_id = '00000000-0000-0000-0000-0000000000c2') then
+    raise exception 'FAIL: partner_mega on, partner can''t read crew MEGA rows'; end if;
+  perform pg_temp.rls_expect($q$insert into public.mega_access (person_id, status) values ('00000000-0000-0000-0000-0000000043e1', 'accepted')$q$, 'row-level security');
+  reset role;
+  update public.settings set partner_mega = false where id = 1;
+  if (select status from public.mega_access where person_id = '00000000-0000-0000-0000-0000000000c2') <> 'email_given' then
+    raise exception 'FAIL: partner changed a MEGA status'; end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not (public.mega_me() ->> 'applies')::boolean is false then raise exception 'FAIL: owner mega_me applies'; end if;
+  if (select count(*) from public.mega_access where person_id in ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2', '00000000-0000-0000-0000-0000000043d1')) <> 3 then
+    raise exception 'FAIL: owner can''t read MEGA rows'; end if;
+  if not exists (select 1 from public.mega_share_todo() where kind = 'share' and person_id = '00000000-0000-0000-0000-0000000000c1' and email = 'rls-a@mega.test') then
+    raise exception 'FAIL: owner Needs you misses the share row'; end if;
+  if not exists (select 1 from public.mega_share_todo() where kind = 'remove' and person_id = '00000000-0000-0000-0000-0000000043d1') then
+    raise exception 'FAIL: owner Needs you misses the remove row'; end if;
+  if exists (select 1 from public.mega_share_todo() where kind = 'share' and person_id = '00000000-0000-0000-0000-0000000043d1') then
+    raise exception 'FAIL: share row for a deactivated person'; end if;
+  perform pg_temp.rls_expect($q$select public.mega_mark('00000000-0000-0000-0000-0000000043e1', 'shared')$q$, 'NO_EMAIL');
+  perform pg_temp.rls_expect($q$select public.mega_mark('00000000-0000-0000-0000-0000000000c1', 'boss')$q$, 'BAD_STEP');
+  perform pg_temp.rls_expect($q$select public.mega_set_email('00000000-0000-0000-0000-0000000000c2', 'nope')$q$, 'BAD_EMAIL');
+  perform public.mega_mark('00000000-0000-0000-0000-0000000000c1', 'shared');
+  if (select status from public.mega_access where person_id = '00000000-0000-0000-0000-0000000000c1') <> 'shared' then raise exception 'FAIL: mega_mark shared'; end if;
+  perform public.mega_mark('00000000-0000-0000-0000-0000000043d1', 'removed');
+  -- Already had the folder before this step: Zuhayr ticks it, no email needed, then undoes it.
+  if public.mega_mark('00000000-0000-0000-0000-0000000043e1', 'accepted') <> 'accepted' then raise exception 'FAIL: owner tick MEGA accepted'; end if;
+  if public.mega_mark('00000000-0000-0000-0000-0000000043e1', 'none') <> 'none' then raise exception 'FAIL: owner untick MEGA'; end if;
+  if exists (select 1 from public.mega_share_todo() where person_id in ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000043d1')) then
+    raise exception 'FAIL: done MEGA rows still in Needs you'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1' and kind = 'mega' and ref = 'mega:00000000-0000-0000-0000-0000000000c1') <> 1 then
+    raise exception 'FAIL: no MEGA shared notification'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform public.mega_accepted();
+  if public.mega_me() ->> 'status' <> 'accepted' then raise exception 'FAIL: mega_accepted'; end if;
+  if not exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'mega' and done) then
+    raise exception 'FAIL: MEGA onboarding step not done after accept'; end if;
+end $$;
+reset role;
+
+-- Server side: #ops once per accept; intro and reminder once per person.
+do $$
+declare n int;
+begin
+  if not exists (select 1 from public.take_mega_ops() where person_id = '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: take_mega_ops misses the accept'; end if;
+  if exists (select 1 from public.take_mega_ops() where person_id = '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: #ops post would repeat'; end if;
+  perform public.mega_nudge(true);
+  perform public.mega_nudge(true);
+  select count(*) into n from public.notifications where person_id = '00000000-0000-0000-0000-0000000043e1' and kind = 'mega';
+  if n <> 1 then raise exception 'FAIL: MEGA intro sent % times', n; end if;
+  update public.mega_access set intro_at = now() - interval '4 days' where person_id = '00000000-0000-0000-0000-0000000043e1';
+  perform public.mega_nudge(true);
+  perform public.mega_nudge(true);
+  select count(*) into n from public.notifications where person_id = '00000000-0000-0000-0000-0000000043e1' and kind = 'mega';
+  if n <> 2 then raise exception 'FAIL: MEGA email reminder count %', n; end if;
+  -- Shared 3 days ago, not accepted: one reminder.
+  update public.mega_access set email = 'rls-new@mega.test', status = 'shared', shared_at = now() - interval '3 days' where person_id = '00000000-0000-0000-0000-0000000043e1';
+  perform public.mega_nudge(true);
+  perform public.mega_nudge(true);
+  select count(*) into n from public.notifications where person_id = '00000000-0000-0000-0000-0000000043e1' and kind = 'mega';
+  if n <> 3 then raise exception 'FAIL: MEGA accept reminder count %', n; end if;
+end $$;
+
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.mega_me()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select 1 from public.mega_access$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.mega_give_email('a@b.co')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.mega_share_todo()$q$, 'permission denied');
+end $$;
+reset role;
+
 -- ---------------------------------------------------------------- 0044 crew flow
 -- 44. Crew flow (0044). Test rows by fixed id, 40 days out (no earlier section's shoots there).
 -- Zuhayr assigns crew A (marks + notification), A says Got it (B can't), a new holder clears

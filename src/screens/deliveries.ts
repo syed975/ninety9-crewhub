@@ -21,6 +21,7 @@ import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { emptyState } from './ui';
 import { folderMaking, openLink } from './upload';
+import { withMegaNote } from './megastep';
 import { jobsAt } from './jobs';
 
 export async function deliveriesScreen(ctx: Ctx): Promise<HTMLElement> {
@@ -76,7 +77,7 @@ export async function deliveriesScreen(ctx: Ctx): Promise<HTMLElement> {
     if (!e.ticket_id) return null;
     if (!folders) return h('p', { class: 'meta muted' }, "Links didn't load. Pull down to try again.");
     const dl = deliveryLink(f);
-    return f?.folder_url && dl.url ? h('div', { class: 'up-row' }, openLink(dl.url, 'Open ' + dl.label)) : folderMaking();
+    return f?.folder_url && dl.url ? h('div', { class: 'up-row' }, withMegaNote(openLink(dl.url, 'Open ' + dl.label))) : folderMaking();
   };
 
   // Approve (5 s Undo, then edit_review): Delivered, ticket done, the editor told. Needs changes:

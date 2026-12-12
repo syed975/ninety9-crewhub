@@ -63,6 +63,9 @@ const READ_ONLY_RPCS = {
   // 0036: stable; nothing without a signed-in person
   task_folders: {},
   my_footage_folders: {},
+  // 0043 MEGA share: stable; nothing without a signed-in person
+  mega_me: {},
+  mega_share_todo: {},
   // 0029 Schedule lanes: owner/partner only; nothing without a signed-in person
   schedule_lanes: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },
   // 0028 edit board + gear: stable; return nothing without a signed-in person

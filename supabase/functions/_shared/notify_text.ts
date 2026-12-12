@@ -1,14 +1,14 @@
 // Notification text helpers (no database, no network) so they can be unit tested.
 import { APP_URL } from './slack.ts';
 
-export type Kind = 'claim' | 'grab' | 'shoot' | 'reply' | 'hours' | 'edit' | 'board' | 'offer' | 'pay' | 'onboarding' | 'gear' | 'clock' | 'task' | 'upload' | 'delivered' | 'avail';
+export type Kind = 'claim' | 'grab' | 'shoot' | 'reply' | 'hours' | 'edit' | 'board' | 'offer' | 'pay' | 'onboarding' | 'gear' | 'clock' | 'task' | 'upload' | 'delivered' | 'avail' | 'mega';
 
 /**
  * Kinds whose Slack DM is sent from here. grab and shoot already have their own DMs
  * (sync.ts, slack-actions), which check slackAllowed(). hours and pay (0022) never go to Slack (pay
  * status stays in the app), board stays in the app + push, claim is before Slack exists.
  */
-export const SLACK_HERE: Kind[] = ['reply', 'edit', 'offer', 'task']; // offer: 0020 shoot offers; task: 0036 crew tasks
+export const SLACK_HERE: Kind[] = ['reply', 'edit', 'offer', 'task', 'mega']; // offer: 0020 shoot offers; task: 0036 crew tasks; mega: 0043 MEGA folder steps
 
 /** The app address a notification opens: "/?tab=hub&section=board&n=<id>" (n marks it read). */
 export function pushUrl(id: string, link: string | null): string {
@@ -20,3 +20,8 @@ export function slackText(title: string, body: string | null, link: string | nul
   return `${title}${body ? ': ' + body : ''}. ${APP_URL}/${link ?? ''}`;
 }
 
+
+/** #ops line when someone accepted the Ninety9 Crew folder (0043). Name only, no email. */
+export function megaOpsText(name: string): string {
+  return `${name} accepted the Ninety9 Crew folder in MEGA.`;
+}

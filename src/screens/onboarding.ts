@@ -13,6 +13,8 @@ import { AUTO_STEPS, OWNER_STEPS, STEP_LABEL, onboarding, setStep, tickMine, typ
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { openResourceByHubKey } from './resources';
+import { megaMark, megaMe } from '../lib/megaaccess';
+import { megaStep } from './megastep';
 import '../styles/team.css';
 
 const pct = (rows: StepRow[]) => (rows.length ? Math.round((rows.filter((r) => r.done).length / rows.length) * 100) : 0);
@@ -37,7 +39,8 @@ export async function onboardingCard(ctx: Ctx): Promise<HTMLElement | null> {
   if (mine.every((r) => r.done)) return null;
 
   // Resources tab may be switched off; then the rules are just below on the Hub.
-  const rows = await moduleRows();
+  // MEGA step (0043): its own block under the row (email → waiting → accept).
+  const [rows, mega] = await Promise.all([moduleRows(), mine.some((r) => r.step === 'mega' && !r.done) ? megaMe() : Promise.resolve(null)]);
   const res = rows?.find((r) => r.key === 'resources');
   const hasResources = res ? res.enabled && res.roles.includes(me.role) : true;
 
@@ -49,6 +52,7 @@ export async function onboardingCard(ctx: Ctx): Promise<HTMLElement | null> {
       case 'notifications': return btn('Turn on', ctx.openInstall);
       case 'slack': return btn('Link', () => ctx.go('me'));
       case 'profile': return btn('Finish', ctx.editSetup);
+      case 'mega': return mega ? null : btn('Set up', () => ctx.go('me', 'mega'));
       case 'rules_read': return hasResources
         ? btn('Read', () => { openResourceByHubKey('rules'); ctx.go('resources'); })
         : btn('I read them', () => tickLater(ctx, 'rules_read'));
@@ -60,10 +64,13 @@ export async function onboardingCard(ctx: Ctx): Promise<HTMLElement | null> {
   return h('div', { class: 'section ob', id: 'sec-onboarding' },
     h('h2', {}, 'Getting started'),
     meter(n, 'Getting started progress'),
-    h('div', { class: 'list mt8' }, ...mine.map((r) => h('div', { class: 'row ob-step' + (r.done ? ' done' : ''), 'data-step': r.step },
-      h('span', { class: 'ob-box' + (r.done ? ' on' : ''), 'aria-hidden': 'true' }),
-      h('div', { class: 'grow' }, h('span', { class: 'sr' }, r.done ? 'Done: ' : 'Not done: '), STEP_LABEL[r.step]),
-      action(r)))));
+    h('div', { class: 'list mt8' }, ...mine.map((r) => {
+      const row = h('div', { class: 'row ob-step' + (r.done ? ' done' : ''), 'data-step': r.step },
+        h('span', { class: 'ob-box' + (r.done ? ' on' : ''), 'aria-hidden': 'true' }),
+        h('div', { class: 'grow' }, h('span', { class: 'sr' }, r.done ? 'Done: ' : 'Not done: '), STEP_LABEL[r.step]),
+        action(r));
+      return r.step === 'mega' && !r.done && mega ? h('div', { class: 'ob-mega', id: 'sec-mega' }, row, megaStep(mega, ctx.refresh)) : row;
+    })));
 }
 
 /** Tick one of my own steps, with Undo: the row shows done at once (undo.ts). */
@@ -92,7 +99,9 @@ export async function onboardingSection(ctx: Ctx): Promise<HTMLElement> {
   people.sort((a, b) => pct(rowsOf(a.person_id)) - pct(rowsOf(b.person_id)) || a.name.localeCompare(b.name));
 
   const stepLine = (r: StepRow) => {
-    const auto = AUTO_STEPS.includes(r.step);
+    // MEGA (0043): automatic, but Zuhayr can tick it for someone who already has the folder.
+    const mega = r.step === 'mega';
+    const auto = AUTO_STEPS.includes(r.step) && !mega;
     const tick = owner && !auto
       ? h('input', { type: 'checkbox', checked: r.done, 'aria-label': `${STEP_LABEL[r.step]} for ${r.name}`,
         // Ticked at once, with Undo; saved when the Undo window closes (undo.ts).
@@ -102,12 +111,12 @@ export async function onboardingSection(ctx: Ctx): Promise<HTMLElement> {
           undoable(on ? 'Ticked.' : 'Unticked.', {
             apply: () => {},
             revert: () => { box.checked = !on; },
-            commit: () => setStep(r.person_id, r.step, on, me.id),
+            commit: () => (mega ? megaMark(r.person_id, on ? 'accepted' : 'none') : setStep(r.person_id, r.step, on, me.id)),
             after: (err) => { if (!err) refresh(); },
           });
         }) as EventListener })
       : h('span', { class: 'ob-box' + (r.done ? ' on' : ''), 'aria-hidden': 'true' });
-    const note = auto ? 'Automatic' : OWNER_STEPS.includes(r.step) ? 'Zuhayr ticks' : 'They tick';
+    const note = mega ? 'They connect it' : auto ? 'Automatic' : OWNER_STEPS.includes(r.step) ? 'Zuhayr ticks' : 'They tick';
     return h('label', { class: 'cbx ob-line' + (r.done ? ' done' : '') }, tick,
       h('span', { class: 'grow' }, STEP_LABEL[r.step]),
       h('span', { class: 'meta muted' }, r.done && r.done_at ? shortDate(r.done_at) : note));

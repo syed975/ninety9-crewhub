@@ -1,0 +1,14 @@
+/* MEGA step (0043): Getting started, Me → MEGA, the note under job links, Zuhayr's share rows. Theme tokens only. */
+.mega-head { display: flex; align-items: center; gap: 10px; }
+.mega-head h2 { margin: 0; }
+.mega-chip { flex: none; }
+.mega-step { display: grid; gap: 8px; margin-top: 8px; }
+.mega-step p { margin: 0; }
+.mega-step > .btn { justify-self: start; }
+.mega-form input { font-size: 16px; min-height: var(--touch-min); }
+.mega-steps { margin: 0; padding-left: 20px; color: var(--text2); font-size: 15px; line-height: 1.45; }
+.mega-steps li { margin: 2px 0; }
+.ob-mega .mega-step { padding: 0 0 12px 34px; }
+.mega-need { display: grid; gap: 6px; justify-items: start; width: 100%; margin-top: 4px; }
+.mega-need p { margin: 0; color: var(--text2); }
+.nrow-a .btn.mega-copied { border-color: var(--accent); }

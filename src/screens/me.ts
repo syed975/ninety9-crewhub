@@ -11,11 +11,12 @@ import { notifyPrefsSection } from './notify-prefs';
 import { appearanceSection } from './appearance';
 import { field } from './ui';
 import { requestStatus } from '../lib/status';
+import { megaSection } from './megastep';
 
 const KINDS = ['Gear', 'Shoot details', 'Edit help', 'Pay or hours', 'Time off', 'Other'];
 
 export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void, openInstall: () => void): Promise<HTMLElement> {
-  const [p, needs, revs, slackId, invite, prefs] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id), slackInviteLink(), notifyPrefsSection(me.id, refresh)]);
+  const [p, needs, revs, slackId, invite, prefs, mega] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id), slackInviteLink(), notifyPrefsSection(me.id, refresh), megaSection(refresh)]);
   const row = (k: string, v: string | null | undefined) => v ? h('div', { class: 'row' }, h('span', { class: 'meta' }, k), h('span', {}, v)) : null;
 
   // Labels above, plain errors under the field (F14).
@@ -58,6 +59,7 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
         row('Slack', p?.slack_handle), row('Shirt', p?.shirt), row('Emergency contact', p?.ec_name ? `${p.ec_name} · ${p.ec_phone ?? ''}` : null)),
       h('button', { type: 'button', class: 'btn mt10', onclick: editSetup as EventListener }, 'Edit my info')),
     slackSection,
+    mega, // MEGA folder share (0043); null for Zuhayr
     // Zuhayr doesn't ask himself.
     me.role === 'owner' ? null : h('div', { class: 'section', id: 'sec-ask' }, h('h2', {}, 'Ask Zuhayr'), h('div', { class: 'form' }, kind.el, body.el, h('div', {}, send))),
     needs.length && me.role !== 'owner' ? h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, 'Your requests'),

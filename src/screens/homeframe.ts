@@ -20,7 +20,7 @@ import { openShoot } from '../lib/shootlink';
 import { centralAt, centralHour, countdown, day, dayLong, plusDays, todayCentral, weekday } from '../lib/when';
 import { fetchHome } from '../lib/home';
 import { ask } from '../lib/ask';
-import { undoable } from '../lib/undo';
+import { toast, undoable } from '../lib/undo';
 import type { Ctx } from '../modules/types';
 import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
@@ -30,7 +30,10 @@ import { ackTicket } from '../lib/crewflow';
 import { doneUploading } from '../lib/mega';
 import { logHours } from '../lib/data';
 import { confirmCall } from '../lib/shoots';
+import { megaMark, MEGA_FM } from '../lib/megaaccess';
+import { megaNote } from './megastep';
 import '../styles/crewflow.css';
+import '../styles/megastep.css';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -262,7 +265,8 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
     out.push({ wide: true, rank: 0.8, chip: ['Upload', 'wn'], title: u.title,
       detail: [dayLabel(u.day, d.today), u.raw_url ? 'footage goes in Raw' : 'folder is being made'].join(' · '),
       actions: [u.raw_url ? h('a', { class: 'btn small primary', href: u.raw_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open Raw') : go('Details', () => openShoot(ctx, u.shoot_id, 'home')),
-        laterBtn('Done uploading', (b) => later(ctx, b, '.nrow', 'Upload marked done. Zuhayr is told.', () => doneUploading(u.ticket_id)))] });
+        laterBtn('Done uploading', (b) => later(ctx, b, '.nrow', 'Upload marked done. Zuhayr is told.', () => doneUploading(u.ticket_id))),
+        ...(u.raw_url ? [megaNote()] : [])] }); // Raw only opens with the Ninety9 Crew share (0043)
   }
   for (const u of (d.flow?.uploads ?? []).filter((x) => !x.logged && x.hours > 0 && !d.clock)) {
     out.push({ wide: true, rank: 1.9, chip: ['Hours', 'in'], title: `${u.hours}h for ${u.title}`, detail: `${dayLabel(u.day, d.today)} · booked hours, Zuhayr approves`,
@@ -297,7 +301,30 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
   // Setup waiting on Zuhayr (F24): calm, with the one-line fix. Real sync failures stay red in the header.
   const setup: NeedRow[] = setupNeeds(d.sync?.state ?? []).map((x) => ({ rank: 2.5, chip: ['Setup', 'in'] as [string, string],
     title: `Needs setup: ${x.what}`, detail: x.fix, actions: [go('Details', () => ctx.go('dash', 'sync'))] }));
-  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...teamTaskNeeds(d, ctx)];
+  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...megaNeeds(d, ctx), ...teamTaskNeeds(d, ctx)];
+}
+
+/** Zuhayr: share Ninety9 Crew with someone who gave their MEGA email, or remove someone who
+ *  was deactivated (0043). Shared tells the person (app + Slack); both are undoable. */
+function megaNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
+  return (d.mega ?? []).map((m) => {
+    const first = m.name.split(' ')[0];
+    if (m.kind === 'remove') {
+      return { rank: 2.3, chip: ['MEGA', 'wn'] as [string, string], title: `Remove ${m.name} from Ninety9 Crew in MEGA`,
+        detail: m.email ? `${m.email} · deactivated` : 'Deactivated', wide: true,
+        actions: [h('a', { class: 'btn small', href: MEGA_FM, target: '_blank', rel: 'noopener noreferrer' }, 'Open MEGA'),
+          laterBtn('Removed', (b) => later(ctx, b, '.nrow', `${first} removed from Ninety9 Crew.`, () => megaMark(m.person_id, 'removed')))] };
+    }
+    const copy = h('button', { type: 'button', class: 'btn small', onclick: (async (e: Event) => {
+      const b = e.currentTarget as HTMLButtonElement;
+      try { await navigator.clipboard.writeText(m.email ?? ''); b.textContent = 'Copied'; b.classList.add('mega-copied'); }
+      catch { toast(m.email ?? ''); } // no clipboard: show it so it can be copied by hand
+    }) as EventListener }, 'Copy email');
+    return { rank: 2.3, chip: ['MEGA', 'in'] as [string, string], title: `Share Ninety9 Crew with ${m.name} (${m.email})`,
+      detail: 'From your main MEGA: Ninety9 Crew → Share folder, Read and write. Then tap Shared.', wide: true,
+      actions: [copy, h('a', { class: 'btn small', href: MEGA_FM, target: '_blank', rel: 'noopener noreferrer' }, 'Open MEGA'),
+        laterBtn('Shared', (b) => later(ctx, b, '.nrow', `Shared. ${first} gets a message to accept it.`, () => megaMark(m.person_id, 'shared')))] };
+  });
 }
 
 /** Zuhayr / Huzaifa: crew tasks that are late, and ones done in the last day (0036). */

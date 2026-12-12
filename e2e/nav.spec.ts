@@ -51,7 +51,7 @@ test('old ?tab=shoots and ?tab=hub links land somewhere sensible', async ({ as }
   await expect(title(owner)).toHaveText('Hub');
 });
 
-test('a crew grab that clashes is refused with "Clashes with"', async ({ as, phone }) => {
+test('a clashing job shows "Clashes with" and no Grab on Jobs; the server refuses the grab too', async ({ as, phone }) => {
   const job = `E2E job ${tag()}`;
   const shoot = await resetTodayShoot();
   await makeJob(job, 0, '11 AM', '12 PM'); // inside crew one's 10 AM–1 PM shoot
@@ -59,13 +59,21 @@ test('a crew grab that clashes is refused with "Clashes with"', async ({ as, pho
     const page = await as('crew1');
     await expect(title(page)).toHaveText('Home');
     await goTab(page, 'Jobs', phone); // opens on To shoot (0036): my shoots, then open to grab
-    const card = page.locator('#sec-shoot').locator('div', { hasText: job }).filter({ has: page.getByRole('button', { name: /^Grab/ }) }).last();
-    await expectConsole(page, /status of 400/, async () => {
-      await card.getByRole('button', { name: /^Grab/ }).first().click();
-      await expect(card).toContainText(`Clashes with ${shoot.title}`);
-    });
+    // F27: the card says why up front and has no Grab button for the shoot.
+    const card = page.locator('#sec-shoot .oj-clash').filter({ hasText: `Clashes with ${shoot.title}. You can't be on both.` });
+    await expect(card).toHaveCount(1);
+    const cardBox = card.locator('xpath=ancestor::div[contains(concat(" ", @class, " "), " job ")][1]');
+    await expect(cardBox).toContainText(job);
+    await expect(cardBox.getByRole('button', { name: /^Grab/ })).toHaveCount(0);
+    // Straight to the API: still refused (0032 trigger).
+    const [{ id }] = await sql<{ id: string }>(`select id from public.tickets where title = ${lit(job)}`);
+    const err = await expectConsole(page, /status of 400/, () => page.evaluate(async (t) => {
+      type Sb = { rpc: (f: string, a: object) => Promise<{ error: { message: string } | null }> };
+      return (await (window as unknown as { __crewhubSupabase: Sb }).__crewhubSupabase.rpc('grab_ticket', { ticket: t, with_edit: false })).error?.message ?? null;
+    }, id));
+    expect(err, 'grab_ticket on a clashing job').toContain('Clashes with');
     const [db] = await sql<{ status: string }>(`select status from public.tickets where title = ${lit(job)}`);
-    expect(db.status).toBe('open'); // the server refused it
+    expect(db.status).toBe('open');
   } finally {
     await dropJob(job);
   }

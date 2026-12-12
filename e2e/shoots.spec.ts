@@ -45,6 +45,20 @@ const state = async (shootId: string) => (await sql<{ status: string; mine: bool
   select t.status, coalesce(t.person_id = ${lit(account('crew1').personId)}, false) as mine, o.status as offer
     from public.tickets t join public.ticket_offers o on o.ticket_id = t.id where t.shoot_id = ${lit(shootId)}`))[0];
 
+/** Shoot page → the open shoot part's Assign → the picker (0044) → E2E Crew One's Assign or Offer. */
+async function pick(owner: Page, job: string, action: 'Assign' | 'Offer'): Promise<void> {
+  await owner.locator('#sec-open').getByRole('button', { name: 'Assign', exact: true }).click();
+  const sheet = owner.getByRole('dialog', { name: new RegExp(`^Who for ${job} · `) });
+  await expect(sheet).toBeVisible();
+  const row = sheet.locator('.pk-row').filter({ hasText: 'E2E Crew One' });
+  await expect(row).toBeVisible(); // the list has loaded
+  await row.getByRole('button', { name: action, exact: true }).click();
+  // A clash asks once ("Assign anyway"); crew one has no shoot that day, so normally no ask.
+  const anyway = owner.getByRole('button', { name: 'Assign anyway' });
+  if (action === 'Assign' && await anyway.waitFor({ timeout: 1_500 }).then(() => true, () => false)) await anyway.click();
+  await expect(sheet).toBeHidden();
+}
+
 // Crew: Jobs → Offers → Accept. Accept is undoable (F14): the call goes out after 5 seconds.
 async function acceptOnJobs(page: Page, phone: boolean, job: string) {
   await goTab(page, 'Jobs', phone);
@@ -63,10 +77,8 @@ test('owner offers an open part; crew accept it and it goes through after the Un
     await owner.goto(`/?tab=shoots&shoot=${shootId}`);
     await expect(owner.getByRole('heading', { name: job, exact: true })).toBeVisible();
     await ready(owner);
-    const open = rowWith(owner.locator('#sec-open'), 'shoot', 'Offer');
-    await open.getByLabel('Offer to').selectOption(account('crew1').personId!);
-    await open.getByRole('button', { name: 'Offer', exact: true }).click();
-    await expect(toast(owner)).toContainText('Offer sent.');
+    await pick(owner, job, 'Offer');
+    await expect(toast(owner)).toContainText('Offered to E2E.');
 
     const crew = await as('crew1');
     await expect(title(crew)).toHaveText('Home');
@@ -93,6 +105,48 @@ test('accept an offer, then Undo within 5 seconds: nothing changes on the server
     await crew.waitForTimeout(7_000); // past the 5-second window
     expect(await state(shootId)).toEqual({ status: 'open', mine: false, offer: 'offered' });
   } finally {
+    await dropShoot(shootId);
+  }
+});
+
+test('owner assigns from the picker; crew tap Got it on Home; owner sees it was seen', async ({ as, phone }) => {
+  const job = `E2E job ${tag()}`;
+  const shootId = await offerShoot(job);
+  const seen = async () => (await sql<{ mine: boolean; assigned: boolean; seen: boolean }>(`
+    select coalesce(person_id = ${lit(account('crew1').personId)}, false) as mine, assigned_by is not null as assigned, seen_at is not null as seen
+      from public.tickets where shoot_id = ${lit(shootId)} and part = 'shoot'`))[0];
+  try {
+    const owner = await as('owner');
+    await expect(title(owner)).toHaveText('Home');
+    await owner.goto(`/?tab=shoots&shoot=${shootId}`);
+    await expect(owner.getByRole('heading', { name: job, exact: true })).toBeVisible();
+    await ready(owner);
+    await pick(owner, job, 'Assign');
+    await expect(toast(owner)).toContainText('Assigned to E2E. They get a notification and a Got it on Home.');
+    expect(await seen()).toEqual({ mine: true, assigned: true, seen: false });
+
+    // Owner: All tickets says not seen yet.
+    const allRow = () => owner.locator('#sec-all .job').filter({ hasText: job });
+    await goTab(owner, 'Jobs', phone);
+    await owner.getByRole('tablist', { name: 'Jobs' }).getByRole('tab', { name: /^All tickets/ }).click();
+    await ready(owner);
+    await expect(allRow()).toContainText('Assigned · not seen yet');
+
+    // Crew: Home → Needs you → Got it (undoable), then it's saved.
+    const crew = await as('crew1');
+    await expect(title(crew)).toHaveText('Home');
+    await ready(crew);
+    await rowWith(crew.locator('#main'), job, 'Got it').getByRole('button', { name: 'Got it', exact: true }).click();
+    await expect(toast(crew)).toContainText('sees you saw it.');
+    await expect.poll(seen, { timeout: 20_000 }).toEqual({ mine: true, assigned: true, seen: true });
+
+    await owner.reload();
+    await ready(owner);
+    await owner.getByRole('tablist', { name: 'Jobs' }).getByRole('tab', { name: /^All tickets/ }).click();
+    await ready(owner);
+    await expect(allRow()).toContainText(/Assigned · seen .+/);
+  } finally {
+    await sql(`delete from public.notifications where ref like ${lit('%' + shootId + '%')}`);
     await dropShoot(shootId);
   }
 });

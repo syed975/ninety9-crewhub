@@ -5428,6 +5428,44 @@ begin
   perform pg_temp.rls_expect($q$select public.remote_panel()$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.feed_needs()$q$, 'permission denied');
 end $$;
+
+-- 55. Auto-book knows a client only by the full name (0055).
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.clients (id, name) values ('00000000-0000-0000-0000-00000055c11a', 'Rlsfiftyfive Bakery')
+on conflict (id) do nothing;
+do $$
+begin
+  if not public.ab_known_client('rlsfiftyfive  bakery!') then raise exception 'FAIL: full name with other case/spacing not known'; end if;
+  if public.ab_known_client('Rlsfiftyfive Khan') then raise exception 'FAIL: same first word, other client, counted as known'; end if;
+  if public.ab_known_client('Rlsfiftyfive') then raise exception 'FAIL: first word alone counted as known'; end if;
+  if has_function_privilege('authenticated', 'public.ab_known_client(text)', 'execute') then raise exception 'FAIL: app can call ab_known_client'; end if;
+end $$;
+
+-- 58. Auto-book fills price, deposit, lead and length from what Slate knows (0058).
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.clients (id, name) values ('00000000-0000-0000-0000-00000058c11a', 'Rlsfiftyeight Studio')
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, job_value, deal_stage) values ('rls-58-lead', 'Rlsfiftyeight Studio', 800, 'Yes')
+on conflict (notion_id) do update set job_value = excluded.job_value;
+update public.settings set auto_book = true where id = 1;
+do $$
+declare f record;
+begin
+  perform public.booking_proposals_import(jsonb_build_array(
+    jsonb_build_object('source', 'Messages', 'who', 'Rls58', 'client', 'Rlsfiftyeight Studio', 'type', 'Event video',
+                       'date', (public.central_today() + 58)::text, 'time', '5 PM', 'confidence', 'CONFIRMED')));
+  perform public.auto_book_run();
+  select * into f from public.sales_finalizations where business = 'Rlsfiftyeight Studio' and auto order by created_at desc limit 1;
+  if f.id is null then raise exception 'FAIL: 58 not auto-booked'; end if;
+  if f.lead_notion_id is distinct from 'rls-58-lead' then raise exception 'FAIL: 58 lead not linked'; end if;
+  if f.price <> 800 or f.deposit <> 400 then raise exception 'FAIL: 58 price/deposit % / %', f.price, f.deposit; end if;
+  if f.hours <> 4 then raise exception 'FAIL: 58 event length %', f.hours; end if;
+end $$;
+
 reset role;
 
 select 'RLS OK' as result;

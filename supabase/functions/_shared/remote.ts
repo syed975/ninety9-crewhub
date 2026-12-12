@@ -36,3 +36,13 @@ export function healthResult(checks: Record<string, string>, sync: { source: str
   const hard = missing.filter((k) => k !== 'GH_DISPATCH_TOKEN');
   return { ok: !hard.length && !errs.length, text: parts.join(' ') || 'All good.' };
 }
+
+/** Sync leads now (0054): syncLeads()'s line ("changed: 3 lead(s), 0 dropped, …") or its error. */
+export function leadsResult(out: string): string {
+  if (/^error/.test(out)) {
+    const m = out.replace(/^error:\s*/, '');
+    return /Leads not shared/.test(m) ? 'Needs setup: share Notion Leads with the CrewHub connection.' : `Didn't sync: ${m}`;
+  }
+  const n = /(\d+) lead/.exec(out)?.[1] ?? '0';
+  return `Leads synced. ${n} ${n === '1' ? 'lead' : 'leads'} ${/^full/.test(out) ? 'read in full' : 'changed'}.`;
+}

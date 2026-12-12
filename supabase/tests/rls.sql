@@ -5240,5 +5240,195 @@ begin
 end $$;
 reset role;
 
+-- 54. Agent feed, remote control v2, auto-book (0054).
+-- agent_reports is Zuhayr's only. agent_feed_import is server only: checked and capped, upsert
+-- on ref, unknown agents added and flagged new, tasks open, bookings go to booking_proposals and
+-- a CONFIRMED one for a known client with no shoot that day is auto-booked (REQUEST and a
+-- duplicate are not), Undo works. Remote v2 actions are owner only. Dates are 54+ days out, so
+-- no check depends on the time of day.
+update public.settings set auto_book = true where id = 1;
+insert into public.clients (id, name) values
+  ('00000000-0000-0000-0000-00000054c11a', 'Rlsfiftyfour Gamma'),
+  ('00000000-0000-0000-0000-00000054c11b', 'Rlsfiftyfourd Delta'),
+  ('00000000-0000-0000-0000-00000054c11c', 'Rlsfiftyfourr Request')
+on conflict (id) do nothing;
+insert into public.shoots (id, title, day, status) values
+  ('00000000-0000-0000-0000-0000000054a1', 'Rlsfiftyfourd Delta shoot', public.central_today() + 54, 'scheduled')
+on conflict (id) do nothing;
+delete from public.remote_runs where action in ('dealclock', 'agent', 'tell') and started_at > now() - interval '3 minutes';
+
+do $$
+declare
+  j jsonb;
+  aid uuid;
+begin
+  if has_function_privilege('authenticated', 'public.agent_feed_import(jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.agent_feed_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.auto_book_run()', 'execute')
+     or has_function_privilege('authenticated', 'public.sales_cancel_todo()', 'execute') then
+    raise exception 'FAIL: the app can run a server-only agent feed function'; end if;
+  j := public.agent_feed_import(jsonb_build_array(
+    jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'status', 'title', 'RLS54 status one', 'ref', 'rls54-status', '_file', 'a.json'),
+    jsonb_build_object('v', 1, 'agent', 'Rls54 New Bot!!', 'kind', 'task', 'title', repeat('t', 500), 'link', 'http://not-https.example', 'ref', 'rls54-task'),
+    jsonb_build_object('v', 2, 'agent', 'Researcher', 'kind', 'note', 'title', 'RLS54 wrong version'),
+    jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'shout', 'title', 'RLS54 bad kind'),
+    jsonb_build_object('v', 1, 'agent', '!!!', 'kind', 'note', 'title', 'RLS54 bad agent'),
+    jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'lead', 'title', 'RLS54 lead', 'ref', 'rls54-lead',
+                       'data', jsonb_build_object('notion_id', '0123ABCD-0123-0123-0123-0123456789ab')),
+    jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'booking', 'title', 'RLS54 confirmed', 'ref', 'rls54-b1',
+                       'data', jsonb_build_object('client', 'Rlsfiftyfour Gamma', 'date', (public.central_today() + 55)::text, 'time', '6 PM', 'confidence', 'CONFIRMED')),
+    jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'booking', 'title', 'RLS54 request', 'ref', 'rls54-b2',
+                       'data', jsonb_build_object('client', 'Rlsfiftyfourr Request', 'date', (public.central_today() + 56)::text, 'confidence', 'REQUEST')),
+    jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'booking', 'title', 'RLS54 dup', 'ref', 'rls54-b3',
+                       'data', jsonb_build_object('client', 'Rlsfiftyfourd Delta', 'date', (public.central_today() + 54)::text, 'time', '10 AM', 'confidence', 'CONFIRMED')),
+    jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'booking', 'title', 'RLS54 stranger', 'ref', 'rls54-b4',
+                       'data', jsonb_build_object('client', 'Zzrlsunknown Person', 'date', (public.central_today() + 57)::text, 'time', '1 PM', 'confidence', 'CONFIRMED'))));
+  if (j ->> 'skipped')::int <> 3 then raise exception 'FAIL: agent_feed_import skipped % rows, wanted 3', j ->> 'skipped'; end if;
+  if (j ->> 'added')::int <> 7 then raise exception 'FAIL: agent_feed_import added % rows, wanted 7', j ->> 'added'; end if;
+  if not (j -> 'new_agents') ? 'Rls54 New Bot' then raise exception 'FAIL: unknown agent not added (%)', j -> 'new_agents'; end if;
+  select id into aid from public.sales_agents where name = 'Rls54 New Bot' and active and is_new;
+  if aid is null then raise exception 'FAIL: new agent not on and flagged new'; end if;
+  if (select length(title) from public.agent_reports where ref = 'rls54-task') <> 200 then raise exception 'FAIL: title not capped at 200'; end if;
+  if (select link from public.agent_reports where ref = 'rls54-task') is not null then raise exception 'FAIL: a non-https link was kept'; end if;
+  if (select state from public.agent_reports where ref = 'rls54-task') <> 'open' then raise exception 'FAIL: task not open'; end if;
+  if (select notion_id from public.agent_reports where ref = 'rls54-lead') is distinct from '0123abcd0123012301230123456789ab' then
+    raise exception 'FAIL: lead notion_id not normalized'; end if;
+  -- Re-send with the same ref: the same row, updated.
+  j := public.agent_feed_import(jsonb_build_array(
+    jsonb_build_object('v', 1, 'agent', 'researcher', 'kind', 'status', 'title', 'RLS54 status two', 'ref', 'rls54-status')));
+  if (j ->> 'updated')::int <> 1 or (j ->> 'added')::int <> 0 then raise exception 'FAIL: re-send with a ref did not update (%)', j; end if;
+  if (select count(*) from public.agent_reports where ref = 'rls54-status') <> 1
+     or (select title from public.agent_reports where ref = 'rls54-status') <> 'RLS54 status two' then
+    raise exception 'FAIL: upsert on ref'; end if;
+  -- Auto-book: confirmed + known → added with a Finalize; request, duplicate and unknown wait.
+  if (select status from public.booking_proposals where source = 'Agent' and client = 'Rlsfiftyfour Gamma') <> 'added'
+     or not exists (select 1 from public.sales_finalizations f join public.booking_proposals p on p.finalization_id = f.id
+                     where p.client = 'Rlsfiftyfour Gamma' and f.auto and f.start_time = '18:00' and f.price = 0) then
+    raise exception 'FAIL: confirmed booking for a known client not auto-booked'; end if;
+  if (select status from public.booking_proposals where client = 'Rlsfiftyfourr Request') <> 'open' then raise exception 'FAIL: a REQUEST was auto-booked'; end if;
+  -- A client already on the schedule that day: no Finalize (the proposal itself is deduped too).
+  if exists (select 1 from public.sales_finalizations where business = 'Rlsfiftyfourd Delta') then raise exception 'FAIL: a duplicate was auto-booked'; end if;
+  -- The duplicate check inside auto_book_run (a proposal that got past the import's dedupe).
+  insert into public.booking_proposals (source, source_id, client, day, start_time, confidence)
+  values ('Agent', 'rls54-dup-direct', 'Rlsfiftyfourd Delta', public.central_today() + 54, '11 AM', 'CONFIRMED');
+  perform public.auto_book_run();
+  if (select status from public.booking_proposals where source_id = 'rls54-dup-direct') <> 'open'
+     or (select auto_skip from public.booking_proposals where source_id = 'rls54-dup-direct') <> 'Already on the schedule that day' then
+    raise exception 'FAIL: auto_book_run booked a client already on the schedule'; end if;
+  if (select status from public.booking_proposals where client = 'Zzrlsunknown Person') <> 'open' then raise exception 'FAIL: an unknown client was auto-booked'; end if;
+  if (select proposal_id from public.agent_reports where ref = 'rls54-b1') is null then raise exception 'FAIL: booking report not linked to its proposal'; end if;
+  -- The scanner path: a Messages REQUEST, then CONFIRMED for the same client and day (another message) → booked.
+  perform public.booking_proposals_import(jsonb_build_array(jsonb_build_object('source', 'Messages', 'id', 'rls54-m1', 'who', 'Rlsfiftyfourr Request',
+    'said', 'can we do it', 'date', (public.central_today() + 58)::text, 'confidence', 'REQUEST')));
+  if (select status from public.booking_proposals where source_id = 'rls54-m1') <> 'open' then raise exception 'FAIL: Messages REQUEST auto-booked'; end if;
+  perform public.booking_proposals_import(jsonb_build_array(jsonb_build_object('source', 'Messages', 'id', 'rls54-m2', 'who', 'Rlsfiftyfourr Request',
+    'said', 'confirmed see you then', 'date', (public.central_today() + 58)::text, 'time', '3:30 pm', 'confidence', 'CONFIRMED')));
+  if (select status from public.booking_proposals where source_id = 'rls54-m1') <> 'added' then raise exception 'FAIL: confirm did not upgrade the open request'; end if;
+  -- Off switch: nothing more is auto-booked.
+  update public.settings set auto_book = false where id = 1;
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Researcher', 'kind', 'booking', 'title', 'RLS54 off', 'ref', 'rls54-b5',
+    'data', jsonb_build_object('client', 'Rlsfiftyfour Gamma', 'date', (public.central_today() + 59)::text, 'time', '9 AM', 'confidence', 'CONFIRMED'))));
+  if (select status from public.booking_proposals where client = 'Rlsfiftyfour Gamma' and day = public.central_today() + 59) <> 'open' then
+    raise exception 'FAIL: auto-book ran with the switch off'; end if;
+  update public.settings set auto_book = true where id = 1;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  pid uuid;
+  r uuid;
+  aid uuid := (select id from public.sales_agents where name = 'Rls54 New Bot');
+begin
+  if not exists (select 1 from public.agent_reports where ref = 'rls54-task') then raise exception 'FAIL: owner cannot read agent_reports'; end if;
+  j := public.agent_feed(null, 'task', 50);
+  if not exists (select 1 from jsonb_array_elements(j -> 'reports') e where e ->> 'ref' = 'rls54-task') then raise exception 'FAIL: agent_feed misses the task'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'agents') e where e ->> 'name' = 'Researcher' and e ->> 'health' = 'ok'
+                   and e ->> 'last_status' = 'RLS54 status two') then raise exception 'FAIL: agent health / last status'; end if;
+  j := public.feed_needs();
+  if not exists (select 1 from jsonb_array_elements(j) e where e ->> 'type' = 'task') then raise exception 'FAIL: feed_needs misses the task'; end if;
+  if not exists (select 1 from jsonb_array_elements(j) e where e ->> 'title' = 'New agent: Rls54 New Bot') then raise exception 'FAIL: feed_needs misses the new agent'; end if;
+  select id into pid from public.booking_proposals where source = 'Agent' and client = 'Rlsfiftyfour Gamma' and status = 'added';
+  if not exists (select 1 from jsonb_array_elements(j) e where e ->> 'type' = 'auto' and e ->> 'id' = pid::text) then raise exception 'FAIL: feed_needs misses the auto-booked row'; end if;
+  -- Undo: the queued Finalize goes, the proposal waits for Zuhayr and is never auto-booked again.
+  if public.auto_book_undo(pid) <> 'removed' then raise exception 'FAIL: undo of a queued finalize'; end if;
+  if (select status from public.booking_proposals where id = pid) <> 'open' or (select auto_undone_at from public.booking_proposals where id = pid) is null then
+    raise exception 'FAIL: undo did not reopen the proposal'; end if;
+  perform pg_temp.rls_expect(format('select public.auto_book_undo(%L)', pid), 'NOT_FOUND');
+  perform public.agent_report_set((select id from public.agent_reports where ref = 'rls54-task'), 'done');
+  perform public.agent_new_ok(aid, false);
+  if (select active or is_new from public.sales_agents where id = aid) then raise exception 'FAIL: agent_new_ok turn off'; end if;
+  j := public.feed_needs();
+  if exists (select 1 from jsonb_array_elements(j) e where e ->> 'type' in ('task', 'agent') and (e ->> 'title' like 'New agent: Rls54%' or e ->> 'title' like 'ttt%')) then
+    raise exception 'FAIL: done task / handled agent still in Needs you'; end if;
+  -- Remote v2.
+  r := public.remote_agent((select id from public.sales_agents where name = 'Researcher'), null);
+  if (select result from public.remote_runs where id = r) <> 'Queued for Researcher''s next run.' then raise exception 'FAIL: run agent result line'; end if;
+  perform pg_temp.rls_expect(format('select public.remote_agent(%L)', (select id from public.sales_agents where name = 'Researcher')), 'TOO_SOON');
+  perform pg_temp.rls_expect('select public.remote_agent(null, null)', 'EMPTY');
+  r := public.remote_run('dealclock');
+  if (select status from public.remote_runs where id = r) <> 'ok' then raise exception 'FAIL: dealclock run'; end if;
+  if public.leads_fresh() is null then raise exception 'FAIL: owner gets no leads_fresh'; end if;
+  j := public.remote_panel();
+  if j is null or j -> 'counts' is null or j -> 'jobs' is null or not (j ? 'auto_book') or jsonb_array_length(j -> 'log') = 0 then
+    raise exception 'FAIL: remote_panel shape'; end if;
+  perform public.cc_auto_book_set(false);
+  if (select auto_book from public.settings where id = 1) then raise exception 'FAIL: auto-book switch'; end if;
+  perform public.cc_auto_book_set(true);
+end $$;
+reset role;
+
+-- Crew and partner (money on): nothing.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.agent_reports) then raise exception 'FAIL: crew reads agent_reports'; end if;
+  if public.agent_feed() is not null then raise exception 'FAIL: crew gets agent_feed'; end if;
+  if public.feed_needs() <> '[]'::jsonb then raise exception 'FAIL: crew gets feed_needs'; end if;
+  if public.remote_panel() is not null then raise exception 'FAIL: crew gets remote_panel'; end if;
+  if public.leads_fresh() is not null then raise exception 'FAIL: crew gets leads_fresh'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_run('leads')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.remote_agent(null, 'hi')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_auto_book_set(false)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.auto_book_undo('00000000-0000-0000-0000-000000000000')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.agent_report_set('00000000-0000-0000-0000-000000000000', 'done')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.agent_new_ok('00000000-0000-0000-0000-000000000000', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.agent_feed_import('[]'::jsonb)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.agent_reports (agent_id, kind, title, src_key) select id, 'note', 'x', 'x' from public.sales_agents limit 1$q$, 'permission denied');
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.agent_reports) then raise exception 'FAIL: partner reads agent_reports'; end if;
+  if public.agent_feed() is not null then raise exception 'FAIL: partner gets agent_feed'; end if;
+  if public.feed_needs() <> '[]'::jsonb then raise exception 'FAIL: partner gets feed_needs'; end if;
+  if public.remote_panel() is not null then raise exception 'FAIL: partner gets remote_panel'; end if;
+  if public.leads_fresh() is not null then raise exception 'FAIL: partner gets leads_fresh'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_run('dealclock')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.remote_agent(null, 'hi')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_auto_book_set(false)$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select * from public.agent_reports$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.agent_feed()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.remote_panel()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.feed_needs()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

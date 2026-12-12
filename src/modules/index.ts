@@ -96,6 +96,8 @@ export const MODULES: Record<string, ModuleDef> = {
   autopilot: { label: 'Autopilot', roles: ['owner'], sort: 11, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/autopilot')).autopilotScreen(c) },
   // Job templates (0048): the brief every new shoot starts from, per Type and client kind.
   jobtemplates: { label: 'Job templates', roles: ['owner'], sort: 97, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/jobtemplates')).jobTemplatesScreen(c) },
+  // Remote (0054): the full remote control (Data, Crew, Sales, Agents, Autopilot, run log). Owner only.
+  remote: { label: 'Remote', roles: ['owner'], sort: 7, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/remote')).remoteScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

@@ -9,7 +9,8 @@
 //                              "Date / time / place" line                      → "Deal Desk"
 //   .tools/state/booking-proposals.json   an outside scanner's rows (WhatsApp, texts):
 //                              { "rows": [ { source: "Messages", who, said, date, time, place,
-//                              type, seen_at } ] } (a bare array works too)    → "Messages"
+//                              type, seen_at, confidence } ] } (a bare array works too) → "Messages"
+//                              confidence CONFIRMED / REQUEST (0054): CONFIRMED can be auto-booked.
 //
 // Anything without a clear date is skipped (never guessed). The database checks every row again
 // (dates, lengths, the 300-character quote) and drops ones it already has or that are on the
@@ -100,12 +101,19 @@ export function handoffRow(file, text, today) {
   return { source: 'Deal Desk', id: 'handoff:' + cap(file, 180), client, date, time: findTime(when), said: cap(`${stage} · ${when}`, 300) };
 }
 
+/** CONFIRMED / REQUEST from the row's confidence (or status / kind) field, else null. */
+export function confidenceOf(r) {
+  const v = String(r?.confidence ?? r?.status ?? r?.kind ?? '').trim().toUpperCase();
+  return v === 'CONFIRMED' || v === 'REQUEST' ? v : null;
+}
+
 /** The outside scanner's file: rows with source Messages only, each field trimmed and capped. */
 export function messageRows(json) {
   const rows = Array.isArray(json) ? json : Array.isArray(json?.rows) ? json.rows : [];
   return rows.filter((r) => r && typeof r === 'object' && (r.source ?? 'Messages') === 'Messages').slice(0, 200).map((r) => ({
     source: 'Messages', id: r.id ? cap(r.id, 200) : undefined, who: cap(r.who, 120), said: cap(r.said, 300), date: cap(r.date, 10),
     time: cap(r.time, 20) || null, place: cap(r.place, 300) || null, type: cap(r.type, 60) || null, seen_at: cap(r.seen_at, 40) || null,
+    confidence: confidenceOf(r),
   })).filter((r) => r.who && /^\d{4}-\d{2}-\d{2}$/.test(r.date));
 }
 

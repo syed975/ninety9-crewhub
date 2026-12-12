@@ -26,11 +26,15 @@
 //      update handoffs) to each target; the outside scanner's Messages rows
 //      (.tools/state/booking-proposals.json) to prod only (real people's words). Through
 //      booking_proposals_import(), which checks every row. A failure here never fails the run.
+//   5. Agent feed (0054, brain-feed.mjs), prod only (write-back runs): every Inbox/Slate/*.json
+//      report → agent_feed_import(), then the files move to Inbox/Slate/done/<day>/ (bad JSON to
+//      Inbox/Slate/failed/<day>/). Files only move after the import worked. Never deleted.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { buildSnapshot, centralDay, frontMatter, validateSnapshot, TZ } from './brain-snapshot.mjs';
 import { brainBookings } from './brain-bookings.mjs';
+import { moveOut, readInbox } from './brain-feed.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -296,6 +300,25 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
       log(`${t}: booking proposals ${r?.n ?? 0} new of ${rows.length}`);
     }
   } catch (e) { log(`booking proposals skipped: ${e.message}`); }
+
+  // ------------------------------------------------------------ 5. agent feed (prod only)
+  if (writeBackFrom) {
+    try {
+      const inbox = await readInbox(brain);
+      if (inbox.good.length || inbox.bad.length) {
+        const [has] = await query(writeBackFrom, `select to_regproc('public.agent_feed_import') is not null as ok`);
+        if (!has?.ok) log('agent feed: agent_feed_import not on this database yet, files left in place');
+        else {
+          if (inbox.rows.length) {
+            const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
+            log(`agent feed: ${JSON.stringify(r?.r ?? {})}`);
+          }
+          changed.push(...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now));
+          if (inbox.bad.length) log(`agent feed: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+        }
+      }
+    } catch (e) { log(`agent feed skipped: ${e.message}`); }
+  }
 
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
   return { skipped: false, changed, snapshotTo: targets, writeBack: !!writeBackFrom };

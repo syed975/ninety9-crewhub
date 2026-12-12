@@ -2,7 +2,7 @@
 // refuse everyone else. The work runs on the server (remote_run, the `remote` Edge Function).
 import { supabase } from './supabase';
 
-export type RemoteAction = 'sync' | 'mega' | 'brain' | 'scan' | 'brief' | 'autopilot' | 'remind' | 'nudge' | 'health';
+export type RemoteAction = 'sync' | 'mega' | 'brain' | 'scan' | 'brief' | 'autopilot' | 'remind' | 'nudge' | 'health' | 'leads' | 'dealclock';
 export interface RemoteRun {
   id: string; status: 'running' | 'ok' | 'error'; result: string | null; detail: Record<string, unknown> | null;
   started_at: string; done_at: string | null; wait_s: number;

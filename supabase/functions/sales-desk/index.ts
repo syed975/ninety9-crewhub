@@ -9,6 +9,8 @@
 //        b. Lead page: append "Finalized in Slate <date>" to Notes (never overwrite), Status Won,
 //        c. queue a 'finalize' command to Deal Desk (the desk agent) with the deal and the price.
 //      A failure marks the row 'error' with the reason; Zuhayr can retry it in the app.
+//   1b. Undo of an auto-booked shoot (0054, sales_cancel_todo): the Notion Shoot's Stage → Cancelled.
+//      The 5-minute sync then takes it off the schedule and cancels its open tickets.
 //   2. Keep the Shoot Type options for the Finalize sheet (app_config shoot_types, daily).
 //   3. Queued commands → repository_dispatch "brain-sync" so they reach the brain in about a
 //      minute. Needs the Supabase secret GH_DISPATCH_TOKEN (same token as mega-folders). Without
@@ -17,7 +19,7 @@
 import { admin, isTrustedCaller, json, logSync, markOk } from '../_shared/db.ts';
 import { createPage, DS, getDataSource, getPage, updatePage } from '../_shared/notion.ts';
 import { centralParts } from '../_shared/mapping.ts';
-import { brainDispatchRequest, dealDeskBody, type Final, leadProps, type Schema, shootProps, shouldDispatch, typeOptions } from '../_shared/sales_desk.ts';
+import { brainDispatchRequest, cancelProps, dealDeskBody, type Final, leadProps, type Schema, shootProps, shouldDispatch, typeOptions } from '../_shared/sales_desk.ts';
 
 const db = () => admin();
 const today = () => centralParts(new Date().toISOString()).day ?? new Date().toISOString().slice(0, 10);
@@ -92,6 +94,28 @@ async function finalizeQueue(): Promise<string[]> {
   return out;
 }
 
+async function cancelQueue(): Promise<string[]> {
+  const { data, error } = await db().rpc('sales_cancel_todo');
+  if (error) throw new Error('cancel list: ' + error.message);
+  const rows = (data ?? []) as Final[];
+  if (!rows.length) return [];
+  const props = cancelProps((await getDataSource(DS.shoots)).properties as Schema);
+  const out: string[] = [];
+  for (const f of rows) {
+    try {
+      if (!props) throw new Error('Shoots has no Stage property to set to Cancelled');
+      await updatePage(f.shoot_notion_id!, props);
+      await db().from('sales_finalizations').update({ cancelled_at: new Date().toISOString() }).eq('id', f.id);
+      out.push(`${f.business}: cancelled`);
+    } catch (e) {
+      const msg = String((e as Error).message ?? e).slice(0, 300);
+      await logSync('sales-desk', false, `Undo ${f.business}: ${msg}`);
+      out.push(`${f.business}: ${msg}`);
+    }
+  }
+  return out;
+}
+
 async function dispatchBrain(): Promise<string> {
   const { count } = await db().from('agent_commands').select('id', { count: 'exact', head: true }).eq('status', 'queued');
   const last = await config('sales_dispatch');
@@ -113,9 +137,14 @@ Deno.serve(async (req) => {
     ok = false;
     await logSync('sales-desk', false, String((e as Error).message ?? e));
   }
+  let cancels: string[] = [];
+  try { cancels = await cancelQueue(); } catch (e) {
+    ok = false;
+    await logSync('sales-desk', false, String((e as Error).message ?? e));
+  }
   // The Deal Desk command from a finalize is queued too, so dispatch after the queue.
   let dispatch = '';
   try { dispatch = await dispatchBrain(); } catch (e) { ok = false; dispatch = String((e as Error).message ?? e); }
-  if (ok && !finals.some((x) => !x.endsWith(': done'))) await markOk('sales-desk');
-  return json({ ok, finals, dispatch });
+  if (ok && !finals.some((x) => !x.endsWith(': done')) && !cancels.some((x) => !x.endsWith(': cancelled'))) await markOk('sales-desk');
+  return json({ ok, finals, cancels, dispatch });
 });

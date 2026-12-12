@@ -5909,6 +5909,20 @@ begin
   if public.bp_confidence('{"confidence":"REQUEST","said":"CONFIRMED: x"}') is distinct from 'REQUEST' then raise exception 'FAIL: confidence field should win'; end if;
 end $$;
 
+
+-- 61. remote_done saves the result text (0061).
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r uuid := '00000000-0000-0000-0000-0000000061a1';
+begin
+  insert into public.remote_runs (id, action, status) values (r, 'health', 'running') on conflict (id) do nothing;
+  perform public.remote_done(r, true, 'All good.');
+  if (select result from public.remote_runs where id = r) is distinct from 'All good.' then raise exception 'FAIL: remote_done lost the result'; end if;
+  if (select status from public.remote_runs where id = r) <> 'ok' then raise exception 'FAIL: remote_done status'; end if;
+end $$;
+
 reset role;
 
 select 'RLS OK' as result;

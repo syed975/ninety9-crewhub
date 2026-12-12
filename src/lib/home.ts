@@ -10,6 +10,7 @@ import { peek, remember } from './offline';
 import { listTasks, type Task } from './tasks';
 import { crewFlow, type CrewFlow } from './crewflow';
 import { onboardingAsks, type Ask } from './onboardasks';
+import { homeBriefs, type HomeBriefs } from './brief';
 
 export interface Layout { order: string[]; hidden: string[]; at?: string }
 
@@ -73,6 +74,8 @@ export interface HomeData {
   /** Zuhayr: every onboarding step that needs him (onboarding_asks(), 0049; MEGA rows from 0043).
    *  null when it failed. Empty for everyone else. */
   asks?: Ask[] | null;
+  /** Job briefs (0048): Zuhayr's "Brief missing", crew's day-of brief and updated briefs. */
+  briefs?: HomeBriefs | null;
 }
 
 /** home_frame() (0033). booked $ comes for the owner only; crew never get queue or delivery. */
@@ -107,13 +110,13 @@ export function expireHome(): void { if (mem) mem.got = 0; }
  *  tasks, my uploads and crew_flow()). Returns null when offline or the cards failed; the saved copy stays. A failed frame
  *  or tasks call only leaves that part empty. */
 export async function fetchHome(personId: string): Promise<HomeData | null> {
-  const [main, fr, fo, tk, up, fl, mg] = await Promise.all([supabase.rpc('home_dashboard'), supabase.rpc('home_frame'), supabase.rpc('my_footage_folders'), listTasks(),
+  const [main, fr, fo, tk, up, fl, mg, br] = await Promise.all([supabase.rpc('home_dashboard'), supabase.rpc('home_frame'), supabase.rpc('my_footage_folders'), listTasks(),
     supabase.from('tickets').select('id').eq('person_id', personId).not('uploaded_at', 'is', null).order('uploaded_at', { ascending: false }).limit(20), crewFlow(),
-    onboardingAsks()]); // asks: [] for everyone but Zuhayr (0049)
+    onboardingAsks(), homeBriefs()]); // asks: [] for everyone but Zuhayr (0049); briefs (0048)
   const { data, error } = main;
   if (error || !data) return null;
   const d = { ...(data as HomeData), frame: fr.error ? null : (fr.data as HFrame | null), folders: fo.error ? {} : ((fo.data as Record<string, string>) ?? {}), tasks: tk ?? [],
-    uploads: up.error ? [] : (up.data ?? []).map((r) => r.id as string), flow: fl, asks: mg };
+    uploads: up.error ? [] : (up.data ?? []).map((r) => r.id as string), flow: fl, asks: mg, briefs: br };
   mem = { pid: personId, data: d, got: Date.now() };
   await remember(key(personId), d, null);
   return d;

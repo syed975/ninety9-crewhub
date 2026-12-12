@@ -34,6 +34,7 @@ import { megaAppHint, megaNote } from './megastep';
 import { askRows } from './onboardasks';
 import '../styles/crewflow.css';
 import '../styles/megastep.css';
+import { crewBriefNeeds, dayOfBrief, ownerBriefNeeds } from './briefhome';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -167,6 +168,8 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
         later(ctx, b, '.actions', 'Call time confirmed.', async () => { const r = await confirmCall(ctx.me.id, n.shoot_id, x.call_key); return r.error ?? null; }))));
     }
   }
+  // Job brief (0048): its top 3 lines and Full brief.
+  hero.append(...dayOfBrief(ctx, d.briefs, n.shoot_id));
   const shots = m?.shots ?? null;
   return [hero, shortcuts([
     ['Call sheet', () => openShoot(ctx, n.shoot_id, 'home')],
@@ -273,6 +276,7 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
       actions: [laterBtn(`Log ${u.hours}h`, (b) => later(ctx, b, '.nrow', `Logged ${u.hours}h.`, () => logHours(ctx.me.id, u.day, u.hours, 'Booked hours', u.ticket_id))),
         go('Change', () => ctx.go('hours'))] });
   }
+  out.push(...crewBriefNeeds(d.briefs, ctx));
   if (d.frame?.avail) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
   for (const p of d.posts?.list ?? []) {
     if (p.mine || p.got_it) continue;
@@ -302,7 +306,7 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
   // Setup waiting on Zuhayr (F24): calm, with the one-line fix. Real sync failures stay red in the header.
   const setup: NeedRow[] = setupNeeds(d.sync?.state ?? []).map((x) => ({ rank: 2.5, chip: ['Setup', 'in'] as [string, string],
     title: `Needs setup: ${x.what}`, detail: x.fix, actions: [go('Details', () => ctx.go('dash', 'sync'))] }));
-  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...teamTaskNeeds(d, ctx)];
+  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...ownerBriefNeeds(d.briefs, ctx, d.today), ...teamTaskNeeds(d, ctx)];
 }
 
 /** Zuhayr / Huzaifa: crew tasks that are late, and ones done in the last day (0036). */

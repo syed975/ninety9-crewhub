@@ -80,6 +80,10 @@ const READ_ONLY_RPCS = {
   hub_counts: {},
   // 0034 Command in Slate: owner only; null without a signed-in person
   command_center: {},
+  // 0048 job brief: stable; null / [] without a signed-in person
+  job_brief: { shoot: '00000000-0000-0000-0000-000000000000', grp: null },
+  ticket_briefs: { ids: [] },
+  home_briefs: {},
 };
 
 // ---------- scanner ----------

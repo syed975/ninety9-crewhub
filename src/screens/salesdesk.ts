@@ -19,6 +19,8 @@ import {
   type AgentKind, type CmdKind, type SalesDesk, type SdAgent, type SdLead,
 } from '../lib/salesdesk';
 import { toast } from '../lib/undo';
+import { saveFinalizeBrief } from '../lib/brief';
+import { briefForm } from './brief';
 import { ago, dayShort } from '../lib/when';
 import type { Ctx } from '../modules/types';
 
@@ -355,6 +357,10 @@ function finalizeSheet(env: Env, l: SdLead): void {
   const deposit = h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' }) as HTMLInputElement;
   deposit.value = l.deposit != null ? String(l.deposit) : l.value ? String(Math.round(l.value / 2)) : '';
   const note = h('textarea', { rows: '2', maxlength: '1000', placeholder: 'Parking, contact on the day… (goes on the Shoot)' }) as HTMLTextAreaElement;
+  // Job brief (0048): kept as a draft and laid over the Type's template when the Shoot syncs in.
+  const brief = briefForm({ body: {}, contact_name: '', contact_phone: '', call_time: null }, { noCall: true });
+  const briefBox = h('details', { class: 'fold' }, h('summary', {}, 'Brief for the crew (optional)'),
+    h('p', { class: 'meta muted' }, 'Empty parts come from the template for this Type. The contact goes only to crew on the shoot.'), brief.el);
   sheet(`Finalize ${l.business}`, [
     h('div', { class: 'sd-two' }, fld('Date', date), fld('Start', start)),
     h('div', { class: 'sd-two' }, fld('Hours', hours), fld('Type', type)),
@@ -362,16 +368,24 @@ function finalizeSheet(env: Env, l: SdLead): void {
     h('label', { class: 'cbx' }, open, 'No crew yet: open tickets'), crewList,
     h('div', { class: 'sd-two' }, fld('Price', price, 'Zuhayr only'), fld('Deposit', deposit)),
     fld('Note', note),
+    briefBox,
     h('p', { class: 'meta muted' }, `Creates the Notion Shoot (no price on it), marks the lead Won, and sends ${desk(d)?.name ?? 'Deal Desk'} the deal to confirm in writing, contract and deposit.`),
   ], 'Finalize', async (msg, save) => {
     if (!date.value) return err(msg, 'Pick a date.');
     if (!(Number(hours.value) > 0)) return err(msg, 'Enter the hours.');
     if (price.value === '' || Number(price.value) < 0) return err(msg, 'Enter the price.');
+    const bl = brief.read().body;
+    if ([...(bl.refs ?? []), bl.brand_link ?? ''].filter(Boolean).some((u) => !/^https:\/\/\S+$/.test(u))) return err(msg, 'Brief links must start with https://');
     const crew = open.checked ? [] : crewBoxes.filter((b) => b.checked).map((b) => b.value);
     if (!open.checked && !crew.length) return err(msg, 'Pick crew, or tick open tickets.');
     const r = await finalizeLead({ lead: l.id, day: date.value, start_time: start.value || null, hours: Number(hours.value), place: place.value.trim(),
       service: type.value, crew, price: Number(price.value), deposit: Number(deposit.value || 0), note: note.value.trim() });
     if (r.error) return err(msg, r.error);
+    const b = brief.read();
+    if (Object.keys(b.body).length || b.contact_name || b.contact_phone) {
+      const be = await saveFinalizeBrief(r.id!, b);
+      if (be) toast(`Brief not saved: ${be} Add it on the shoot page.`);
+    }
     // Wait for the sales-desk function (it runs in a few seconds), up to ~30 s.
     save.textContent = 'Creating the Shoot…';
     for (let i = 0; i < 15; i++) {

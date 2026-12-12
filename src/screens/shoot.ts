@@ -21,6 +21,7 @@ import { closeShoot } from '../lib/shootlink';
 import { shootFolder, type ShootFolder } from '../lib/mega';
 import { clientNames } from '../lib/data';
 import { folderSection } from './shootfolder';
+import { briefSection } from './brief';
 import type { Ctx } from '../modules/types';
 import '../styles/shoots.css';
 import '../styles/field.css';
@@ -81,6 +82,9 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   root.append(h('section', { class: 'section facts', id: 'sec-when' }, ...whenRows));
   const call = callSection(p, x, me.id, field);
   if (call) root.append(call);
+  // ---- job brief (0048): Zuhayr's editor, crew's What to do, or an open job's summary
+  const brief = await briefSection(ctx, p).catch(() => null);
+  if (brief) root.append(brief);
 
   // ---- my offer (crew): accept / decline
   const mine = p.offers.find((o) => o.person_id === me.id && o.status === 'offered');

@@ -2,7 +2,7 @@
 // made on the server by the mega-folders Edge Function (never from the browser).
 //   shoot_folder()        one shoot: crew on it get folder_url (and final_url once shared);
 //                         owner/partner also get status, error and the final link
-//   my_footage_folders()  crew Home: { shoot id: folder url } for their shoots around today
+//   my_footage_folders()  crew Home: { shoot id: folder url } for their shoots around today (lib/home.ts)
 //   edit_folders()        edit board: shoot folder (send for review) and final link (approve)
 //   mega_queue()          owner: "Make folders now"
 //   mega_share_final()    owner: show the Delivery (client) link to the crew on the shoot
@@ -15,8 +15,6 @@
 // worker (mega-sorter.yml), never the browser.
 import { supabase } from './supabase';
 import { deliveryPath, type Slot } from './delivery';
-
-export const SUBFOLDERS = ['Raw', 'Delivery'];
 
 // Which Delivery folder fits a ticket (delivery_slot(), 0037): the rules live in delivery.ts (unit tested).
 export { SLOT_PATH, deliveryPath, type Slot } from './delivery';
@@ -165,12 +163,6 @@ export async function shareFinal(id: string, on: boolean): Promise<string | null
 /** Owner: rename the shoot's MEGA folder. Done on the server within a few minutes. */
 export async function renameFolder(id: string, name: string): Promise<string | null> {
   return fail((await supabase.rpc('mega_rename', { shoot: id, new_name: name })).error);
-}
-
-/** { shoot id: folder url } for the caller's shoots from 2 days ago to tomorrow. {} on failure. */
-export async function footageFolders(): Promise<Record<string, string>> {
-  const { data, error } = await supabase.rpc('my_footage_folders');
-  return error || !data ? {} : (data as Record<string, string>);
 }
 
 export interface EditFolder { edit_id: string; folder_url: string | null; final_url: string | null }

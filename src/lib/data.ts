@@ -141,11 +141,6 @@ export async function myEdits(personId: string): Promise<Edit[]> {
   return remember(`edits:${personId}`, error ? null : (data as Edit[]) ?? [], []);
 }
 
-export async function updateEdit(id: string, patch: Partial<Edit>): Promise<string | null> {
-  const { error } = await supabase.from('edits').update(patch).eq('id', id);
-  return fail(error);
-}
-
 // ---------------------------------------------------------------- availability
 
 export async function myAvailability(personId: string, from: string): Promise<Record<string, Record<string, string>>> {
@@ -240,11 +235,6 @@ export async function openNeeds(): Promise<{ id: string; kind: string; body: str
   const { data } = await supabase.from('needs').select('id, kind, body, people!person_id(name)').eq('status', 'open')
     .order('created_at', { ascending: false });
   return (data as unknown as { id: string; kind: string; body: string; people: { name: string } | null }[]) ?? [];
-}
-
-export async function closeNeed(id: string): Promise<string | null> {
-  const { error } = await supabase.from('needs').update({ status: 'done' }).eq('id', id);
-  return fail(error);
 }
 
 // ---------------------------------------------------------------- live updates

@@ -128,6 +128,11 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     last_synced: new Date().toISOString(), notion_edited_at: f.editedAt,
   }, { onConflict: 'notion_id' }).select('id, slack_posted_at').single();
   if (shootErr) throw shootErr;
+  // The Shoot's Lead (0051, owner only): its Notes fill the brief editor's lead panel.
+  const { error: leadErr } = f.leadNotionId
+    ? await db.from('shoot_leads').upsert({ shoot_id: shoot.id, lead_notion_id: f.leadNotionId, synced_at: new Date().toISOString() })
+    : await db.from('shoot_leads').delete().eq('shoot_id', shoot.id);
+  if (leadErr) console.error(`shoot_leads ${f.notionId}: ${leadErr.message}`); // never stops the shoot sync
 
   const { data: existing, error: tErr } = await db.from('tickets')
     .select('id, group_id, part, status, person_id, title, day, start_time, end_time, place, kind, est_hours')

@@ -14,6 +14,7 @@ import '../styles/salesdesk.css';
 import '../styles/agents.css';
 import { h } from '../lib/dom';
 import { takeAgents } from '../lib/agentslink';
+import { peekItem } from '../lib/deeplink';
 import {
   broadcast, fetchSalesDesk, finalizeLead, finalStatus, retryFinalize, saveAgent, sendCommand, whenText,
   type AgentKind, type CmdKind, type SalesDesk, type SdAgent, type SdLead,
@@ -71,6 +72,10 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
 
   async function load(): Promise<void> {
     data = await fetchSalesDesk();
+    // A link to one lead (0051) opens the segment it is on; the shell scrolls to it.
+    const want = peekItem('salesdesk', 'lead');
+    const l = want ? data?.leads.find((x) => x.id === want) : null;
+    if (l) tab = l.finalize ? 'finalize' : 'warming';
     draw();
   }
 
@@ -97,7 +102,7 @@ function warmingTab(env: Env, leads: SdLead[]): HTMLElement {
 function warmRow(env: Env, l: SdLead, agent: SdAgent | null): HTMLElement {
   const late = !!l.follow_up && l.follow_up < env.d.today;
   const heat = l.stage != null ? `Heat ${l.stage}` : null;
-  return h('li', { class: 'sd-lead' },
+  return h('li', { class: 'sd-lead', id: 'lead-' + l.id },
     h('div', { class: 'sd-top' }, link(l.business, l.url), heat ? h('span', { class: 'chip ' + ((l.stage ?? 0) >= 8 ? 'dg' : (l.stage ?? 0) >= 6 ? 'wn' : 'in') }, heat) : null,
       l.status ? h('span', { class: 'chip' }, l.status) : null),
     h('p', { class: 'sd-move' }, l.next_move ? `Next: ${l.next_move}` : 'No next move set'),
@@ -126,7 +131,7 @@ function finalizeTab(env: Env, leads: SdLead[]): HTMLElement {
   }))) : null;
   if (!d.leads_synced_at) return h('div', {}, recentEl, h('p', { class: 'empty' }, 'Leads not connected yet.'));
   return h('div', {}, recentEl, h('section', { class: 'section' }, h('h3', {}, 'Ready to finalize'),
-    leads.length ? h('ul', { class: 'sd-rows' }, ...leads.map((l) => h('li', { class: 'sd-lead' },
+    leads.length ? h('ul', { class: 'sd-rows' }, ...leads.map((l) => h('li', { class: 'sd-lead', id: 'lead-' + l.id },
       h('div', { class: 'sd-top' }, link(l.business, l.url), h('span', { class: 'chip ' + (/Yes|Approved|Signed|Deposit|Booked/.test(l.deal_stage ?? '') ? 'ok' : 'in') }, l.deal_stage ?? '')),
       h('p', { class: 'meta' }, [l.value ? usd(l.value) : 'No price yet', l.deal_date ? 'event ' + dayShort(l.deal_date) : 'no date yet', l.owner_chat].filter(Boolean).join(' · ')),
       l.next_move ? h('p', { class: 'sd-move' }, `Next: ${l.next_move}`) : null,

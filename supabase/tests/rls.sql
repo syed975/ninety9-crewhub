@@ -1032,7 +1032,7 @@ begin
     raise exception 'FAIL: a reply did not notify the person who asked'; end if;
   if (select count(*) from public.notifications where kind = 'grab' and ref = 'grab:00000000-0000-0000-0000-00000000aa01') <> 1 then
     raise exception 'FAIL: a shoot + edit grab should be one notification'; end if;
-  if not exists (select 1 from public.notifications where kind = 'grab' and ref = 'grab:00000000-0000-0000-0000-00000000aa09' and link = '?tab=edits') then
+  if not exists (select 1 from public.notifications where kind = 'grab' and ref = 'grab:00000000-0000-0000-0000-00000000aa09' and link like '?tab=jobs&section=edit&ticket=%') /* exact link, 0051 */ then
     raise exception 'FAIL: grab_ticket did not notify'; end if;
   if (select body from public.notifications where kind = 'hours' and ref = 'hours:approved') <> '2 entries' then
     raise exception 'FAIL: hours approved together should merge into one notification'; end if;
@@ -4071,7 +4071,7 @@ begin
   if (select status from public.edits where id = '00000000-0000-0000-0000-0000000ed37a') <> 'In review' then raise exception 'FAIL: v2 not in review'; end if;
   if (select delivered_at from public.tickets where id = '00000000-0000-0000-0000-00000000f36a') is null then raise exception 'FAIL: v2 delivered_at'; end if;
   if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1' and kind = 'delivered'
-                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a:2' and title like 'Delivered v2:%' and link = '?tab=deliv') then
+                  and ref = 'delivered:00000000-0000-0000-0000-00000000f36a:2' and title like 'Delivered v2:%' and link like '?tab=deliv&edit=%') /* exact link, 0051 */ then
     raise exception 'FAIL: Zuhayr not told about v2'; end if;
 end $$;
 
@@ -5016,6 +5016,100 @@ begin
      or has_function_privilege('anon', 'public.stale_job_groups()', 'execute') then
     raise exception 'FAIL: the app can run stale_job_groups'; end if;
 end $$;
+
+-- 51. Exact notification links and lead notes (0051).
+-- exact_link() / can_open_shoot() are server only. A crew link names a shoot page only when
+-- they hold a part on it. lead_notes() and shoot_leads are Zuhayr's only (crew never, partner
+-- never, with or without partner_money); the Lead's notes stay in owner-only leads_mirror.
+insert into public.shoots (id, title, day, status) values
+  ('00000000-0000-0000-0000-0000000051a1', 'RLS 51 on it', public.central_today() + 1, 'scheduled'),
+  ('00000000-0000-0000-0000-0000000051a2', 'RLS 51 not on it', public.central_today() + 1, 'scheduled')
+on conflict (id) do nothing;
+insert into public.tickets (id, group_id, shoot_id, part, title, status, person_id) values
+  ('00000000-0000-0000-0000-0000000051f1', '00000000-0000-0000-0000-0000000051b1', '00000000-0000-0000-0000-0000000051a1', 'shoot', 'RLS 51 on it', 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000000051f2', '00000000-0000-0000-0000-0000000051b2', '00000000-0000-0000-0000-0000000051a2', 'shoot', 'RLS 51 not on it', 'open', null),
+  ('00000000-0000-0000-0000-0000000051f3', '00000000-0000-0000-0000-0000000051b3', null, 'edit', 'RLS 51 edit', 'grabbed', '00000000-0000-0000-0000-0000000000c1')
+on conflict (id) do nothing;
+insert into public.edits (id, ticket_id, person_id, project) values
+  ('00000000-0000-0000-0000-0000000051e1', '00000000-0000-0000-0000-0000000051f3', '00000000-0000-0000-0000-0000000000c1', 'RLS 51 edit')
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, url, deal_stage, notes) values
+  ('rls-51-lead', 'RLS 51 Lead', 'https://www.notion.so/rls51', 'Booked', '1) 2100 Legacy Dr 2) 6-9 PM')
+on conflict (notion_id) do update set notes = excluded.notes;
+insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000000051a1', 'rls-51-lead')
+on conflict (shoot_id) do update set lead_notion_id = excluded.lead_notion_id;
+do $$
+declare
+  a uuid := '00000000-0000-0000-0000-0000000000c1';
+  n uuid;
+begin
+  if public.exact_link(a, '?tab=home', 'grab:00000000-0000-0000-0000-0000000051b1') <> '?tab=schedule&shoot=00000000-0000-0000-0000-0000000051a1' then
+    raise exception 'FAIL: grab link does not open the shoot'; end if;
+  if public.exact_link(a, '?tab=home', 'tomorrow:00000000-0000-0000-0000-0000000051a2:' || a) <> '?tab=home' then
+    raise exception 'FAIL: a crew link names a shoot they are not on'; end if;
+  if public.exact_link(a, '?tab=edits', 'grab:00000000-0000-0000-0000-0000000051b3') <> '?tab=jobs&section=edit&ticket=00000000-0000-0000-0000-0000000051f3' then
+    raise exception 'FAIL: edit grab link does not open the ticket'; end if;
+  if public.exact_link(a, '?tab=jobs', 'edit:00000000-0000-0000-0000-0000000051e1') <> '?tab=jobs&section=edit&ticket=00000000-0000-0000-0000-0000000051f3' then
+    raise exception 'FAIL: changes link does not open the ticket'; end if;
+  if public.exact_link('00000000-0000-0000-0000-0000000000a1', '?tab=deliv', 'delivered:00000000-0000-0000-0000-0000000051f3:1') <> '?tab=deliv&edit=00000000-0000-0000-0000-0000000051e1' then
+    raise exception 'FAIL: delivered link does not open the edit'; end if;
+  if public.exact_link(a, '?tab=hub&section=board', 'board:not-a-uuid') <> '?tab=hub&section=board'
+     or public.exact_link(a, '?tab=jobs', 'grab:not-a-uuid') <> '?tab=jobs' then
+    raise exception 'FAIL: an unknown or bad ref changed the link'; end if;
+  n := public.notify(a, 'shoot', 'Tomorrow: RLS 51', null, '?tab=home', 'tomorrow:00000000-0000-0000-0000-0000000051a1:' || a);
+  if (select link from public.notifications where id = n) <> '?tab=schedule&shoot=00000000-0000-0000-0000-0000000051a1' then
+    raise exception 'FAIL: notify() did not store the exact link'; end if;
+  if has_function_privilege('authenticated', 'public.exact_link(uuid, text, text)', 'execute')
+     or has_function_privilege('authenticated', 'public.can_open_shoot(uuid, uuid)', 'execute') then
+    raise exception 'FAIL: the app can run exact_link / can_open_shoot'; end if;
+end $$;
+
+-- Owner reads the lead notes; crew and partner (money off and on) get nothing.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if (public.lead_notes('00000000-0000-0000-0000-0000000051a1')->>'notes') is distinct from '1) 2100 Legacy Dr 2) 6-9 PM' then
+    raise exception 'FAIL: owner cannot read the lead notes'; end if;
+  if public.lead_notes('00000000-0000-0000-0000-0000000051a2') is not null then raise exception 'FAIL: lead notes for a shoot with no lead'; end if;
+  if not exists (select 1 from public.shoot_leads where shoot_id = '00000000-0000-0000-0000-0000000051a1') then
+    raise exception 'FAIL: owner cannot read shoot_leads'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.lead_notes('00000000-0000-0000-0000-0000000051a1') is not null then raise exception 'FAIL: crew reads lead notes'; end if;
+  if exists (select 1 from public.shoot_leads) then raise exception 'FAIL: crew reads shoot_leads'; end if;
+  if exists (select 1 from public.leads_mirror) then raise exception 'FAIL: crew reads leads_mirror'; end if;
+  if coalesce(public.job_brief('00000000-0000-0000-0000-0000000051a1')::text, '') ~ 'Legacy Dr|rls-51-lead' then
+    raise exception 'FAIL: the crew brief carries the lead notes'; end if;
+  perform pg_temp.rls_expect($q$insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000000051a2', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.exact_link(null, null, null)$q$, 'permission denied');
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.lead_notes('00000000-0000-0000-0000-0000000051a1') is not null then raise exception 'FAIL: partner reads lead notes'; end if;
+  if exists (select 1 from public.shoot_leads) then raise exception 'FAIL: partner reads shoot_leads'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.lead_notes('00000000-0000-0000-0000-0000000051a1')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.shoot_leads$q$, 'permission denied');
+end $$;
+reset role;
 
 select 'RLS OK' as result;
 rollback;

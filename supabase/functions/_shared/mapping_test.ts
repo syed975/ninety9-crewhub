@@ -41,6 +41,8 @@ Deno.test('shootFacts reads the Shoot page', () => {
   const f = shootFacts(page({}));
   assertEquals([f.title, f.day, f.startTime, f.endTime, f.place, f.kind, f.hours], ['Acme promo', '2026-12-12', '6 PM', '9 PM', 'Dallas', 'Video', 3]);
   assertEquals(f.clientNotionIds, ['client-1']);
+  assertEquals(f.leadNotionId, null); // no Lead relation
+  assertEquals(shootFacts(page({ Lead: { type: 'relation', relation: [{ id: 'lead-9' }, { id: 'lead-10' }] } })).leadNotionId, 'lead-9');
   assert(f.editing, 'video shoots get an edit part');
   assert(!f.cancelled && !f.done);
   assertEquals(shootFacts(page({ Type: select('Photo') })).editing, false);

@@ -33,3 +33,10 @@ Deno.test('MEGA folder steps (0043) DM on Slack; #ops line has the name only', a
   assertEquals(slackText('MEGA folder shared', 'Accept the Ninety9 Crew folder in MEGA, then tap Done in Slate', '?tab=me&section=mega'),
     'MEGA folder shared: Accept the Ninety9 Crew folder in MEGA, then tap Done in Slate. https://crewhub.ninety9studios.com/?tab=me&section=mega');
 });
+
+Deno.test('exact links (0051) keep their shoot / item in push and Slack', () => {
+  const l = '?tab=schedule&shoot=0b6c1a2e-1f00-4c7e-9a55-5d7f0e3c2b11&section=brief';
+  assertEquals(pushUrl('n1', l), '/' + l + '&n=n1');
+  assertEquals(slackText('Brief updated', 'ICF dinner: open it to see what changed.', l),
+    'Brief updated: ICF dinner: open it to see what changed.. https://crewhub.ninety9studios.com/' + l);
+});

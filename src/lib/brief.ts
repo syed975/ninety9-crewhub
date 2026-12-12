@@ -4,6 +4,7 @@
 import { supabase } from './supabase';
 import { remember } from './offline';
 import type { Deliverable } from './briefpkg';
+import type { LeadNotes } from './leadnotes';
 
 export interface BriefBody {
   end_time?: string; address?: string; parking?: string; access?: string; arrive_early?: number;
@@ -95,4 +96,10 @@ export async function pricePackages(): Promise<{ key: string; label: string; inc
   if (error || !data) return [];
   const pk = ((data as { book: { packages?: Record<string, { label?: string; includes?: string }> } }).book.packages) ?? {};
   return Object.entries(pk).filter(([, v]) => v.includes).map(([key, v]) => ({ key, label: v.label ?? key, includes: v.includes! }));
+}
+
+/** The Shoot's Lead and its Notes (0051). null: no Lead on the shoot, not Zuhayr, or it didn't load. */
+export async function leadNotes(shoot: string): Promise<LeadNotes | null> {
+  const { data, error } = await supabase.rpc('lead_notes', { shoot });
+  return error ? null : (data as LeadNotes | null);
 }

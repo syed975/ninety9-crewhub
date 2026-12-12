@@ -168,7 +168,7 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 
 ## Navigation (0019)
 
-- Opening the app always lands on the role's home: Zuhayr → Command, partner → Creative, crew → Hub, editor-only crew → Edits (`src/lib/nav.ts`). The open tab is remembered for the session only, and only if the app was used in the last 30 minutes. Links win: `/link-slack`, and `?tab=<module key>&section=<name>` (e.g. `?tab=crewhub&section=approvals`).
+- Opening the app always lands on the role's home: Zuhayr → Command, partner → Creative, crew → Hub, editor-only crew → Edits (`src/lib/nav.ts`). The open tab is remembered for the session only, and only if the app was used in the last 30 minutes. Links win: `/link-slack`, and `?tab=<module key>&section=<name>` (e.g. `?tab=crewhub&section=approvals`). Notification links (0051) can also name one thing: `&shoot=`, `&ticket=`, `&edit=`, `&lead=` or `&reminder=` (`src/lib/notelink.ts`; the server fills them in `exact_link()`), so Inbox, push and Slack open that shoot, ticket, edit, Sales desk lead or deal reminder.
 - Phone (under 900px): bottom bar with 4 tabs + More. More opens a sheet with the rest, grouped. Laptop: left sidebar with every tab.
 - Which 4 tabs: `modules.config.primary`, e.g. `{"owner":1,"partner":3,"crew":2}` (slot per role; `editor` = crew who only edit or design). Group: `modules.config.group` (`Work`, `Team`, `Admin`, `You`). Defaults for both are in `src/modules/index.ts`; 0019 writes them to the table once and never overwrites a changed value.
 - Badges: Crew hub = name claims + open requests (owner). Hub = open jobs to grab (crew).

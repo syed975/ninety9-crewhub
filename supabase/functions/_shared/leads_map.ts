@@ -1,6 +1,6 @@
 // Notion "Leads" page → one leads_mirror row (0034). Pure, so it's unit-tested (leads_map_test.ts).
-// Only the fields Command's Sales cards use; contact details (email, phone, contact, notes) are
-// never read. LEAD_PROPS is the one place to fix if a Notion property is renamed.
+// Only the fields Command's Sales cards use, plus Notes (0051: the client's intake answers, for
+// the brief editor's lead panel; the table is owner only). Email, phone and contact are never read. LEAD_PROPS is the one place to fix if a Notion property is renamed.
 import { centralParts } from './mapping.ts';
 import { dateRange, numberOf, plain, type NotionPage } from './notion.ts';
 
@@ -24,6 +24,7 @@ export const LEAD_PROPS = {
   payDue: 'Pay due',           // date
   collected: 'Collected',      // number ($)
   paidOn: 'Paid on',           // date
+  notes: 'Notes',              // text: intake answers (0051)
 } as const;
 
 export type LeadRow = {
@@ -31,7 +32,7 @@ export type LeadRow = {
   job_value: number | null; source: string | null; deal_type: string | null; next_follow_up: string | null; url: string;
   deal_stage: string | null; owner_chat: string | null; deal_date: string | null; crew: string | null;
   next_move: string | null; move_due: string | null; pay_status: string | null; deposit: number | null;
-  pay_due: string | null; collected: number | null; paid_on: string | null; edited_at: string;
+  pay_due: string | null; collected: number | null; paid_on: string | null; notes: string | null; edited_at: string;
 };
 
 const txt = (s: string, n = 500) => (s.trim() ? s.trim().slice(0, n) : null);
@@ -63,6 +64,7 @@ export function leadRow(page: NotionPage, P = LEAD_PROPS): LeadRow {
     pay_due: dayOf(p[P.payDue]),
     collected: numberOf(p[P.collected]),
     paid_on: dayOf(p[P.paidOn]),
+    notes: unescape(txt(plain(p[P.notes]), 4000)),
     edited_at: page.last_edited_time,
   };
 }

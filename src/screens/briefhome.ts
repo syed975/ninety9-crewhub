@@ -26,19 +26,11 @@ export function dayOfBrief(ctx: Ctx, hb: HomeBriefs | null | undefined, shootId:
   return [
     ...(items.length ? [h('ul', { class: 'do-list bf-dayof' }, ...items)] : []),
     h('div', { class: 'actions mt8' }, d.updated ? h('span', { class: 'chip wn' }, 'Brief updated') : null,
-      btn('Full brief', () => openShootAtHome(ctx, shootId))),
+      btn('Full brief', () => openShoot(ctx, shootId, 'home', 'brief'))),
   ];
 }
-function openShootAtHome(ctx: Ctx, id: string): void {
-  openShoot(ctx, id, 'home');
-  let tries = 0;
-  const t = window.setInterval(() => {
-    const el = document.getElementById('sec-brief');
-    if (el || ++tries > 30) { window.clearInterval(t); el?.scrollIntoView({ block: 'start' }); }
-  }, 100);
-}
 
-export interface BriefNeed { rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
+export interface BriefNeed { quiet?: boolean; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
 
 /** Zuhayr: "Brief missing: contact, address" for shoots in the next 72 hours. */
 export function ownerBriefNeeds(hb: HomeBriefs | null | undefined, ctx: Ctx, today: string): BriefNeed[] {
@@ -46,7 +38,7 @@ export function ownerBriefNeeds(hb: HomeBriefs | null | undefined, ctx: Ctx, tod
     rank: m.day === today ? 0.9 : 1.4, chip: ['Brief', 'wn'] as [string, string],
     title: `Brief missing: ${m.missing.join(', ')}`,
     detail: [m.title, day(m.day, today), m.start_time].filter(Boolean).join(' · '),
-    actions: [btn('Fill', () => openShootAtHome(ctx, m.shoot_id))],
+    actions: [btn('Fill', () => openShoot(ctx, m.shoot_id, 'home', 'brief'))],
   }));
 }
 
@@ -54,7 +46,8 @@ export function ownerBriefNeeds(hb: HomeBriefs | null | undefined, ctx: Ctx, tod
 export function crewBriefNeeds(hb: HomeBriefs | null | undefined, ctx: Ctx): BriefNeed[] {
   const skip = hb?.dayof?.updated ? hb.dayof.brief_id : null; // already on the day-of card
   return (hb?.updated ?? []).filter((u) => u.brief_id !== skip).map((u) => ({
+    quiet: true, // keeps its row and badge; the smart button stays on the day's steps (F32)
     rank: 1.3, chip: ['Brief', 'in'] as [string, string], title: 'Brief updated', detail: u.title,
-    actions: [btn('Open', () => (u.shoot_id ? openShootAtHome(ctx, u.shoot_id) : ctx.go('jobs', 'edit')))],
+    actions: [btn('Open', () => (u.shoot_id ? openShoot(ctx, u.shoot_id, 'home', 'brief') : ctx.go('jobs', 'edit')))],
   }));
 }

@@ -4,6 +4,7 @@
 // remembered only for this session (sessionStorage) and only while the app is in use:
 // after 30 minutes away it opens on home again. A link with ?tab= (push, Slack) wins.
 import type { NavRole } from '../modules/types';
+import { ITEM_KEYS, parseLink, type NoteLink } from './notelink';
 
 const KEY = 'crewhub-tab';
 const AWAY = 30 * 60 * 1000;
@@ -25,6 +26,8 @@ export function resolveTab(key: string): string {
   wantSeg = { tab: a[0], seg: a[1] };
   return a[0];
 }
+/** A link or ctx.go(tab, section) asks a tab with segments (Jobs) to open on one. */
+export function askSeg(tab: string, seg: string): void { wantSeg = { tab, seg }; }
 /** The segment a link asked for on this tab, if any (read once). */
 export function takeSeg(tab: string): string | null {
   if (wantSeg?.tab !== tab) return null;
@@ -64,16 +67,18 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && v) saveTab(v.p, v.tab);
 });
 
-/** ?tab=pay&section=approvals from a link. Read once, then removed from the address bar. */
-export function takeDeepLink(): { tab: string; section?: string } | null {
+/**
+ * ?tab=pay&section=approvals (and ?ticket=, ?edit=, ?lead=, ?reminder=, 0051) from a link. Read
+ * once, then removed from the address bar. ?shoot= stays: the shoot page reads it (shootlink.ts).
+ */
+export function takeDeepLink(): NoteLink | null {
+  const link = parseLink(window.location.search);
+  if (!link) return null;
   const q = new URLSearchParams(window.location.search);
-  const tab = q.get('tab');
-  if (!tab) return null;
-  const section = q.get('section') || undefined;
-  q.delete('tab'); q.delete('section');
+  for (const k of ['tab', 'section', ...ITEM_KEYS]) q.delete(k);
   const rest = q.toString();
   history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
-  return { tab, section };
+  return link;
 }
 
 /** ?n=<id> from a push tap (0021): the notification to mark read. Read once, then removed. */

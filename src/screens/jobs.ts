@@ -40,6 +40,8 @@ import { savedSort, sortBy, sortMenu, type SortBy } from '../lib/sort';
 import { openPicker } from './picker';
 import { ackTicket } from '../lib/crewflow';
 import { at } from '../lib/when';
+import { ticketBriefs, type TicketBrief } from '../lib/brief';
+import { briefSheet, editCardBrief, shootCardBrief } from './brief';
 import { deliveredBtn, doneUploadingBtn, folderMaking, megaLinks, moveToClient, pathLine, savedPick, slotPicker, uploadSteps } from './upload';
 
 type Seg = 'shoot' | 'edit' | 'tasks' | 'offers' | 'gear' | 'all' | 'booking' | 'quotes';
@@ -163,7 +165,7 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   const lead = ctx.me.role !== 'crew';
   const mine = tickets.filter((t) => t.person_id === ctx.me.id && isShootJob(t) && held(t))
     .sort((a, b) => (a.day ?? '9999').localeCompare(b.day ?? '9999'));
-  const folders = await ticketLinks(mine.map((t) => t.id));
+  const [folders, briefs] = await Promise.all([ticketLinks(mine.map((t) => t.id)), ticketBriefs(mine.map((t) => t.id))]);
   const cards = mine.map((t) => {
     const f = folders?.get(t.id);
     return h('div', { class: 'job', id: 'job-' + t.id },
@@ -172,6 +174,7 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
         h('span', { class: 'chip ' + statusTone(t.status) }, ticketStatus(t.status))),
       h('div', { class: 'meta muted' }, [when(t), t.place].filter(Boolean).join(' · ')),
       gotIt(ctx, t),
+      shootCardBrief(ctx, briefs.get(t.id), t.shoot_id),
       // Footage → Raw, then Done uploading. Shooters only get Raw (Delivery is the editor's, F22).
       // folders = null: the links didn't load (offline); never claim the folder is being made.
       !folders ? h('p', { class: 'meta muted' }, "Links didn't load. Pull down to try again.")
@@ -199,7 +202,7 @@ function isOpenGroup(all: Ticket[], t: Ticket, wantShoot: boolean): boolean {
 async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   const lead = ctx.me.role !== 'crew';
   const mine = tickets.filter((t) => t.person_id === ctx.me.id && !isShootJob(t) && held(t));
-  const [folders, board] = await Promise.all([ticketLinks(mine.map((t) => t.id)), loadBoard()]);
+  const [folders, board, briefs] = await Promise.all([ticketLinks(mine.map((t) => t.id)), loadBoard(), ticketBriefs(mine.map((t) => t.id))]);
   const editOf = (t: Ticket) => (board ?? []).find((e) => e.ticket_id === t.id && e.person_id === ctx.me.id);
   // Changes requested first (Zuhayr is waiting), then by due date.
   const rows = mine.map((t) => ({ t, e: editOf(t) }))
@@ -209,7 +212,7 @@ async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   // Versions come from the review history (lib/versions.ts): v1, v2 ...
   const history = await reviewsFor(rows.flatMap(({ e }) => (e ? [e.id] : [])));
   const today = todayCentral();
-  const cards = rows.map(({ t, e }) => editCard(ctx, t, e, folders, versionsOf(history.filter((r) => r.edit_id === e?.id)).current, today));
+  const cards = rows.map(({ t, e }) => editCard(ctx, t, e, folders, versionsOf(history.filter((r) => r.edit_id === e?.id)).current, today, briefs.get(t.id)));
   // Edit-only jobs open to grab; a shoot's edit part is grabbed from To shoot ("Grab shoot + edit").
   const open = tickets.filter((t) => isOpenGroup(tickets, t, false));
   let grab = openTicketsView(open, (m) => ctx.refresh(m), undefined, lead);
@@ -223,7 +226,7 @@ async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
 // One edit ticket on To edit (F22). Top: Zuhayr's note when he asked for changes. Then the
 // deliverable pick (if the title doesn't say), the steps for that folder, Open Raw / Open
 // Delivery/<folder>, Delivered (or "Deliver v2"). Folder not made: the plain making line.
-function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, folders: Map<string, TicketFolder> | null, sent: number, today: string): HTMLElement {
+function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, folders: Map<string, TicketFolder> | null, sent: number, today: string, brief?: TicketBrief): HTMLElement {
   const f = folders?.get(t.id);
   const title = e?.title ?? t.title.replace(/ [–-] edit$/i, '');
   const pick = f && !f.slot ? savedPick(t.id) : null;
@@ -259,6 +262,8 @@ function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, folders: Map<st
     changes && e?.last_note ? h('p', { class: 'eb-note dv-note' }, h('b', {}, `Changes for v${version}: `), e.last_note) : null,
     h('div', { class: 'meta muted' }, [partLabel(t), e?.client ?? t.clients?.name].filter(Boolean).join(' · ')),
     gotIt(ctx, t),
+    // The job brief (0048): deliverables with folders, specs, refs, due, revision notes.
+    editCardBrief(brief),
     h('div', { class: 'eb-tags' },
       sent ? h('span', { class: 'chip eb-ver' }, e?.status === 'In review' ? `v${sent} sent` : `v${version}`) : null,
       due ? h('span', { class: late ? 'chip late' : 'chip' }, (late ? 'Late · due ' : 'Due ') + shortDate(due)) : h('span', { class: 'chip' }, 'No due date')),
@@ -316,12 +321,13 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
       f?.folder_url ? h('div', { class: 'up-row' }, megaLinks(f.raw_url ?? f.folder_url, deliveryLink(f))) : null,
       f?.status === 'error' && f.error ? h('p', { class: 'mega-err' }, f.error) : null,
       moveToClient(ctx, f?.folder_name ?? null, f?.store ?? null, f?.ref ?? null, clients));
-    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, seenLine(t), folder);
+    const brief = owner && !t.shoot_id && t.part !== 'shoot' ? h('div', { class: 'actions mt8' }, h('button', { type: 'button', class: 'btn small', onclick: (() => void briefSheet(ctx, t.group_id, t.title)) as EventListener }, 'Brief')) : null;
+    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, seenLine(t), folder, brief);
 
     // Who's free at that time, best fit first, one tap to assign or offer (picker.ts, 0044).
     const find = h('button', { type: 'button', class: 'btn small', onclick: (() => void openPicker(ctx, { ticket_id: t.id, title: t.title, when: [partLabel(t), when(t), t.place].filter(Boolean).join(' · ') })) as EventListener },
       owner ? 'Assign' : 'Offer');
-    return h('div', { class: 'job' }, head, meta, folder, h('div', { class: 'actions mt8 ack' }, find), msg);
+    return h('div', { class: 'job' }, head, meta, folder, h('div', { class: 'actions mt8 ack' }, find, brief?.firstChild ?? null), msg);
   };
 
   const key = (t: Ticket) => ({ client: t.clients?.name ?? NO_CLIENT, date: t.day ?? t.due, status: t.status, person: t.status === 'open' ? '' : nameOf(t.person_id) });

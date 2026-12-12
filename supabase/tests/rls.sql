@@ -4817,5 +4817,197 @@ begin
 end $$;
 reset role;
 
+-- 48. Job brief (0048). Test rows by fixed id, 48 days out. A new shoot gets its template
+-- (and follows a client kind change while untouched); Zuhayr saves it (contact, links checked),
+-- crew A (shoot part) reads it with the contact and gets one "Brief updated" notice; crew B
+-- (edit part) reads it without the contact; an open job shows a summary only; a shoot B isn't on
+-- and a Quoted shoot show nothing; partner reads all but can't write; a Finalize draft lands
+-- when the Shoot syncs in; Brief missing for Zuhayr; anon nothing.
+reset role;
+insert into public.clients (id, name) values ('00000000-0000-0000-0000-00000000c48e', 'RLS 48 Client');
+insert into public.shoots (id, client_id, title, kind, day, start_time, place, status, est_hours) values
+  ('00000000-0000-0000-0000-0000000048a1', '00000000-0000-0000-0000-00000000c48e', 'RLS 48 shoot', 'Video', public.central_today() + 48, '2 PM', '1 Main St, Plano', 'scheduled', 3),
+  ('00000000-0000-0000-0000-0000000048a2', '00000000-0000-0000-0000-00000000c48e', 'RLS 48 open', 'Photo', public.central_today() + 48, '4 PM', '2 Main St, Plano', 'scheduled', 2),
+  ('00000000-0000-0000-0000-0000000048a3', '00000000-0000-0000-0000-00000000c48e', 'RLS 48 quoted', 'Video', public.central_today() + 48, '6 PM', 'Plano', 'tentative', 2),
+  ('00000000-0000-0000-0000-0000000048a4', '00000000-0000-0000-0000-00000000c48e', 'RLS 48 soon', 'Video', public.central_today() + 1, '11 PM', null, 'scheduled', 2);
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, start_time, status, person_id, grabbed_at) values
+  ('00000000-0000-0000-0000-0000000048f1', '00000000-0000-0000-0000-0000000048b1', '00000000-0000-0000-0000-0000000048a1', '00000000-0000-0000-0000-00000000c48e', 'shoot', 'Video', 'RLS 48 shoot', public.central_today() + 48, '2 PM', 'grabbed', '00000000-0000-0000-0000-0000000000c1', now() - interval '1 day'),
+  ('00000000-0000-0000-0000-0000000048f2', '00000000-0000-0000-0000-0000000048b1', '00000000-0000-0000-0000-0000000048a1', '00000000-0000-0000-0000-00000000c48e', 'edit', 'Video editing', 'RLS 48 shoot – edit', public.central_today() + 48, null, 'grabbed', '00000000-0000-0000-0000-0000000000c2', now() - interval '1 day'),
+  ('00000000-0000-0000-0000-0000000048f3', '00000000-0000-0000-0000-0000000048b2', '00000000-0000-0000-0000-0000000048a2', '00000000-0000-0000-0000-00000000c48e', 'shoot', 'Photo', 'RLS 48 open', public.central_today() + 48, '4 PM', 'open', null, null),
+  ('00000000-0000-0000-0000-0000000048f4', '00000000-0000-0000-0000-0000000048b3', '00000000-0000-0000-0000-0000000048a3', '00000000-0000-0000-0000-00000000c48e', 'shoot', 'Video', 'RLS 48 quoted', public.central_today() + 48, '6 PM', 'grabbed', '00000000-0000-0000-0000-0000000000c1', now() - interval '1 day'),
+  ('00000000-0000-0000-0000-0000000048f5', '00000000-0000-0000-0000-0000000048b5', null, '00000000-0000-0000-0000-00000000c48e', 'edit', 'Editing', 'RLS 48 reel', null, null, 'grabbed', '00000000-0000-0000-0000-0000000000c2', now() - interval '1 day');
+do $$
+begin
+  -- Template on insert: retainer client (no kind, not private) → Video / retainer, 5 short form.
+  if not exists (select 1 from public.job_briefs jb join public.job_templates t on t.id = jb.template_id
+                  where jb.shoot_id = '00000000-0000-0000-0000-0000000048a1' and jb.from_template
+                    and t.type = 'Video' and t.client_kind = 'retainer' and jb.body->'deliverables'->0->>'count' = '5') then
+    raise exception 'FAIL: new shoot did not get the Video retainer template'; end if;
+  if not exists (select 1 from public.job_briefs where group_id = '00000000-0000-0000-0000-0000000048b5' and body->'deliverables'->0->>'kind' = 'Short form') then
+    raise exception 'FAIL: shootless edit job got no Edit only brief'; end if;
+  -- Client kind change: an untouched brief follows (marketplace → Long form).
+  update public.clients set kind = 'marketplace' where id = '00000000-0000-0000-0000-00000000c48e';
+  if not exists (select 1 from public.job_briefs where shoot_id = '00000000-0000-0000-0000-0000000048a1' and body->'deliverables'->0->>'kind' = 'Long form') then
+    raise exception 'FAIL: client kind change did not refill the template brief'; end if;
+end $$;
+set local role authenticated;
+
+-- 48a. Owner: bad link refused; save with contact; A told once, B (edit part) too; a second save
+-- while unread tells no one again.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare r jsonb;
+begin
+  perform pg_temp.rls_expect($q$select public.save_job_brief('00000000-0000-0000-0000-0000000048a1', null, '{"refs":["http://x.test"]}')$q$, 'BAD_LINK');
+  perform pg_temp.rls_expect($q$select public.save_job_brief('00000000-0000-0000-0000-0000000048a1', null, '{"deliverables":[{"kind":"Cake"}]}')$q$, 'BAD_DELIVERABLE');
+  r := public.save_job_brief('00000000-0000-0000-0000-0000000048a1', null,
+    '{"deliverables":[{"kind":"Short form","count":"3","aspect":"9:16"}],"refs":["https://example.test/ref"],"must_shots":"Ribbon cut","junk":"x","roles":{"00000000-0000-0000-0000-0000000000c1":"lead"}}',
+    'Sara K', '555-0148', '1:30 PM');
+  if (r->>'told')::int <> 2 then raise exception 'FAIL: first save told % people, not 2', r->>'told'; end if;
+  r := public.save_job_brief('00000000-0000-0000-0000-0000000048a1', null, '{"deliverables":[{"kind":"Short form","count":"4"}],"must_shots":"Ribbon cut"}', 'Sara K', '555-0148');
+  if (r->>'told')::int <> 0 then raise exception 'FAIL: second save while unread told again'; end if;
+  if (public.job_brief('00000000-0000-0000-0000-0000000048a1')->'contact'->>'phone') is distinct from '555-0148' then
+    raise exception 'FAIL: owner does not read the contact'; end if;
+  if not exists (select 1 from public.briefs_missing(72) where shoot_id = '00000000-0000-0000-0000-0000000048a4'
+                   and missing @> array['contact', 'address']) then
+    raise exception 'FAIL: briefs_missing misses the shoot in 24h with no contact/address'; end if;
+  if exists (select 1 from public.briefs_missing(72) where shoot_id = '00000000-0000-0000-0000-0000000048a1') then
+    raise exception 'FAIL: briefs_missing lists a shoot 48 days out'; end if;
+  if jsonb_array_length(public.home_briefs()->'missing') < 1 then raise exception 'FAIL: home_briefs missing empty for owner'; end if;
+  if public.copy_last_brief('00000000-0000-0000-0000-0000000048a2')->'body'->>'must_shots' is distinct from 'Ribbon cut' then
+    raise exception 'FAIL: copy_last_brief does not copy the client''s last brief'; end if;
+  perform public.save_job_template((select id from public.job_templates where type = 'Headshots' and client_kind = 'retainer'),
+    (select body from public.job_templates where type = 'Headshots' and client_kind = 'retainer'));
+end $$;
+reset role;
+do $$
+begin
+  if exists (select 1 from public.job_briefs where shoot_id = '00000000-0000-0000-0000-0000000048a1' and (from_template or body ? 'junk' or version <> 2)) then
+    raise exception 'FAIL: saved brief kept junk keys, from_template or wrong version'; end if;
+  if (select call_time from public.shoots where id = '00000000-0000-0000-0000-0000000048a1') is distinct from '1:30 PM' then
+    raise exception 'FAIL: save_job_brief did not set the call time'; end if;
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+        and ref = 'brief:' || (select id from public.job_briefs where shoot_id = '00000000-0000-0000-0000-0000000048a1')) <> 1 then
+    raise exception 'FAIL: crew A did not get exactly one Brief updated'; end if;
+end $$;
+
+-- 48b. Crew A (shoot part): reads the brief and the contact, badge until opened.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.job_brief('00000000-0000-0000-0000-0000000048a1');
+begin
+  if j->'body'->>'must_shots' is distinct from 'Ribbon cut' then raise exception 'FAIL: crew A cannot read the brief'; end if;
+  if j->'contact'->>'name' is distinct from 'Sara K' then raise exception 'FAIL: crew A on the shoot does not get the contact'; end if;
+  if (j->>'updated')::boolean is not true then raise exception 'FAIL: no Brief updated badge for A'; end if;
+  if not exists (select 1 from public.job_brief_contacts ct join public.job_briefs jb on jb.id = ct.brief_id
+                  where jb.shoot_id = '00000000-0000-0000-0000-0000000048a1') then raise exception 'FAIL: A cannot read the contact row'; end if;
+  perform public.brief_seen((j->>'id')::uuid);
+  if (public.job_brief('00000000-0000-0000-0000-0000000048a1')->>'updated')::boolean then raise exception 'FAIL: badge stays after opening'; end if;
+  -- Quoted shoot A holds: nothing.
+  if public.job_brief('00000000-0000-0000-0000-0000000048a3') is not null
+     or exists (select 1 from public.job_briefs where shoot_id = '00000000-0000-0000-0000-0000000048a3') then
+    raise exception 'FAIL: crew reads the brief of a Quoted shoot'; end if;
+  if exists (select 1 from public.job_templates) or exists (select 1 from public.job_brief_drafts) then
+    raise exception 'FAIL: crew reads templates or drafts'; end if;
+  if exists (select 1 from public.job_brief_seen where person_id <> public.my_person_id()) then raise exception 'FAIL: crew reads others'' seen rows'; end if;
+  if exists (select 1 from public.briefs_missing(72)) or public.home_briefs() ? 'missing' then raise exception 'FAIL: crew gets briefs_missing'; end if;
+  perform pg_temp.rls_expect($q$select public.save_job_brief('00000000-0000-0000-0000-0000000048a1', null, '{}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.copy_last_brief('00000000-0000-0000-0000-0000000048a1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.save_job_template((select gen_random_uuid()), '{}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$update public.job_briefs set body = '{}' where shoot_id = '00000000-0000-0000-0000-0000000048a1'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.job_brief_contacts (brief_id, name) values (gen_random_uuid(), 'x')$q$, 'permission denied');
+end $$;
+reset role;
+do $$
+begin
+  if exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+               and ref like 'brief:%' and read_at is null) then raise exception 'FAIL: opening the brief left its notice unread'; end if;
+end $$;
+
+-- 48c. Crew B: edit part on 48a1 → brief without contact; open job 48a2 → summary only;
+-- 48a4 (nobody's) → nothing.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.job_brief('00000000-0000-0000-0000-0000000048a1');
+begin
+  if j->'body'->'deliverables' is null then raise exception 'FAIL: editor B cannot read deliverables'; end if;
+  if j->'contact' is not null and j->'contact' <> 'null'::jsonb then raise exception 'FAIL: editor B (not on the shoot) gets the contact'; end if;
+  if exists (select 1 from public.job_brief_contacts ct join public.job_briefs jb on jb.id = ct.brief_id
+              where jb.shoot_id = '00000000-0000-0000-0000-0000000048a1') then raise exception 'FAIL: B reads the contact row'; end if;
+  j := public.job_brief('00000000-0000-0000-0000-0000000048a2');
+  if j is null or not (j ? 'summary') or j ? 'body' or j ? 'contact' then raise exception 'FAIL: open job is not summary only: %', j; end if;
+  if exists (select 1 from public.job_briefs where shoot_id = '00000000-0000-0000-0000-0000000048a2') then raise exception 'FAIL: B reads the open job''s brief row'; end if;
+  if public.job_brief('00000000-0000-0000-0000-0000000048a4') is not null then raise exception 'FAIL: B reads a brief of a shoot with no open part'; end if;
+  if jsonb_array_length(public.ticket_briefs(array['00000000-0000-0000-0000-0000000048f1', '00000000-0000-0000-0000-0000000048f2', '00000000-0000-0000-0000-0000000048f5']::uuid[])) <> 2 then
+    raise exception 'FAIL: ticket_briefs gives B other than her own tickets'; end if;
+  perform pg_temp.rls_expect($q$select public.brief_seen((select id from public.job_briefs where false union all select '00000000-0000-0000-0000-000000000000'::uuid limit 1))$q$, 'NOT_YOURS');
+end $$;
+reset role;
+
+-- 48d. Partner: reads briefs and contacts, can't write, no drafts.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if not exists (select 1 from public.job_briefs where shoot_id = '00000000-0000-0000-0000-0000000048a3') then raise exception 'FAIL: partner cannot read briefs'; end if;
+  if (public.job_brief('00000000-0000-0000-0000-0000000048a1')->'contact'->>'name') is distinct from 'Sara K' then raise exception 'FAIL: partner cannot read the contact'; end if;
+  if not exists (select 1 from public.job_templates) then raise exception 'FAIL: partner cannot read templates'; end if;
+  if exists (select 1 from public.job_brief_drafts) then raise exception 'FAIL: partner reads Finalize drafts'; end if;
+  if exists (select 1 from public.briefs_missing(72)) then raise exception 'FAIL: partner gets briefs_missing'; end if;
+  perform pg_temp.rls_expect($q$select public.save_job_brief('00000000-0000-0000-0000-0000000048a1', null, '{}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.save_finalize_brief(gen_random_uuid(), '{}')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+
+-- 48e. Finalize draft: saved before the Shoot exists, lands when it syncs in.
+insert into public.sales_finalizations (id, lead_notion_id, business, service, day, hours, price) values
+  ('00000000-0000-0000-0000-0000000048d1', 'rls-48-lead', 'RLS 48 Biz', 'Photo', public.central_today() + 48, 2, 300);
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.save_finalize_brief('00000000-0000-0000-0000-0000000048d1', '{"must_people":"The bride''s grandparents"}', 'Planner Amy', '555-0199') then
+    raise exception 'FAIL: draft applied with no shoot yet'; end if;
+end $$;
+reset role;
+update public.sales_finalizations set shoot_notion_id = '48e00000-0000-0000-0000-0000000000aa' where id = '00000000-0000-0000-0000-0000000048d1';
+insert into public.shoots (id, notion_id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-0000000048a5', '48e000000000000000000000000000aa', 'RLS 48 finalized', 'Photo', public.central_today() + 48, 'scheduled');
+do $$
+begin
+  if not exists (select 1 from public.job_briefs jb join public.job_brief_contacts ct on ct.brief_id = jb.id
+                  where jb.shoot_id = '00000000-0000-0000-0000-0000000048a5' and not jb.from_template
+                    and jb.body->>'must_people' = 'The bride''s grandparents' and jb.body ? 'deliverables' and ct.name = 'Planner Amy') then
+    raise exception 'FAIL: Finalize draft did not land on the new shoot''s brief'; end if;
+end $$;
+
+-- 48f. Service role reads briefs_missing (agents); anon nothing.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+begin
+  if not exists (select 1 from public.briefs_missing(72) where shoot_id = '00000000-0000-0000-0000-0000000048a4') then
+    raise exception 'FAIL: service role cannot read briefs_missing'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.job_brief('00000000-0000-0000-0000-0000000048a1')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.job_briefs$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.job_brief_contacts$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.job_templates$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.home_briefs()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

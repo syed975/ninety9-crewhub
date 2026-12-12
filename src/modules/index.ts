@@ -94,6 +94,8 @@ export const MODULES: Record<string, ModuleDef> = {
   free:     { label: "Who's free", roles: LEADS, sort: 31, group: 'Crew', load: async (c) => (await import('../screens/whosfree')).whosFreeScreen(c) },
   // Autopilot (0046): the jobs Slate runs on its own, deal reminders, numbers, retainers, recurring shoots. Owner only.
   autopilot: { label: 'Autopilot', roles: ['owner'], sort: 11, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/autopilot')).autopilotScreen(c) },
+  // Job templates (0048): the brief every new shoot starts from, per Type and client kind.
+  jobtemplates: { label: 'Job templates', roles: ['owner'], sort: 97, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/jobtemplates')).jobTemplatesScreen(c) },
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

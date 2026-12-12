@@ -2915,7 +2915,8 @@ begin
     raise exception 'FAIL: clock_in_at did not clamp an old time'; end if;
   perform public.clock_cancel();
   -- Check-in on the ended shoot (today), sent twice: the first time wins.
-  if ((now() - interval '1 hour') at time zone 'America/Chicago')::date = public.central_today() then
+  -- Skip between midnight and 3 AM Central: 3 hours back is yesterday there (NOT_TODAY).
+  if ((now() - interval '3 hours') at time zone 'America/Chicago')::date = public.central_today() then
     t1 := public.check_in_at('00000000-0000-0000-0000-000000005a3c', now() - interval '3 hours');
     t2 := public.check_in_at('00000000-0000-0000-0000-000000005a3c', now());
     if t1 <> t2 or t1 <> now() - interval '3 hours' then raise exception 'FAIL: check_in_at twice changed the time'; end if;

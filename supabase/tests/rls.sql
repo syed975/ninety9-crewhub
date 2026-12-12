@@ -5428,6 +5428,21 @@ begin
   perform pg_temp.rls_expect($q$select public.remote_panel()$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.feed_needs()$q$, 'permission denied');
 end $$;
+
+-- 55. Auto-book knows a client only by the full name (0055).
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.clients (id, name) values ('00000000-0000-0000-0000-00000055c11a', 'Rlsfiftyfive Bakery')
+on conflict (id) do nothing;
+do $$
+begin
+  if not public.ab_known_client('rlsfiftyfive  bakery!') then raise exception 'FAIL: full name with other case/spacing not known'; end if;
+  if public.ab_known_client('Rlsfiftyfive Khan') then raise exception 'FAIL: same first word, other client, counted as known'; end if;
+  if public.ab_known_client('Rlsfiftyfive') then raise exception 'FAIL: first word alone counted as known'; end if;
+  if has_function_privilege('authenticated', 'public.ab_known_client(text)', 'execute') then raise exception 'FAIL: app can call ab_known_client'; end if;
+end $$;
+
 reset role;
 
 select 'RLS OK' as result;

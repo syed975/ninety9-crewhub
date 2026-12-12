@@ -7,12 +7,13 @@ import { ask } from '../lib/ask';
 import { toast, undoable } from '../lib/undo';
 import { ago, at } from '../lib/when';
 import type { Ctx } from '../modules/types';
+import { megaNote } from './megastep';
 import '../styles/upload.css';
 import '../styles/delivery.css';
 
 // Steps per deliverable (F22, delivery.ts): Raw for footage, or the ticket's own Delivery
 // folder. 4 short lines, plus a fold for the first time on MEGA.
-export const FIRST = 'Accept the MEGA invite to Ninety9 Crew (check your email), then install the MEGA app. Uploads need the invite; the links alone only view.';
+export const FIRST = 'Connect MEGA on Me first: Zuhayr shares the Ninety9 Crew folder with your MEGA email. In MEGA, accept his contact request, then the folder is under Shared items → Incoming. Then install the MEGA app. Job links only open once you have the folder.';
 
 /** The steps for footage (raw) or a Delivery folder (a slot, null = Delivery itself). */
 export function uploadSteps(kind: Slot | 'raw' | null): HTMLElement {
@@ -38,7 +39,8 @@ export function folderMaking(): HTMLElement {
 /** "Open Raw" and "Open Delivery/Photos" for one ticket. Nothing until the folder is made. */
 export function megaLinks(raw: string | null | undefined, delivery: { url: string | null; label: string } | null): HTMLElement | null {
   const a = [openLink(raw, 'Open Raw'), delivery ? openLink(delivery.url, 'Open ' + delivery.label) : null].filter(Boolean) as HTMLElement[];
-  return a.length ? h('span', { class: 'up-links' }, ...a) : null;
+  // Links only open for people who accepted the Ninety9 Crew share (0043): say so, with a way there.
+  return a.length ? h('span', { class: 'up-links' }, ...a, megaNote()) : null;
 }
 
 /** "What are you delivering?" when the job title doesn't say (slot null). Kept on this phone

@@ -4687,5 +4687,135 @@ begin
 end $$;
 reset role;
 
+-- ---------------------------------------------------------------- 0049 onboarding asks
+-- 49. Zuhayr's onboarding rows (0049). onboarding_asks() / onboarding_marks: owner only (crew and
+-- partner get nothing, with partner_money on too; anon nothing). A fresh crew member gets one
+-- row per step; Invited hides the Slack row for 7 days and a slack_id clears it; ticking a step
+-- clears it. pay_rate carries no amount. slack_invite_waiting() is service only and asks once
+-- per 15 minutes. mega_me() hands out the Ninety9 Crew link only once shared. Fixed rows only.
+reset role;
+insert into public.people (id, name, email, role, active) values
+  ('00000000-0000-0000-0000-0000000049a1', 'RLS New 49', 'rls-new-49@example.test', 'crew', true)
+on conflict (id) do nothing;
+insert into auth.users (id, email, aud, role) values
+  ('00000000-0000-0000-0000-00000049aaaa', 'rls-new-49@example.test', 'authenticated', 'authenticated')
+on conflict (id) do nothing;
+update public.people set auth_user_id = '00000000-0000-0000-0000-00000049aaaa', slack_id = null, skills = '{}'
+ where id = '00000000-0000-0000-0000-0000000049a1';
+delete from public.profiles where person_id = '00000000-0000-0000-0000-0000000049a1';
+delete from public.pay_rates where person_id = '00000000-0000-0000-0000-0000000049a1';
+delete from public.onboarding_steps where person_id = '00000000-0000-0000-0000-0000000049a1';
+insert into public.app_config (key, value) values ('mega_top_handle', 'AbC123xy')
+on conflict (key) do update set value = excluded.value;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare k text[];
+begin
+  select array_agg(kind order by kind) into k from public.onboarding_asks() where person_id = '00000000-0000-0000-0000-0000000049a1';
+  if k is distinct from array['contract', 'pay_rate', 'shadowed', 'skills', 'slack', 'w9'] then raise exception 'FAIL: onboarding_asks for a new crew member: %', k; end if;
+  if (select email from public.onboarding_asks() where person_id = '00000000-0000-0000-0000-0000000049a1' and kind = 'slack') <> 'rls-new-49@example.test' then
+    raise exception 'FAIL: Slack row has no email'; end if;
+  -- Invited: gone for 7 days, back after with a note; Undo puts it back at once.
+  perform public.onboarding_mark('00000000-0000-0000-0000-0000000049a1', 'slack_invited', true);
+  if exists (select 1 from public.onboarding_asks() where person_id = '00000000-0000-0000-0000-0000000049a1' and kind = 'slack') then raise exception 'FAIL: Slack row after Invited'; end if;
+  perform public.onboarding_mark('00000000-0000-0000-0000-0000000049a1', 'slack_invited', false);
+  if not exists (select 1 from public.onboarding_asks() where person_id = '00000000-0000-0000-0000-0000000049a1' and kind = 'slack') then raise exception 'FAIL: Undo Invited'; end if;
+  perform public.onboarding_mark('00000000-0000-0000-0000-0000000049a1', 'slack_invited', true);
+  update public.onboarding_marks set at = now() - interval '8 days' where person_id = '00000000-0000-0000-0000-0000000049a1';
+  if (select note from public.onboarding_asks() where person_id = '00000000-0000-0000-0000-0000000049a1' and kind = 'slack') is distinct from 'invited' then
+    raise exception 'FAIL: Slack row not back a week after Invited'; end if;
+  perform pg_temp.rls_expect($q$select public.onboarding_mark('00000000-0000-0000-0000-0000000049a1', 'boss', true)$q$, 'BAD_MARK');
+  -- Ticking a step clears its row.
+  insert into public.onboarding_steps (person_id, step, done_by) values ('00000000-0000-0000-0000-0000000049a1', 'contract', '00000000-0000-0000-0000-0000000000a1');
+  if exists (select 1 from public.onboarding_asks() where person_id = '00000000-0000-0000-0000-0000000049a1' and kind = 'contract') then raise exception 'FAIL: contract row after tick'; end if;
+  -- Owner sees the top folder link too.
+  if public.mega_me() ->> 'top_url' <> 'https://mega.nz/fm/AbC123xy' then raise exception 'FAIL: owner top_url %', public.mega_me(); end if;
+end $$;
+reset role;
+
+-- Server: each invited person is asked about once per 15 minutes; Slack linked clears the row.
+do $$
+begin
+  if not exists (select 1 from public.slack_invite_waiting() where person_id = '00000000-0000-0000-0000-0000000049a1' and 'rls-new-49@example.test' = any (emails)) then
+    raise exception 'FAIL: slack_invite_waiting misses the invited person'; end if;
+  if exists (select 1 from public.slack_invite_waiting() where person_id = '00000000-0000-0000-0000-0000000049a1') then
+    raise exception 'FAIL: slack_invite_waiting asked twice within 15 minutes'; end if;
+  perform public.slack_person_by_email('URLS49NEW', 'rls-new-49@example.test');
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.onboarding_asks() where person_id = '00000000-0000-0000-0000-0000000049a1' and kind = 'slack') then
+    raise exception 'FAIL: Slack row stays after the Slack link'; end if;
+end $$;
+reset role;
+
+-- Crew: nothing, can't mark, can't read marks; their own top_url only once shared.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.onboarding_asks()) then raise exception 'FAIL: crew get onboarding_asks rows'; end if;
+  if exists (select 1 from public.onboarding_marks) then raise exception 'FAIL: crew read onboarding_marks'; end if;
+  perform pg_temp.rls_expect($q$select public.onboarding_mark('00000000-0000-0000-0000-0000000000c1', 'slack_invited', true)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$insert into public.onboarding_marks (person_id, mark) values ('00000000-0000-0000-0000-0000000000c1', 'slack_invited')$q$, 'row-level security');
+  perform pg_temp.rls_expect($q$select * from public.slack_invite_waiting()$q$, 'permission denied');
+  if (public.mega_me() ->> 'status') in ('shared', 'accepted') and public.mega_me() ->> 'top_url' <> 'https://mega.nz/fm/AbC123xy' then
+    raise exception 'FAIL: crew with the share has no top_url'; end if;
+end $$;
+reset role;
+do $$
+begin
+  -- Not shared yet: no link. A bad saved handle: no link for anyone.
+  update public.mega_access set status = 'email_given' where person_id = '00000000-0000-0000-0000-0000000000c1';
+  set local role authenticated;
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+  if public.mega_me() ->> 'top_url' is not null then raise exception 'FAIL: top_url before the share'; end if;
+  reset role;
+  update public.mega_access set status = 'accepted' where person_id = '00000000-0000-0000-0000-0000000000c1';
+  update public.app_config set value = 'x"><script>' where key = 'mega_top_handle';
+  set local role authenticated;
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+  if public.mega_me() ->> 'top_url' is not null then raise exception 'FAIL: top_url from a bad handle'; end if;
+  reset role;
+end $$;
+reset role;
+
+-- Partner: nothing, with partner_money off or on.
+do $$
+declare pm boolean;
+begin
+  foreach pm in array array[false, true] loop
+    update public.settings set partner_money = pm where id = 1;
+    set local role authenticated;
+    perform set_config('request.jwt.claims',
+      '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+    if exists (select 1 from public.onboarding_asks()) then raise exception 'FAIL: partner gets onboarding_asks rows (partner_money %)', pm; end if;
+    if exists (select 1 from public.onboarding_marks) then raise exception 'FAIL: partner reads onboarding_marks'; end if;
+    perform pg_temp.rls_expect($q$select public.onboarding_mark('00000000-0000-0000-0000-0000000049a1', 'slack_invited', true)$q$, 'OWNER_ONLY');
+    reset role;
+  end loop;
+  update public.settings set partner_money = false where id = 1;
+end $$;
+reset role;
+
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select * from public.onboarding_asks()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select 1 from public.onboarding_marks$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.slack_invite_waiting()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.onboarding_mark('00000000-0000-0000-0000-0000000049a1', 'slack_invited', true)$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

@@ -20,7 +20,7 @@ import { openShoot } from '../lib/shootlink';
 import { centralAt, centralHour, countdown, day, dayLong, plusDays, todayCentral, weekday } from '../lib/when';
 import { fetchHome } from '../lib/home';
 import { ask } from '../lib/ask';
-import { toast, undoable } from '../lib/undo';
+import { undoable } from '../lib/undo';
 import type { Ctx } from '../modules/types';
 import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
@@ -30,8 +30,8 @@ import { ackTicket } from '../lib/crewflow';
 import { doneUploading } from '../lib/mega';
 import { logHours } from '../lib/data';
 import { confirmCall } from '../lib/shoots';
-import { megaMark, MEGA_FM } from '../lib/megaaccess';
-import { megaNote } from './megastep';
+import { megaAppHint, megaNote } from './megastep';
+import { askRows } from './onboardasks';
 import '../styles/crewflow.css';
 import '../styles/megastep.css';
 
@@ -266,7 +266,7 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
       detail: [dayLabel(u.day, d.today), u.raw_url ? 'footage goes in Raw' : 'folder is being made'].join(' · '),
       actions: [u.raw_url ? h('a', { class: 'btn small primary', href: u.raw_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open Raw') : go('Details', () => openShoot(ctx, u.shoot_id, 'home')),
         laterBtn('Done uploading', (b) => later(ctx, b, '.nrow', 'Upload marked done. Zuhayr is told.', () => doneUploading(u.ticket_id))),
-        ...(u.raw_url ? [megaNote()] : [])] }); // Raw only opens with the Ninety9 Crew share (0043)
+        ...(u.raw_url ? [megaNote(), megaAppHint()] : [])] }); // Raw only opens with the Ninety9 Crew share (0043)
   }
   for (const u of (d.flow?.uploads ?? []).filter((x) => !x.logged && x.hours > 0 && !d.clock)) {
     out.push({ wide: true, rank: 1.9, chip: ['Hours', 'in'], title: `${u.hours}h for ${u.title}`, detail: `${dayLabel(u.day, d.today)} · booked hours, Zuhayr approves`,
@@ -290,7 +290,8 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
   const rows: [number, number, [string, string], string, string, string, () => void][] = [
     [n.late_edits, 0, ['Late', 'dg'], `${n.late_edits} ${plural(n.late_edits, 'edit')} past due`, 'Edit queue', 'Open', () => ctx.go('creative', 'queue')],
     [n.unstaffed, 1, ['Gap', 'wn'], `${n.unstaffed} ${plural(n.unstaffed, 'shoot')} with no crew`, 'Next 3 days', 'Assign', () => ctx.go('shoots')],
-    [n.claims, 2, ['Claim', 'dg'], `${n.claims} ${plural(n.claims, 'sign-in')} to approve`, 'Name claims', 'Approve', () => ctx.go('crewhub', 'approvals')],
+    // With 0049 claims are rows in the Onboarding group below.
+    [d.asks ? 0 : n.claims, 2, ['Claim', 'dg'], `${n.claims} ${plural(n.claims, 'sign-in')} to approve`, 'Name claims', 'Approve', () => ctx.go('crewhub', 'approvals')],
     [n.hours, 2, ['Hours', 'in'], `${n.hours} hour ${plural(n.hours, 'log')} to approve`, `${n.hours_h}h waiting`, 'Review', () => ctx.go('pay')],
     [n.requests, 2, ['Ask', 'in'], `${n.requests} crew ${plural(n.requests, 'request')}`, 'Ask Zuhayr', 'Reply', () => ctx.go('crewhub', 'requests')],
     [n.decisions, 2, ['Decide', 'in'], `${n.decisions} ${plural(n.decisions, 'decision')} waiting`, 'Office', 'Open', () => ctx.go('office', 'decisions')],
@@ -301,30 +302,7 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
   // Setup waiting on Zuhayr (F24): calm, with the one-line fix. Real sync failures stay red in the header.
   const setup: NeedRow[] = setupNeeds(d.sync?.state ?? []).map((x) => ({ rank: 2.5, chip: ['Setup', 'in'] as [string, string],
     title: `Needs setup: ${x.what}`, detail: x.fix, actions: [go('Details', () => ctx.go('dash', 'sync'))] }));
-  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...megaNeeds(d, ctx), ...teamTaskNeeds(d, ctx)];
-}
-
-/** Zuhayr: share Ninety9 Crew with someone who gave their MEGA email, or remove someone who
- *  was deactivated (0043). Shared tells the person (app + Slack); both are undoable. */
-function megaNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
-  return (d.mega ?? []).map((m) => {
-    const first = m.name.split(' ')[0];
-    if (m.kind === 'remove') {
-      return { rank: 2.3, chip: ['MEGA', 'wn'] as [string, string], title: `Remove ${m.name} from Ninety9 Crew in MEGA`,
-        detail: m.email ? `${m.email} · deactivated` : 'Deactivated', wide: true,
-        actions: [h('a', { class: 'btn small', href: MEGA_FM, target: '_blank', rel: 'noopener noreferrer' }, 'Open MEGA'),
-          laterBtn('Removed', (b) => later(ctx, b, '.nrow', `${first} removed from Ninety9 Crew.`, () => megaMark(m.person_id, 'removed')))] };
-    }
-    const copy = h('button', { type: 'button', class: 'btn small', onclick: (async (e: Event) => {
-      const b = e.currentTarget as HTMLButtonElement;
-      try { await navigator.clipboard.writeText(m.email ?? ''); b.textContent = 'Copied'; b.classList.add('mega-copied'); }
-      catch { toast(m.email ?? ''); } // no clipboard: show it so it can be copied by hand
-    }) as EventListener }, 'Copy email');
-    return { rank: 2.3, chip: ['MEGA', 'in'] as [string, string], title: `Share Ninety9 Crew with ${m.name} (${m.email})`,
-      detail: 'From your main MEGA: Ninety9 Crew → Share folder, Read and write. Then tap Shared.', wide: true,
-      actions: [copy, h('a', { class: 'btn small', href: MEGA_FM, target: '_blank', rel: 'noopener noreferrer' }, 'Open MEGA'),
-        laterBtn('Shared', (b) => later(ctx, b, '.nrow', `Shared. ${first} gets a message to accept it.`, () => megaMark(m.person_id, 'shared')))] };
-  });
+  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...teamTaskNeeds(d, ctx)];
 }
 
 /** Zuhayr / Huzaifa: crew tasks that are late, and ones done in the last day (0036). */
@@ -357,19 +335,26 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   return out;
 }
 
-function needsBlock(rows: NeedRow[]): HTMLElement {
+function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = []): HTMLElement {
   rows.sort((a, b) => a.rank - b.rank);
   const row = (r: NeedRow) => h('div', { class: 'nrow' + (r.wide ? ' wide' : '') },
     h('span', { class: `chip ${r.chip[1]} nrow-chip` }, r.chip[0]),
     h('div', { class: 'nrow-t' }, h('b', {}, r.title), h('span', { class: 'faint' }, r.detail)),
     h('div', { class: 'nrow-a' }, ...r.actions));
+  const fold = (list: HTMLElement, all: NeedRow[], n: number) => all.length > n ? h('button', { type: 'button', class: 'linkbtn nmore', onclick: ((e: Event) => {
+    list.replaceChildren(...all.map(row)); (e.currentTarget as HTMLElement).remove();
+  }) as EventListener }, `See all (${all.length})`) : null;
   const list = h('div', { class: 'nlist' }, ...rows.slice(0, 3).map(row));
-  const more = rows.length > 3 ? h('button', { type: 'button', class: 'linkbtn nmore', onclick: ((e: Event) => {
-    list.replaceChildren(...rows.map(row)); (e.currentTarget as HTMLElement).remove();
-  }) as EventListener }, `See all (${rows.length})`) : null;
+  // Zuhayr's onboarding steps (0049): their own group under the rest, in the server's order.
+  const olist = h('div', { class: 'nlist' }, ...onboarding.slice(0, 4).map(row));
+  const group = onboarding.length ? h('div', { class: 'ngroup', id: 'sec-onboarding-asks' },
+    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Onboarding'), h('span', { class: 'chip in' }, String(onboarding.length)), h('span', { class: 'sp' }), fold(olist, onboarding, 4)),
+    olist) : null;
+  const total = rows.length + onboarding.length;
   return h('section', { class: 'nblock', id: 'sec-needsyou' },
-    h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'Needs you'), rows.length ? h('span', { class: 'chip dg' }, String(rows.length)) : null, h('span', { class: 'sp' }), more),
-    rows.length ? list : h('p', { class: 'ncaught muted' }, 'You\'re all caught up.'));
+    h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'Needs you'), total ? h('span', { class: 'chip dg' }, String(total)) : null, h('span', { class: 'sp' }), fold(list, rows, 3)),
+    rows.length ? list : onboarding.length ? null : h('p', { class: 'ncaught muted' }, 'You\'re all caught up.'),
+    group);
 }
 
 // ---------------------------------------------------------------- 5. context block
@@ -478,7 +463,9 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
   const role = d.role;
   const hero = role === 'owner' ? ownerHero(d, ctx) : role === 'partner' ? partnerHero(d, ctx) : crewHero(d, ctx, act);
   const rows = role === 'owner' ? ownerNeeds(d, ctx) : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
-  const needs = needsBlock(rows);
+  // Zuhayr: every onboarding step that needs him, as one group (0049).
+  const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
+  const needs = needsBlock(rows, ob);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
   const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), [...rows].sort((a, b) => a.rank - b.rank)[0]);
   return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, needs, context, smartButton(smart));

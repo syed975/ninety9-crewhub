@@ -2,7 +2,7 @@
 // same few lines on every ticket card and the shoot page (0036, folder sorter 0037, F22 0040).
 import { h } from '../lib/dom';
 import { doneUploading, inInbox, lastRunAt, markDelivered, moveFolder, OFFLINE } from '../lib/mega';
-import { makingText, SLOT_NAME, SLOTS, stepsFor, type Slot } from '../lib/delivery';
+import { FOLDER_RULES, makingText, SLOT_NAME, SLOTS, stepsFor, type Slot } from '../lib/delivery';
 import { ask } from '../lib/ask';
 import { toast, undoable } from '../lib/undo';
 import { ago, at } from '../lib/when';
@@ -19,7 +19,8 @@ export const FIRST = 'Connect MEGA on Me first: Zuhayr shares the Ninety9 Crew f
 export function uploadSteps(kind: Slot | 'raw' | null): HTMLElement {
   return h('div', { class: 'up-how-box' },
     h('ol', { class: 'up-steps' }, ...stepsFor(kind).map((s) => h('li', {}, s))),
-    h('details', { class: 'up-how' }, h('summary', {}, 'First time on MEGA?'), h('p', { class: 'meta muted' }, FIRST)));
+    h('details', { class: 'up-how' }, h('summary', {}, 'First time on MEGA?'), h('p', { class: 'meta muted' }, FIRST)),
+    h('details', { class: 'up-how' }, h('summary', {}, 'Folder rules'), h('ul', { class: 'meta muted' }, ...FOLDER_RULES.map((r) => h('li', {}, r)))));
 }
 
 /** Open jobs, before grabbing: where the files go, one line per part. */

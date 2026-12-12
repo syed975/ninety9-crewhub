@@ -13,7 +13,7 @@ import { h } from '../lib/dom';
 import { approveEdit, editBoard, requestChanges, reviewsFor, type BoardEdit } from '../lib/editboard';
 import { versionsOf } from '../lib/versions';
 import { deliveryLink, lastRunAt, megaLastRun, OFFLINE, runLine, ticketLinks, type TicketFolder } from '../lib/mega';
-import { groupDeliveries, isLate, nextVersion } from '../lib/delivery';
+import { groupDeliveries, isLate, nextVersion, FOLDER_RULES } from '../lib/delivery';
 import { editStatus } from '../lib/status';
 import { ago, todayCentral } from '../lib/when';
 import { toast, undoable } from '../lib/undo';
@@ -132,6 +132,9 @@ export async function deliveriesScreen(ctx: Ctx): Promise<HTMLElement> {
   return h('div', { class: 'dv' },
     h('h2', {}, 'Deliveries'),
     run,
+    // F35: how to keep MEGA tidy next to the sorter. Open by default for crew, folded for Zuhayr.
+    h('details', { class: 'up-how dv-rules', open: crew }, h('summary', {}, 'How to use the MEGA folders'),
+      h('ul', { class: 'meta muted' }, ...FOLDER_RULES.map((r) => h('li', {}, r)))),
     nothing
       ? (crew ? emptyState('No edits on you.', ['Find an edit to grab', () => { jobsAt('edit'); ctx.go('jobs'); }]) : emptyState('Nothing in edit or waiting on you.'))
       : h('div', {},

@@ -8,22 +8,23 @@ import { ago } from '../lib/when';
 import { toast } from '../lib/undo';
 import { field } from './ui';
 import {
-  autopilotPage, briefLines, clock12, deleteRetainer, deleteRule, JOBS, REMINDER_KIND, reminderDone, saveRetainer, saveRule, setJob, usd, WEEKDAYS,
-  type ApJob, type ApNumbers, type ApReminder, type ApRetainer, type ApRule, type Autopilot,
+  autopilotMore, autopilotPage, briefLines, clock12, deleteRetainer, deleteRule, JOBS, REMINDER_KIND, reminderDone, saveRetainer, saveRule, setJob, usd, WEEKDAYS,
+  type ApJob, type ApMore, type ApNumbers, type ApReminder, type ApRetainer, type ApRule, type Autopilot,
 } from '../lib/autopilot';
+import { reminderActions, writesSection } from './autopilotf38';
 import type { Ctx } from '../modules/types';
 
 export async function autopilotScreen(ctx: Ctx): Promise<HTMLElement> {
   if (ctx.me.role !== 'owner') return h('p', { class: 'empty' }, 'Autopilot is for Zuhayr.');
   const root = h('div', { class: 'autopilot' }, h('h2', {}, 'Autopilot'),
     h('p', { class: 'meta muted' }, 'Jobs Slate runs on its own, every 5 minutes. None of them message a client.'));
-  const d = await autopilotPage();
+  const [d, more] = await Promise.all([autopilotPage(), autopilotMore()]);
   if (!d) {
     root.append(h('p', { class: 'empty' }, "Autopilot didn't load."),
       h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.refresh()) as EventListener }, 'Try again'));
     return root;
   }
-  root.append(jobs(d, ctx), reminders(d.reminders, ctx), brief(d), numbers(d.numbers), retainers(d.retainers, ctx), rules(d.recurring, ctx));
+  root.append(jobs(d, ctx), reminders(d.reminders, ctx, more), writesSection(more), brief(d), numbers(d.numbers), retainers(d.retainers, ctx), rules(d.recurring, ctx));
   return root;
 }
 
@@ -57,7 +58,7 @@ function jobRow(j: ApJob, d: Autopilot, ctx: Ctx): HTMLElement {
 
 // ---------------------------------------------------------------- reminders
 
-function reminders(list: ApReminder[], ctx: Ctx): HTMLElement {
+function reminders(list: ApReminder[], ctx: Ctx, more: ApMore | null): HTMLElement {
   if (!list.length) return section('reminders', 'Deal reminders',
     h('p', { class: 'empty' }, 'Nothing due. The deal clock checks every 5 minutes, 8 AM to 9 PM.'));
   return section('reminders', `Deal reminders (${list.length})`,
@@ -65,12 +66,15 @@ function reminders(list: ApReminder[], ctx: Ctx): HTMLElement {
     h('div', { class: 'list' }, ...list.map((r) => {
       const done = h('button', { type: 'button', class: 'btn small' }, 'Done') as HTMLButtonElement;
       done.onclick = () => void run(done, () => reminderDone(r.id), 'Done.', ctx);
-      return h('div', { class: 'job ap-rem', id: 'rem-' + r.id },
-        h('div', { class: 'row-line' }, h('span', { class: 'chip ' + (/late|stalled/.test(r.kind) ? 'dg' : 'in') }, REMINDER_KIND[r.kind] ?? r.kind),
+      const row = h('div', { class: 'job ap-rem', id: 'rem-' + r.id, 'data-deal': r.deal },
+        h('div', { class: 'row-line' }, h('span', { class: 'chip ' + (/late|stalled|ticket/.test(r.kind) ? 'dg' : 'in') }, REMINDER_KIND[r.kind] ?? r.kind),
           h('span', { class: 'meta muted' }, ago(r.created_at))),
-        h('p', { class: 'ap-title' }, r.title),
-        h('div', { class: 'actions mt8' }, done,
-          r.url && /^https:\/\//.test(r.url) ? h('a', { class: 'btn small ghost', href: r.url, target: '_blank', rel: 'noopener' }, 'Open in Notion') : null));
+        h('p', { class: 'ap-title' }, r.title));
+      // F38: Nurture 14 days / Lost on stalled deals, Open shoot + Assign on open tickets.
+      const extra = reminderActions(more?.refs.find((x) => x.id === r.id), more, ctx, row);
+      row.append(...(extra ? [extra] : []), h('div', { class: 'actions mt8' }, done,
+        r.url && /^https:\/\//.test(r.url) ? h('a', { class: 'btn small ghost', href: r.url, target: '_blank', rel: 'noopener' }, 'Open in Notion') : null));
+      return row;
     })));
 }
 

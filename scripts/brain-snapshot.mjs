@@ -179,8 +179,9 @@ export function centralIso(day, time) {
 }
 
 /** Newest log section per role from the last 3 daily logs. Header: "## <Role>[ (x)], <h:mm AM>[ (topic)]". */
-export async function lastLogs(brain) {
-  const files = (await list(join(brain, 'Logs'))).filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f)).slice(-3);
+/** @param {string[] | null} [days] only these Logs/<day>.md files (0056 team last-log uses today and yesterday). */
+export async function lastLogs(brain, days = null) {
+  const files = (await list(join(brain, 'Logs'))).filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f) && (!days || days.includes(f.slice(0, 10)))).slice(-3);
   const best = {};
   for (const f of files) {
     const day = f.slice(0, 10);

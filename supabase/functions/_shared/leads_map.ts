@@ -1,6 +1,6 @@
 // Notion "Leads" page → one leads_mirror row (0034). Pure, so it's unit-tested (leads_map_test.ts).
 // Only the fields Command's Sales cards use, plus Notes (0051: the client's intake answers, for
-// the brief editor's lead panel; the table is owner only). Email, phone and contact are never read. LEAD_PROPS is the one place to fix if a Notion property is renamed.
+// the brief editor's lead panel; the table is owner only). Email and phone are never mapped here (0056: leads.ts keeps only SHA-256 match keys, lead_keys.ts). LEAD_PROPS is the one place to fix if a Notion property is renamed.
 import { centralParts } from './mapping.ts';
 import { dateRange, numberOf, plain, type NotionPage } from './notion.ts';
 

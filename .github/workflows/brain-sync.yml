@@ -82,12 +82,12 @@ jobs:
           set -euo pipefail
           [ -s "$RUNNER_TEMP/changed.txt" ] || { echo "Nothing new"; exit 0; }
           cd brain
-          # Guard: only the four state files may change, and Handoffs notes may only be new (never
+          # Guard: only the state files (four crewhub-*.json + followups-due.json, 0056) may change, and Handoffs notes may only be new (never
           # edited or deleted): Office answers "... via CrewHub.md" and Sales desk commands
           # "<day> Slate <kind> ... (<Agent>).md" (0039). Agent feed (0054): a report may only leave
           # Inbox/Slate/ (top level) and arrive in Inbox/Slate/done|failed/<day>/. Anything else stops here.
           # -uall lists each new file, not just its new folder.
-          BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/crewhub-(task-done|answers|paygot|todos)\.json$' \
+          BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/(crewhub-(task-done|answers|paygot|todos)|followups-due)\.json$' \
                                       | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' \
                                       | grep -vE '^\?\? "?Handoffs/[0-9]{4}-[0-9]{2}-[0-9]{2} Slate (command|outreach|finalize) [^/]+\)\.md"?$' \
                                       | grep -vE '^ D "?Inbox/Slate/[^/]+\.json"?$' \

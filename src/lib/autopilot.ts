@@ -5,7 +5,9 @@
 import { supabase } from './supabase';
 import { remember } from './offline';
 
-export type JobKey = 'deal_clock' | 'paid_to_notion' | 'recurring_shoots' | 'owner_brief' | 'ops_digest';
+export type JobKey = 'deal_clock' | 'paid_to_notion' | 'recurring_shoots' | 'owner_brief' | 'ops_digest'
+  // F38 (0056)
+  | 'pay_status' | 'stalled_writes' | 'intake_match' | 'followup_list' | 'team_last_log' | 'ticket_escalation';
 export interface ApJob { key: JobKey; enabled: boolean; last_run_at: string | null; last_result: string | null }
 export interface ApReminder { id: string; kind: string; deal: string; title: string; url: string | null; created_at: string }
 export interface ApBrief {
@@ -90,11 +92,18 @@ export const JOBS: Record<JobKey, { name: string; what: string }> = {
   recurring_shoots: { name: 'Recurring shoots', what: 'Makes the next 6 weeks of Notion Shoots from your rules below. Never the same date twice.' },
   owner_brief: { name: 'Morning brief', what: '7:30 AM push and Inbox: today, crew, tickets, deposits, edits, follow-ups, sync. Slack DM with counts only.' },
   ops_digest: { name: '#ops digest', what: '8:15 PM post in #ops, counts only. Turn on once Slack Manager\'s nightly digest is off, so #ops gets one.' },
+  pay_status: { name: 'Pay status', what: 'Sets the Notion lead to Balance due once the shoot date passes with the deposit paid, and to Deposit overdue or Balance overdue once Pay due passes. Only if the lead still shows the old status.' },
+  stalled_writes: { name: 'Nurture / Lost', what: 'Your Nurture 14 days or Lost tap on a stalled deal is written to the Notion lead (Deal stage, Next follow-up).' },
+  intake_match: { name: 'Intake matcher', what: 'New Booking Intake rows are matched to a lead by email, phone, then business name, set Reviewed, and put on Sales desk. Never replies to anyone.' },
+  followup_list: { name: 'Follow-up list', what: 'Sales desk → Due today: leads due a follow-up, by agent. Also saved to the brain so the sales chats read one list.' },
+  team_last_log: { name: 'Team last log', what: 'Each chat\'s last log time from the brain shows on its Agents card. Updates with every brain sync.' },
+  ticket_escalation: { name: 'Open tickets', what: 'A shoot ticket nobody took 48 hours after posting, or 72 hours before the shoot, gets one reminder to you. 8 AM to 9 PM.' },
 };
 
 export const REMINDER_KIND: Record<string, string> = {
   kickoff: 'Kickoff', confirm: 'Confirm', deposit_due: 'Deposit due', deposit_late: 'Deposit late', balance: 'Balance',
   balance_late: 'Balance late', monthly_late: 'Monthly late', review: 'Review', plan_offer: 'Plan offer', stalled: 'Stalled',
+  ticket_open: 'Open ticket',
 };
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -121,4 +130,26 @@ export function briefLines(b: ApBrief): string[] {
   if (b.reminders) out.push(`Deal reminders open: ${b.reminders}`);
   if (b.sync_problems.length) out.push(`Sync problems: ${b.sync_problems.join(', ')}`);
   return out;
+}
+
+// ---------------------------------------------------------------- F38 (0056)
+
+export interface ApRef { id: string; kind: string; lead_id: string; deal_stage: string | null; ticket_id: string | null; shoot_id: string | null; ticket_title: string | null }
+export interface ApWrite { id: string; kind: 'pay_status' | 'nurture' | 'lost'; deal: string | null; to: string | null; created_at: string; notion_at: string | null; error: string | null; tries: number; skipped: string | null }
+export interface ApIntake { intake_id: string; name: string; how: string | null; matched_at: string; notion_at: string | null; error: string | null; tries: number; skipped: string | null }
+export interface ApMore { stalled_on: boolean; refs: ApRef[]; writes: ApWrite[]; intake: ApIntake[] }
+
+/** Reminder buttons, Notion writes and intake matches (0056). null when it failed. */
+export async function autopilotMore(): Promise<ApMore | null> {
+  const { data, error } = await supabase.rpc('autopilot_more');
+  return remember<ApMore | null>('autopilot-more', error ? null : (data as ApMore | null), null);
+}
+
+/** A stalled deal: Nurture 14 days or Lost. The screen waits 10 s (Undo) before calling this. */
+export async function stalledDecide(reminder: string, choice: 'nurture' | 'lost'): Promise<string | null> {
+  const { error } = await supabase.rpc('cc_stalled_decide', { reminder, choice });
+  if (!error) return null;
+  if (/JOB_OFF/.test(error.message)) return 'Nurture / Lost is off in Autopilot.';
+  if (/ALREADY/.test(error.message)) return 'Already done.';
+  return fail(error);
 }

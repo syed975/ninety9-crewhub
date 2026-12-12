@@ -4618,7 +4618,7 @@ do $$
 declare j jsonb; rid uuid; rem uuid;
 begin
   j := public.autopilot_page();
-  if j is null or jsonb_array_length(j -> 'jobs') <> 5 then raise exception 'FAIL: owner autopilot_page'; end if;
+  if j is null or jsonb_array_length(j -> 'jobs') < 5 then raise exception 'FAIL: owner autopilot_page'; end if;
   if not exists (select 1 from jsonb_array_elements(j -> 'retainers') r where r ->> 'client' = 'RLS46 Retainer') then raise exception 'FAIL: owner retainers'; end if;
   if not exists (select 1 from jsonb_array_elements(public.autopilot_numbers() -> 'sources') x where x ->> 'source' = 'RLS46src'
                    and (x ->> 'lost')::int >= 1) then raise exception 'FAIL: numbers by source'; end if;
@@ -5466,6 +5466,248 @@ begin
   if f.hours <> 4 then raise exception 'FAIL: 58 event length %', f.hours; end if;
 end $$;
 
+reset role;
+
+-- 56. AI duties moved to code (0056). New tables owner-only (crew, partner with money on, anon:
+-- nothing). S1 Pay status moves are queued once and only written while the Lead still shows
+-- the status we expect. S2 Nurture / Lost: owner only, closes the reminder, no new stalled flag
+-- for 14 days. S3 intake: email beats phone beats name, once per intake, no client messages.
+-- S4 follow-ups by agent. S5 status rows move last_report_at. S7 one reminder per open ticket,
+-- 8 AM–9 PM, only to Zuhayr, closes itself once taken; the deal clock leaves it alone.
+-- Fixed rows only; every time is passed in, so this is safe at any hour.
+reset role;
+update public.autopilot_jobs set enabled = true
+ where key in ('deal_clock', 'pay_status', 'stalled_writes', 'intake_match', 'followup_list', 'team_last_log', 'ticket_escalation');
+insert into public.leads_mirror (notion_id, business, stage, status, warm, job_value, collected, url, deal_stage, deal_date,
+                                 pay_status, pay_due, next_follow_up, owner_chat, email_key, phone_key, edited_at) values
+  ('rls-56-bal',   'RLS56 Balance Co',  10, 'Won', false, 1000, 300, 'https://www.notion.so/rls56a', 'Booked',   public.central_today() - 2, 'Deposit paid', public.central_today() - 20, null, null, null, null, now()),
+  ('rls-56-dep',   'RLS56 Deposit Co',  10, 'Won', false, 800,  0,   'https://www.notion.so/rls56b', 'Approved', public.central_today() + 9, 'Deposit due',  public.central_today() - 1,  null, null, null, null, now()),
+  ('rls-56-old',   'RLS56 OldDue Co',   10, 'Won', false, 800,  300, 'https://www.notion.so/rls56c', 'Booked',   public.central_today() - 2, 'Balance due',  public.central_today() - 20, null, null, null, null, now()),
+  ('rls-56-stall', 'RLS56 Stall Co',     8, 'Proposal sent', false, 500, 0, 'https://www.notion.so/rls56d', 'Quoted', null, null, null, null, null, null, null, now() - interval '10 days'),
+  ('rls-56-fu',    'RLS56 Follow Co',    6, 'Contacted', true, null, null, 'https://www.notion.so/rls56e', null, null, null, null, public.central_today() - 1, 'Email Manager', null, null, now()),
+  ('rls-56-mail',  'RLS56 Mail Lead',    6, 'Contacted', true, null, null, 'https://www.notion.so/rls56f', null, null, null, null, null, null, public.ab_email_key(' Owner@RLS56.test'), null, now()),
+  ('rls-56-phone', 'RLS56 Phone Lead',   6, 'Contacted', true, null, null, 'https://www.notion.so/rls56g', null, null, null, null, null, null, null, public.ab_phone_key('+1 (214) 555-0156'), now()),
+  ('rls-56-name',  'RLS56 Name Bakery',  6, 'Contacted', true, null, null, 'https://www.notion.so/rls56h', null, null, null, null, null, null, null, null, now());
+insert into public.booking_intake (notion_id, client, business, status, submitted_at) values
+  ('rls-56-in-mail',  'Amy',  'RLS56 Name Bakery', 'New', '2000-01-01'),   -- email AND name match: email wins
+  ('rls-56-in-phone', 'Bo',   'Somebody Else',     'New', '2000-01-01'),
+  ('rls-56-in-name',  'Cy',   'rls56 name-bakery', 'New', '2000-01-01'),
+  ('rls-56-in-none',  'Di',   'Nobody Known',      'New', '2000-01-01'),
+  ('rls-56-in-done',  'Ed',   'RLS56 Name Bakery', 'Reviewed', '2000-01-01');
+insert into public.booking_intake_private (notion_id, email, phone) values
+  ('rls-56-in-mail',  'owner@rls56.test', '972 555 0100'),
+  ('rls-56-in-phone', 'other@rls56.test', '214-555-0156'),
+  ('rls-56-in-name',  null, null),
+  ('rls-56-in-none',  'x@rls56.test', '469 555 0199');
+insert into public.shoots (id, title, day, start_time, status) values
+  ('00000000-0000-0000-0000-00000056a5a1', 'RLS56 soon shoot', public.central_today() + 2, '6 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-00000056a5a2', 'RLS56 far shoot',  public.central_today() + 20, '6 PM', 'scheduled');
+insert into public.tickets (id, shoot_id, part, title, status, is_test, created_at) values
+  ('00000000-0000-0000-0000-00000056f001', '00000000-0000-0000-0000-00000056a5a1', 'shoot', 'RLS56 soon', 'open', false, now()),
+  ('00000000-0000-0000-0000-00000056f002', '00000000-0000-0000-0000-00000056a5a2', 'shoot', 'RLS56 old',  'open', false, now() - interval '3 days'),
+  ('00000000-0000-0000-0000-00000056f003', '00000000-0000-0000-0000-00000056a5a2', 'shoot', 'RLS56 new',  'open', false, now());
+
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare
+  ten timestamptz := (public.central_today()::timestamp + interval '10 hours') at time zone 'America/Chicago';
+  six timestamptz := (public.central_today()::timestamp + interval '6 hours') at time zone 'America/Chicago';
+  n int;
+  wid uuid;
+  j jsonb;
+begin
+  -- Contact keys: the same vectors as _shared/ai_jobs_text_test.ts.
+  if public.ab_email_key(' Owner@RLS56.test ') <> 'b80f16f5466ff808f2038fd254fc1a5432a49e26f10f04a5b592e14189d7c74c'
+     or public.ab_phone_key('+1 (214) 555-0156') <> 'c52ef61da8ecf7fb319741cb4fd815ee605996c196d3c0f847dff9128b82f8dd'
+     or public.ab_phone_key('555-0156') is not null or public.ab_email_key('nope') is not null then raise exception 'FAIL: contact keys'; end if;
+  -- S1: what moves, queued once, written only while Notion still shows the old status.
+  if not exists (select 1 from public.pay_status_due(ten) where lead_id = 'rls-56-bal' and to_status = 'Balance due') then raise exception 'FAIL: no Balance due'; end if;
+  if not exists (select 1 from public.pay_status_due(ten) where lead_id = 'rls-56-dep' and to_status = 'Deposit overdue') then raise exception 'FAIL: no Deposit overdue'; end if;
+  if exists (select 1 from public.pay_status_due(ten) where lead_id = 'rls-56-old') then raise exception 'FAIL: balance overdue from the deposit''s old date'; end if;
+  perform public.pay_status_queue(ten);
+  n := (select count(*) from public.lead_writes where lead_id like 'rls-56-%');
+  if n <> 2 then raise exception 'FAIL: pay status queue count %', n; end if;
+  perform public.pay_status_queue(ten + interval '5 minutes');
+  if (select count(*) from public.lead_writes where lead_id like 'rls-56-%') <> n then raise exception 'FAIL: pay status queued twice'; end if;
+  select id into wid from public.lead_writes_to_write('{pay_status}') where lead_id = 'rls-56-bal';
+  if wid is null then raise exception 'FAIL: pay write not listed'; end if;
+  if exists (select 1 from public.lead_writes_to_write('{nurture,lost}') where lead_id = 'rls-56-bal') then raise exception 'FAIL: kinds filter'; end if;
+  perform public.lead_write_done(wid, 'Notion 500');
+  if (select notion_tries from public.lead_writes where id = wid) <> 1 then raise exception 'FAIL: try not counted'; end if;
+  perform public.lead_write_done(wid);
+  if (select pay_status from public.leads_mirror where notion_id = 'rls-56-bal') <> 'Balance due' then raise exception 'FAIL: mirror not moved'; end if;
+  if exists (select 1 from public.lead_writes_to_write('{pay_status}') where id = wid) then raise exception 'FAIL: written twice'; end if;
+  -- Someone paid in Notion first: the queued write is set aside, never sent.
+  update public.leads_mirror set pay_status = 'Deposit paid' where notion_id = 'rls-56-dep';
+  if exists (select 1 from public.lead_writes_to_write('{pay_status}') where lead_id = 'rls-56-dep') then raise exception 'FAIL: wrote over a changed lead'; end if;
+  if (select skipped from public.lead_writes where lead_id = 'rls-56-dep') is null then raise exception 'FAIL: changed lead not set aside'; end if;
+end $$;
+do $$
+declare
+  ten timestamptz := (public.central_today()::timestamp + interval '10 hours') at time zone 'America/Chicago';
+  six timestamptz := (public.central_today()::timestamp + interval '6 hours') at time zone 'America/Chicago';
+  n int;
+  r uuid;
+begin
+  -- Switch off = nothing queued.
+  update public.autopilot_jobs set enabled = false where key = 'pay_status';
+  update public.leads_mirror set pay_status = 'Deposit due', pay_due = public.central_today() - 2 where notion_id = 'rls-56-old';
+  if public.pay_status_queue(ten) <> 0 then raise exception 'FAIL: pay status ran while off'; end if;
+  update public.autopilot_jobs set enabled = true where key = 'pay_status';
+
+  -- S7: nothing before 8 AM; at 10 AM the soon and the old ticket, not the new far one.
+  if public.ticket_escalate(six) <> 0 or exists (select 1 from public.deal_reminders where kind = 'ticket_open'
+       and lead_id like '00000000-0000-0000-0000-00000056f%') then raise exception 'FAIL: ticket reminder before 8 AM'; end if;
+  perform public.ticket_escalate(ten);
+  if not exists (select 1 from public.deal_reminders where kind = 'ticket_open' and lead_id = '00000000-0000-0000-0000-00000056f001' and done_at is null)
+     then raise exception 'FAIL: no reminder 72 h before the shoot'; end if;
+  if not exists (select 1 from public.deal_reminders where kind = 'ticket_open' and lead_id = '00000000-0000-0000-0000-00000056f002' and done_at is null)
+     then raise exception 'FAIL: no reminder 48 h after posting'; end if;
+  if exists (select 1 from public.deal_reminders where kind = 'ticket_open' and lead_id = '00000000-0000-0000-0000-00000056f003')
+     then raise exception 'FAIL: reminder for a fresh ticket'; end if;
+  if not exists (select 1 from public.notifications where person_id = public.ap_owner() and kind = 'deal'
+                   and ref = 'ticketopen:' || to_char(ten, 'YYYY-MM-DD HH24')) then raise exception 'FAIL: no ticket push to Zuhayr'; end if;
+  if exists (select 1 from public.notifications x join public.people p on p.id = x.person_id
+              where x.kind = 'deal' and p.role <> 'owner') then raise exception 'FAIL: a ticket reminder went to someone other than Zuhayr'; end if;
+  perform public.ticket_escalate(ten + interval '1 hour');
+  perform public.deal_clock(ten + interval '1 hour');
+  if (select count(*) from public.deal_reminders where kind = 'ticket_open' and lead_id like '00000000-0000-0000-0000-00000056f%') <> 2
+     then raise exception 'FAIL: ticket reminder not once per ticket'; end if;
+  if exists (select 1 from public.deal_reminders where kind = 'ticket_open' and lead_id like '00000000-0000-0000-0000-00000056f%' and done_at is not null)
+     then raise exception 'FAIL: the deal clock closed a ticket reminder'; end if;
+  -- Taken → closes itself; given back later → still once.
+  update public.tickets set status = 'grabbed', person_id = '00000000-0000-0000-0000-0000000000c1' where id = '00000000-0000-0000-0000-00000056f001';
+  perform public.ticket_escalate(ten + interval '2 hours');
+  if not exists (select 1 from public.deal_reminders where lead_id = '00000000-0000-0000-0000-00000056f001' and done_how = 'auto')
+     then raise exception 'FAIL: taken ticket reminder still open'; end if;
+  update public.tickets set status = 'open', person_id = null where id = '00000000-0000-0000-0000-00000056f001';
+  perform public.ticket_escalate(ten + interval '3 hours');
+  if (select count(*) from public.deal_reminders where lead_id = '00000000-0000-0000-0000-00000056f001') <> 1 then raise exception 'FAIL: ticket reminded twice'; end if;
+
+  -- S3: email first, then phone, then the full name; once; nothing sent to anyone.
+  n := (select count(*) from public.notifications);
+  perform public.intake_match_run();
+  if (select lead_id || '/' || how from public.intake_matches where intake_id = 'rls-56-in-mail') <> 'rls-56-mail/email' then raise exception 'FAIL: email match first'; end if;
+  if (select lead_id || '/' || how from public.intake_matches where intake_id = 'rls-56-in-phone') <> 'rls-56-phone/phone' then raise exception 'FAIL: phone match'; end if;
+  if (select lead_id || '/' || how from public.intake_matches where intake_id = 'rls-56-in-name') <> 'rls-56-name/name' then raise exception 'FAIL: full name match'; end if;
+  if (select lead_id from public.intake_matches where intake_id = 'rls-56-in-none') is not null then raise exception 'FAIL: matched an unknown intake'; end if;
+  if exists (select 1 from public.intake_matches where intake_id = 'rls-56-in-done') then raise exception 'FAIL: matched an intake that isn''t New'; end if;
+  if (select title from public.desk_items where intake_id = 'rls-56-in-mail') <> 'Intake matched: RLS56 Name Bakery' then raise exception 'FAIL: matched desk item'; end if;
+  if (select title from public.desk_items where intake_id = 'rls-56-in-none') <> 'New intake: Nobody Known' then raise exception 'FAIL: new intake desk item'; end if;
+  perform public.intake_match_run();
+  if (select count(*) from public.desk_items where intake_id like 'rls-56-in-%') <> 4 then raise exception 'FAIL: intake items not once'; end if;
+  if (select count(*) from public.notifications) <> n then raise exception 'FAIL: the intake matcher sent a message'; end if;
+  if exists (select 1 from public.agent_commands c where c.body ~ 'RLS56') then raise exception 'FAIL: the intake matcher told an agent'; end if;
+  if not exists (select 1 from public.intake_matches_to_write() where intake_id = 'rls-56-in-mail') then raise exception 'FAIL: match not listed to write'; end if;
+  if exists (select 1 from public.intake_matches_to_write() where intake_id = 'rls-56-in-none') then raise exception 'FAIL: unmatched intake listed to write'; end if;
+  perform public.intake_match_written('rls-56-in-mail');
+  if (select status from public.booking_intake where notion_id = 'rls-56-in-mail') <> 'Reviewed' then raise exception 'FAIL: intake not Reviewed'; end if;
+  if exists (select 1 from public.intake_matches_to_write() where intake_id = 'rls-56-in-mail') then raise exception 'FAIL: intake written twice'; end if;
+
+  -- S4: due follow-ups with the agent from Owner chat.
+  if (select agent from public.followups_due(ten) where lead_id = 'rls-56-fu') <> 'Email Manager' then raise exception 'FAIL: follow-up agent'; end if;
+  if exists (select 1 from public.followups_due(ten) where lead_id = 'rls-56-mail') then raise exception 'FAIL: lead with no follow-up listed'; end if;
+
+  -- S5: a status row moves the agent's last report time.
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Email Manager', 'kind', 'status',
+    'title', 'Last log 9:10 AM', 'ref', 'lastlog:rls56', 'at', '2026-01-02T15:10:00Z')));
+  if (select last_report_at from public.sales_agents where name = 'Email Manager') < '2026-01-02T15:10:00Z'::timestamptz then
+    raise exception 'FAIL: last_report_at not moved'; end if;
+
+  -- S2 prep: the clock flags the stalled lead.
+  perform public.deal_clock(ten);
+  if not exists (select 1 from public.deal_reminders where lead_id = 'rls-56-stall' and kind = 'stalled' and done_at is null) then
+    raise exception 'FAIL: no stalled reminder'; end if;
+  select id into r from public.deal_reminders where lead_id = 'rls-56-stall' and kind = 'stalled';
+  perform pg_temp.rls_expect(format($q$select public.cc_stalled_decide(%L, 'nurture')$q$, r), 'OWNER_ONLY');
+  if public.sales_due() is not null or public.autopilot_more() is not null then raise exception 'FAIL: owner reads answer the service role'; end if;
+end $$;
+reset role;
+
+-- Owner: Nurture 14 days, the desk, the extras.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare r uuid; j jsonb; i uuid;
+begin
+  select id into r from public.deal_reminders where lead_id = 'rls-56-stall' and kind = 'stalled';
+  j := public.autopilot_more();
+  if j is null or not exists (select 1 from jsonb_array_elements(j -> 'refs') x where x ->> 'id' = r::text and x ->> 'deal_stage' = 'Quoted')
+     then raise exception 'FAIL: autopilot_more refs'; end if;
+  if not exists (select 1 from jsonb_array_elements(j -> 'refs') x where x ->> 'ticket_id' = '00000000-0000-0000-0000-00000056f002'
+                   and x ->> 'shoot_id' = '00000000-0000-0000-0000-00000056a5a2') then raise exception 'FAIL: ticket reminder refs'; end if;
+  perform pg_temp.rls_expect(format($q$select public.cc_stalled_decide(%L, 'maybe')$q$, r), 'BAD_CHOICE');
+  perform public.cc_stalled_decide(r, 'nurture');
+  if (select done_how from public.deal_reminders where id = r) <> 'owner' then raise exception 'FAIL: stalled reminder not closed'; end if;
+  if (select set_follow_up from public.lead_writes where once_key = 'stalled:' || r) <> public.central_today() + 14 then raise exception 'FAIL: nurture follow-up date'; end if;
+  if (select expect_value from public.lead_writes where once_key = 'stalled:' || r) <> 'Quoted' then raise exception 'FAIL: nurture expected stage'; end if;
+  perform pg_temp.rls_expect(format($q$select public.cc_stalled_decide(%L, 'lost')$q$, r), 'ALREADY');
+  j := public.sales_due();
+  if j is null or not exists (select 1 from jsonb_array_elements(j -> 'followups') x where x ->> 'lead_id' = 'rls-56-fu' and x ->> 'agent' = 'Email Manager')
+     then raise exception 'FAIL: sales_due follow-ups'; end if;
+  if j::text ~ '"job_value"|"collected"' then raise exception 'FAIL: sales_due carries money'; end if;
+  select (x ->> 'id')::uuid into i from jsonb_array_elements(j -> 'items') x where x ->> 'title' = 'New intake: Nobody Known';
+  if i is null then raise exception 'FAIL: sales_due items'; end if;
+  perform public.cc_desk_item_done(i);
+  if (select done_at from public.desk_items where id = i) is null then raise exception 'FAIL: desk item done'; end if;
+  perform pg_temp.rls_expect($q$select public.intake_match_run()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.ticket_escalate()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- Nurtured: the clock doesn't flag the same lead again (new edit date, same old stall).
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare ten timestamptz := (public.central_today()::timestamp + interval '10 hours') at time zone 'America/Chicago';
+begin
+  update public.leads_mirror set edited_at = now() - interval '9 days' where notion_id = 'rls-56-stall';
+  perform public.deal_clock(ten + interval '4 hours');
+  if exists (select 1 from public.deal_reminders where lead_id = 'rls-56-stall' and kind = 'stalled' and done_at is null) then
+    raise exception 'FAIL: nurtured lead flagged stalled again'; end if;
+end $$;
+reset role;
+
+-- Crew A, then the partner (partner_money off and on), then anon: nothing.
+create or replace function pg_temp.rls56_none(who text) returns void language plpgsql as $f$
+begin
+  if exists (select 1 from public.lead_writes) or exists (select 1 from public.intake_matches) or exists (select 1 from public.desk_items)
+     then raise exception 'FAIL: % reads a 0056 table', who; end if;
+  if public.sales_due() is not null or public.autopilot_more() is not null then raise exception 'FAIL: % gets a 0056 read', who; end if;
+  perform pg_temp.rls_expect($q$select public.cc_stalled_decide('00000000-0000-0000-0000-000000000000', 'lost')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.cc_desk_item_done('00000000-0000-0000-0000-000000000000')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.pay_status_due()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pay_status_queue()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.lead_writes_to_write('{pay_status}')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.followups_due()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.intake_matches_to_write()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.ab_email_key('a@b.c')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.desk_items (kind, title) values ('intake_new', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.lead_writes set skipped = 'x'$q$, 'permission denied');
+end $f$;
+grant execute on function pg_temp.rls56_none(text) to authenticated, anon;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+select pg_temp.rls56_none('crew');
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+select pg_temp.rls56_none('partner with partner_money');
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select * from public.lead_writes$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.sales_due()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.autopilot_more()$q$, 'permission denied');
+end $$;
 reset role;
 
 select 'RLS OK' as result;

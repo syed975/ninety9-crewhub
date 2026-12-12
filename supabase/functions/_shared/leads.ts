@@ -1,5 +1,6 @@
 // Leads mirror (0034): part of the 5-minute notion-sync. Read-only on the Notion side: nothing
 // is ever written to Notion from here. Owner-only table (it holds job values and pay status).
+// Email and phone are never stored: only SHA-256 keys for matching Booking Intake (0056).
 //
 //   * Every run: pages edited since the last sync (10-minute overlap). Kept ones are upserted,
 //     ones that no longer qualify (keepLead) are removed.
@@ -12,6 +13,7 @@ import { admin } from './db.ts';
 import { DS, queryAll } from './notion.ts';
 import { keepLead, KEEP_FILTER, leadRow } from './leads_map.ts';
 import { TZ } from './mapping.ts';
+import { contactKeys } from './lead_keys.ts';
 
 export async function syncLeads(): Promise<string> {
   const db = admin();
@@ -33,7 +35,9 @@ export async function syncLeads(): Promise<string> {
     if (/→ 404|object_not_found|restricted_resource/.test(m)) throw new Error('Leads not shared with the CrewHub Notion connection');
     throw e;
   }
-  const rows = pages.filter((p) => !p.archived && !p.in_trash).map((p) => leadRow(p));
+  const live = pages.filter((p) => !p.archived && !p.in_trash);
+  // 0056: email/phone only as SHA-256 match keys for the Booking Intake matcher.
+  const rows = await Promise.all(live.map(async (p) => ({ ...leadRow(p), ...(await contactKeys(p)) })));
   const keep = rows.filter(keepLead);
   const drop = [...rows.filter((r) => !keepLead(r)).map((r) => r.notion_id),
                 ...pages.filter((p) => p.archived || p.in_trash).map((p) => p.id)];

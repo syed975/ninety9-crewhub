@@ -1,6 +1,6 @@
 // Sales desk (0039, owner only): Zuhayr runs the sales and research agents from Slate.
 //
-// Tabs: Warming (live convos by agent), Finalize (deals → a Notion Shoot → open tickets),
+// Tabs: Warming (live convos by agent), Due today (0056: follow-ups by agent + Booking Intake items), Finalize (deals → a Notion Shoot → open tickets),
 // Agents (every Ninety9 agent since 0042, grouped Sales / Research / Deals desk / Ops / Build:
 // open handoffs, last log, a command box, Outreach now / Research round now / Status check, and
 // Tell everyone at the top) and Log (the last 50 commands). Command's "Agents" chip and the
@@ -27,9 +27,11 @@ import { shootsForUrls } from '../lib/remote';
 import { ago, dayShort } from '../lib/when';
 import { agentFeed, type Feed } from '../lib/feed';
 import { feedView, healthLine, leadsLine } from './agentfeed';
+import { fetchSalesDue, type SalesDue } from '../lib/salesdue';
+import { dueTab } from './salesdue';
 import type { Ctx } from '../modules/types';
 
-type Tab = 'warming' | 'finalize' | 'agents' | 'log';
+type Tab = 'warming' | 'due' | 'finalize' | 'agents' | 'log';
 let tab: Tab = 'warming';
 // Agents tab (0054): the agent cards, or the Feed of what agents reported to Slate.
 let agentsView: 'cards' | 'feed' = 'cards';
@@ -54,6 +56,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   if (ctx.me.role !== 'owner') { root.append(h('p', { class: 'empty' }, 'Sales desk is for Zuhayr.')); return root; }
   let data: SalesDesk | null = null;
   let feed: Feed | null = null;
+  let due: SalesDue | null = null; // Due today (0056)
   let shootIds = new Map<string, string>(); // Finalized: Notion Shoot URL → synced shoot (Assign ▾, 0052)
   if (takeAgents()) tab = 'agents';
 
@@ -65,13 +68,14 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
     const d = data;
     const warming = d.leads.filter((l) => l.warming);
     const fin = d.leads.filter((l) => l.finalize);
-    const segs: [Tab, string, number | null][] = [['warming', 'Warming', warming.length], ['finalize', 'Finalize', fin.length],
+    const segs: [Tab, string, number | null][] = [['warming', 'Warming', warming.length],
+      ['due', 'Due today', due ? due.followups.length + due.items.length : null], ['finalize', 'Finalize', fin.length],
       ['agents', 'Agents', d.agents.filter((a) => a.active).length], ['log', 'Log', null]];
     const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Sales desk' }, ...segs.map(([k, label, n]) =>
       h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: (() => { tab = k; draw(); }) as EventListener },
         label, n != null ? h('span', { class: 'n' }, String(n)) : null)));
     const env: Env = { d, reload: load, ctx, shootIds, feed, redraw: draw };
-    const body = tab === 'warming' ? warmingTab(env, warming) : tab === 'finalize' ? finalizeTab(env, fin)
+    const body = tab === 'warming' ? warmingTab(env, warming) : tab === 'due' ? dueTab(due, load) : tab === 'finalize' ? finalizeTab(env, fin)
       : tab === 'agents' ? agentsTab(env) : logTab(env);
     // Leads freshness (0054): amber over 15 min, red over 60, with Sync now.
     const asof = d.brain_at ? `Brain synced ${ago(d.brain_at).toLowerCase()}` : 'Brain not synced yet';
@@ -80,7 +84,7 @@ export async function salesDeskScreen(ctx: Ctx): Promise<HTMLElement> {
   };
 
   async function load(): Promise<void> {
-    [data, feed] = await Promise.all([fetchSalesDesk(), agentFeed()]);
+    [data, feed, due] = await Promise.all([fetchSalesDesk(), agentFeed(), fetchSalesDue()]);
     shootIds = await shootsForUrls((data?.finals ?? []).map((f) => f.shoot_url).filter((u): u is string => !!u));
     // A link to one lead (0051) opens the segment it is on; the shell scrolls to it.
     const want = peekItem('salesdesk', 'lead');

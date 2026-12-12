@@ -131,8 +131,11 @@ export const FIXTURE_TASKS = {
   todo: { key: 'todo:00000000-0000-4000-8000-00000000f034', title: 'Fixture to-do: charge the batteries' },
 } as const;
 
-/** Put both fixture tasks back to not done. Throws if the seed didn't load them. */
+/** Put both fixture tasks back to not done. The hourly brain-sync on staging rewrites
+ *  brain_snapshot and drops the fixture task, so the fixture file is loaded again first (it is
+ *  safe to run twice and refuses to run where leads are real). */
 export async function resetFixtureTasks(): Promise<void> {
+  await sql(readFileSync('supabase/fixtures/0034_command_center.sql', 'utf8'));
   const [r] = await sql<{ brain: boolean; todo: boolean }>(`
     delete from public.office_task_done where task_key in (${lit(FIXTURE_TASKS.brain.key)}, ${lit(FIXTURE_TASKS.todo.key)});
     select exists (select 1 from public.brain_snapshot s, jsonb_array_elements(public.cc_list(s.data -> 'tasks' -> 'zuhayr')) x

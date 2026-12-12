@@ -11,7 +11,7 @@ const root = process.argv[2] ?? 'test-results';
 const dirs = existsSync(root) ? readdirSync(root).filter((d) => existsSync(join(root, d, 'trace.zip'))) : [];
 const path = (u) => { try { const x = new URL(u); return x.pathname; } catch { return String(u).split('?')[0]; } };
 
-for (const d of dirs.slice(0, 8)) {
+for (const d of dirs.slice(0, 16)) {
   const zip = join(root, d, 'trace.zip');
   let names = [];
   try { names = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).split('\n').filter((n) => /\.(trace|network)$/.test(n)); } catch { continue; }

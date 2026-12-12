@@ -200,8 +200,10 @@ test('crew never see Tentative-shoot tickets in Open jobs; private clients show 
     const text = await pageText(crew);
     expect(text, 'tentative shoot ticket in crew Open jobs').not.toContain(tentative.toLowerCase());
     expect(text, 'private client name for crew').not.toContain('rivera');
-    await expect(crew.locator('#sec-shoot h3').filter({ hasText: /^Private clients$/ })).toBeVisible();
-    await expect(crew.locator('#sec-shoot')).toContainText(`E2E portraits ${t}`); // the public title
+    // F27: Open jobs go by date; the card names the client, "Private clients" for private ones.
+    const card = crew.locator('#sec-shoot .job').filter({ hasText: `E2E portraits ${t}` }); // the public title
+    await expect(card).toHaveCount(1);
+    await expect(card.locator('.oj-facts li').filter({ hasText: /^Private clients$/ })).toHaveCount(1);
     const seen = await crew.evaluate(async (ids) => {
       type Sb = { from: (x: string) => { select: (c: string) => { in: (c: string, v: string[]) => Promise<{ data: { shoot_id: string }[] | null }> } } };
       return ((await (window as unknown as { __crewhubSupabase: Sb }).__crewhubSupabase.from('tickets').select('shoot_id').in('shoot_id', ids)).data ?? []).map((r) => r.shoot_id);

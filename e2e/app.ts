@@ -41,6 +41,12 @@ export const test = base.extend<Fixtures>({
         const url = m.location().url, path = /Failed to load resource/.test(m.text()) && url ? ` (${url.split('?')[0].replace(/^https?:\/\/[^/]+/, '')})` : '';
         errors.push(`${label}: ${m.text()}${path}`);
       });
+      // A 5xx from the API: print its body (PostgREST gives the Postgres code, e.g. 57014 for a
+      // statement timeout) so the run log says why, not only "status of 500".
+      page.on('response', (r) => {
+        if (r.status() < 500 || !/\/(rest|auth|functions)\/v1\//.test(r.url())) return;
+        void r.text().then((b) => console.log(`[5xx] ${label} ${r.request().method()} ${r.url().split('?')[0].replace(/^https?:\/\/[^/]+/, '')} ${r.status()} ${b.slice(0, 300)}`), () => {});
+      });
       page.on('pageerror', (e) => { if (!expected(e.message)) errors.push(`${label}: ${e.message}`); });
       page.on('dialog', (d) => void d.accept()); // confirm() on claim and cancel buttons
       await signIn(page, creds);

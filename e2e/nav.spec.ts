@@ -60,7 +60,7 @@ test('a clashing job shows "Clashes with" and no Grab on Jobs; the server refuse
     await expect(title(page)).toHaveText('Home');
     await goTab(page, 'Jobs', phone); // opens on To shoot (0036): my shoots, then open to grab
     // F27: the card says why up front and has no Grab button for the shoot.
-    const card = page.locator('#sec-shoot .oj-clash').filter({ hasText: `Clashes with ${shoot.title}. You can't be on both.` });
+    const card = page.locator('#sec-shoot .oj-clash').filter({ hasText: `Clashes with ${shoot.title} at 10 AM. You can't be on both.` }); // F27 adds the time
     await expect(card).toHaveCount(1);
     const cardBox = card.locator('xpath=ancestor::div[contains(concat(" ", @class, " "), " job ")][1]');
     await expect(cardBox).toContainText(job);

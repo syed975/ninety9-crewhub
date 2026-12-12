@@ -19,9 +19,11 @@ test('crew land on Home and grab an open job there', async ({ as, phone }) => {
     await checkLayout(page, phone, ['Home', 'Schedule', 'Jobs', 'Me']);
     await jobRow(page, job).getByRole('button', { name: 'Grab', exact: true }).click();
     await expect(toast(page)).toContainText(`It's yours: ${job}`);
-    const [row] = await sql<{ status: string; mine: boolean }>(
-      `select status, person_id = ${lit(account('crew1').personId)} as mine from public.tickets where title = ${lit(job)}`);
-    expect(row).toEqual({ status: 'grabbed', mine: true });
+    // Grab is undoable (F27): nothing is sent for 5 s, then it goes through.
+    const row = async () => (await sql<{ status: string; mine: boolean | null }>(
+      `select status, person_id = ${lit(account('crew1').personId)} as mine from public.tickets where title = ${lit(job)}`))[0];
+    expect(await row(), 'sent before the Undo window closed').toEqual({ status: 'open', mine: null });
+    await expect.poll(row, { timeout: 20_000 }).toEqual({ status: 'grabbed', mine: true });
   } finally {
     await dropJob(job);
   }

@@ -21,7 +21,16 @@ export type Brief = {
   day: string; today: { title: string; time: string | null; crew: string | null }[]; no_crew_week: number;
   unconfirmed: number; unconfirmed_names: string; open_tickets: number; deposits_due: number; deposits_due_value: number;
   money_late: number; edits_due: number; follow_ups: number; reminders: number; sync_problems: string[];
+  /** Pipeline (0057): deals past their expected time, and the 3 worst. */
+  stuck?: number; stuck_top?: { reason: string; client: string }[];
 };
+
+/** "Stuck in pipeline: 4 (Raw not uploaded: Acme; ...)". Client names only in Zuhayr's own copy. */
+export function stuckLine(n: number | undefined, top: { reason: string; client: string }[] | undefined, names: boolean): string | null {
+  if (!n) return null;
+  const why = (top ?? []).slice(0, 3).map((x) => (names ? `${x.reason}: ${x.client}` : x.reason));
+  return `Stuck in pipeline: ${n}${why.length ? ` (${why.join(names ? '; ' : ', ')})` : ''}`;
+}
 
 const usd = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
 const s = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -44,6 +53,8 @@ export function briefLines(b: Brief, money: boolean): string[] {
   if (b.edits_due) out.push(`Edits due in 2 days: ${b.edits_due}`);
   if (b.follow_ups) out.push(`Warm leads due a follow-up: ${b.follow_ups}`);
   if (b.reminders) out.push(`Deal reminders open: ${b.reminders}`);
+  const stuck = stuckLine(b.stuck, b.stuck_top, money);
+  if (stuck) out.push(stuck);
   if (b.sync_problems.length) out.push(`Sync problems: ${b.sync_problems.join(', ')}`);
   return out;
 }

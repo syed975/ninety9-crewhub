@@ -11,11 +11,13 @@
 import '../styles/remote.css';
 import '../styles/autopilot.css';
 import '../styles/feed.css';
+import '../styles/pipeline.css';
 import { h } from '../lib/dom';
 import { remotePreview, remoteRun, type RemoteAction, type RemoteRun } from '../lib/remote';
 import { leadsAgo, leadsTone, remoteAgent, remotePanel, setAutoBook, healthText, type Panel } from '../lib/feed';
 import { JOBS, setJob } from '../lib/autopilot';
 import { askAgents } from '../lib/agentslink';
+import { pipelineStuck, type Stuck } from '../lib/pipeline';
 import { ask } from '../lib/ask';
 import { toast } from '../lib/undo';
 import { ago, clock } from '../lib/when';
@@ -62,6 +64,7 @@ function saveOpen(s: Set<Group>): void { try { localStorage.setItem(OPEN_KEY, JS
 export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   if (ctx.me.role !== 'owner') return;
   let st: Panel | null = null;
+  let stuck: Stuck | null = null; // Pipeline (0057): deals past their expected time
   let loaded = false;
   let timer: number | undefined;
   const busy = new Set<string>(); // tapped, waiting for the server
@@ -71,7 +74,7 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   const running = () => Object.values(st?.runs ?? {}).some((r) => r?.status === 'running');
 
   async function load(): Promise<void> {
-    st = await remotePanel();
+    [st, stuck] = await Promise.all([remotePanel(), pipelineStuck()]);
     loaded = true;
     if (!host.isConnected) return;
     draw();
@@ -231,7 +234,11 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
         st.leads.error ? h('span', { class: 'muted' }, st.leads.setup ? ' · share Notion Leads with the CrewHub connection' : ' · last sync failed') : null,
         h('button', { type: 'button', class: 'btn small', disabled: syncing, onclick: (() => void go('leads', () => remoteRun('leads'))) as EventListener },
           syncing ? 'Syncing' : 'Sync now')),
-      h('div', { class: 'rc-counts' }, tile(c.total, 'Leads'), tile(c.warm, 'Warm'), tile(c.contacted_week, 'Contacted this week'), tile(c.booked, 'Booked')));
+      h('div', { class: 'rc-counts' }, tile(c.total, 'Leads'), tile(c.warm, 'Warm'), tile(c.contacted_week, 'Contacted this week'), tile(c.booked, 'Booked'),
+        stuck ? h('button', { type: 'button', class: 'rc-count' + (stuck.count ? ' rc-stuck' : ''), id: 'rc-stuck',
+          title: stuck.top.map((x) => `${x.reason}: ${x.client}`).join('\n') || undefined,
+          onclick: (() => { void import('./pipeline').then((m) => { m.showStuck(); ctx.go('pipeline'); }); }) as EventListener },
+        h('b', { class: 'disp' }, String(stuck.count)), h('span', {}, 'Stuck in pipeline')) : null));
   }
 
   function runLog(): HTMLElement | null {

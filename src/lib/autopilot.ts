@@ -14,6 +14,8 @@ export interface ApBrief {
   day: string; today: { title: string; time: string | null; crew: string | null }[]; no_crew_week: number;
   unconfirmed: number; unconfirmed_names: string; open_tickets: number; deposits_due: number; deposits_due_value: number;
   money_late: number; edits_due: number; follow_ups: number; reminders: number; sync_problems: string[];
+  /** Pipeline (0057): deals past their expected time, and the 3 worst. */
+  stuck?: number; stuck_top?: { reason: string; client: string }[];
 }
 export interface ApNumbers {
   week: string; stages: { stage: string; deals: number; value: number }[];
@@ -128,6 +130,7 @@ export function briefLines(b: ApBrief): string[] {
   if (b.edits_due) out.push(`Edits due in 2 days: ${b.edits_due}`);
   if (b.follow_ups) out.push(`Warm leads due a follow-up: ${b.follow_ups}`);
   if (b.reminders) out.push(`Deal reminders open: ${b.reminders}`);
+  if (b.stuck) out.push(`Stuck in pipeline: ${b.stuck}${b.stuck_top?.length ? ` (${b.stuck_top.map((x) => `${x.reason}: ${x.client}`).join('; ')})` : ''}`);
   if (b.sync_problems.length) out.push(`Sync problems: ${b.sync_problems.join(', ')}`);
   return out;
 }

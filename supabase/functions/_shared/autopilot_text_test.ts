@@ -31,6 +31,17 @@ Deno.test('brief: money only in the app version, zero lines left out', () => {
     { title: 'Today: no shoots', body: 'Nothing needs you.' });
 });
 
+Deno.test('brief: stuck in pipeline (0057), names only in the app version', () => {
+  const b = { ...brief, stuck: 4, stuck_top: [{ reason: 'Raw not uploaded', client: 'Acme' }, { reason: 'Edit due tomorrow', client: 'Beta' },
+    { reason: 'No reply 3 days', client: 'Gamma' }] };
+  assert(briefLines(b, true).includes('Stuck in pipeline: 4 (Raw not uploaded: Acme; Edit due tomorrow: Beta; No reply 3 days: Gamma)'));
+  const slack = briefLines(b, false).join('\n');
+  assert(slack.includes('Stuck in pipeline: 4 (Raw not uploaded, Edit due tomorrow, No reply 3 days)'));
+  assert(!slack.includes('Acme'));
+  assert(!briefLines({ ...b, stuck: 0 }, true).some((l) => l.startsWith('Stuck')));
+  assert(!briefLines(brief, true).some((l) => l.startsWith('Stuck')));
+});
+
 Deno.test('digest: counts only', () => {
   const t = digestText({ day: '2026-12-12', shoots_today: 2, shoots_tomorrow: 1, tomorrow_no_crew: 1, open_tickets: 3, edits_due: 1,
     booked_today: 1, lost_today: 0, money_open: 4, reminders: 2, sync_problems: ['notion_leads'] });

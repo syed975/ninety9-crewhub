@@ -1,0 +1,103 @@
+/* Pipeline (0057). Slate tokens only; no colors of its own. Phone first: stage strip scrolls
+   sideways, stuck list, then one fold per stage. Laptop: nine columns side by side. */
+.pl { padding-bottom: 24px; }
+.pl > .row-line h2 { margin: 4px 0; }
+
+/* ---------------------------------------------------------------- stage strip */
+.pl-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(92px, 1fr); gap: 8px; overflow-x: auto;
+  margin: 10px 0 12px; padding-bottom: 4px; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
+.pl-tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: calc(var(--touch-min) * 1.5);
+  padding: 8px 10px; font: inherit; color: var(--text); text-align: left; cursor: pointer; scroll-snap-align: start;
+  background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control);
+}
+.pl-tile.skel-row { height: auto; cursor: default; }
+.pl-tile b { font-size: 22px; line-height: 1.1; }
+.pl-tile-l { font-size: 12px; color: var(--text2); }
+.pl-tile-s { font-size: 12px; color: var(--danger); font-weight: 600; }
+.pl-tile-v { font-size: 12px; color: var(--text2); }
+.pl-tile.on { border-color: var(--accent); }
+.pl-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- month and filters */
+.pl-month { margin: 0 0 12px; }
+.pl-month .klbl { margin: 0 0 4px; display: block; }
+.pl-funnel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0; font-size: 14px; color: var(--text2); }
+.pl-step b { color: var(--text); font-size: 16px; }
+.pl-arrow { color: var(--text3); }
+.pl-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; }
+.pl-filters select { width: auto; min-height: var(--touch-min); font-size: 16px; }
+.pl-chip { min-height: var(--touch-min); padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; background: transparent; }
+.pl-filters .linkbtn { min-height: var(--touch-min); }
+
+/* ---------------------------------------------------------------- cards */
+.pl-stuck { margin-bottom: 16px; }
+.pl-stuck .klbl { color: var(--danger); margin: 0 0 8px; }
+.pl-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+  background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control);
+}
+.pl-card.stuck { border-left: 3px solid var(--warning); }
+.pl-card.red { border-left-color: var(--danger); }
+.pl-card-open {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; min-height: var(--touch-min);
+  padding: 0; font: inherit; color: var(--text); text-align: left; background: none; border: 0; cursor: pointer;
+}
+.pl-card-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.pl-card-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; width: 100%; }
+.pl-client { font-size: 15px; overflow-wrap: anywhere; }
+.pl-why { font-size: 12px; }
+.pl-card.red .pl-why { background: var(--danger); border-color: var(--danger); color: var(--on-accent); }
+.pl-next { font-size: 14px; color: var(--text); }
+.pl-next b { font-weight: 600; }
+.pl-next.big { font-size: 16px; margin: 8px 0; }
+.pl-card .meta { font-size: 12px; }
+.pl-act { align-self: flex-start; min-height: var(--touch-min); }
+.pl-card > a.pl-act { display: inline-flex; align-items: center; text-decoration: none; }
+.pl-assign .am { margin-top: 0; }
+
+/* ---------------------------------------------------------------- columns */
+.pl-cols { display: grid; gap: 10px; }
+.pl-col { background: transparent; }
+.pl-col > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--touch-min);
+  padding: 4px 2px; cursor: pointer; font-weight: 600; list-style: none;
+}
+.pl-col > summary::-webkit-details-marker { display: none; }
+.pl-col-n { min-width: 28px; padding: 2px 8px; text-align: center; font-size: 13px; color: var(--text2);
+  border: var(--border-w) solid var(--border); border-radius: 999px; }
+.pl-col .list { margin-bottom: 6px; }
+@media (min-width: 1000px) {
+  .pl-cols { grid-auto-flow: column; grid-auto-columns: minmax(250px, 1fr); overflow-x: auto; align-items: start; padding-bottom: 8px; }
+  .pl-col > summary { position: sticky; top: 0; background: var(--bg); }
+  .pl-stuck .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+}
+
+/* ---------------------------------------------------------------- deal page */
+.pl-deal-head { margin: 8px 0 14px; }
+.pl-deal-head h2 { margin: 6px 0; overflow-wrap: anywhere; }
+.pl-deal-head .meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.pl-part { margin-top: 14px; padding: 12px; background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control); }
+.pl-part .klbl { margin: 0 0 8px; }
+.pl-facts { display: grid; gap: 4px 16px; }
+@media (min-width: 700px) { .pl-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pl-fact { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 4px 0; border-bottom: 1px solid var(--border); }
+.pl-fact > :last-child { text-align: right; overflow-wrap: anywhere; }
+.pl-ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.pl-ticket { padding: 8px 0; border-top: 1px solid var(--border); }
+.pl-ticket .actions { margin-top: 6px; align-items: flex-start; }
+.pl-ticket .am { width: auto; margin-top: 0; }
+.pl-pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+.pl-part .actions .btn { flex: 0 1 auto; min-height: var(--touch-min); }
+.pl-part a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* ---------------------------------------------------------------- Remote's Stuck tile (Home and Remote) */
+#rc-stuck { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: 8px; }
+#rc-stuck.rc-stuck b { color: var(--danger); }
+@media (min-width: 900px) {
+  .rc-counts:has(#rc-stuck) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #rc-stuck { grid-column: auto; flex-direction: column; align-items: flex-start; gap: 0; }
+}
+/* Laptop: all nine stage tiles fit, no sideways scroll. */
+@media (min-width: 1000px) { .pl-strip { grid-auto-flow: row; grid-template-columns: repeat(9, minmax(0, 1fr)); overflow: visible; } }
+@media (min-width: 700px) { .pl-deal-head .actions .btn { flex: 0 0 auto; min-width: 220px; } }

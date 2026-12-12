@@ -3159,7 +3159,8 @@ begin
   if (select config->'primary' from public.modules where key = 'edits') <> '{"partner":3,"editor":2}'::jsonb then
     raise exception 'FAIL: 0032 bars did not update a row still at the 0030 value'; end if;
   if (select config->'primary' from public.modules where key = 'home') <> '{"owner":1,"partner":1,"crew":1,"editor":1}'::jsonb
-     or (select config->'primary' from public.modules where key = 'jobs') <> '{"owner":3,"crew":3,"editor":3}'::jsonb then
+     -- 0057 moved Jobs off the owner's bar (Pipeline has slot 3).
+     or (select config->'primary' from public.modules where key = 'jobs') not in ('{"owner":3,"crew":3,"editor":3}'::jsonb, '{"crew":3,"editor":3}'::jsonb) then
     raise exception 'FAIL: 0032 bars missing on home or jobs'; end if;
 end $$;
 set local role authenticated;
@@ -5707,6 +5708,193 @@ begin
   perform pg_temp.rls_expect($q$select * from public.lead_writes$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.sales_due()$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.autopilot_more()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- 57. Pipeline (0057): one board from research to paid. Owner sees everything; the partner
+-- sees the board without money (no amounts, no pay status, money reasons hidden) unless
+-- partner_money; crew and anon never. Stuck reasons: reply waiting on us, raw not uploaded,
+-- balance overdue, no crew for tomorrow, edit late. Dates are whole days away, so no check
+-- depends on the time of day.
+insert into public.sales_agents (id, name, kind, owner_chat_match, sort)
+values ('00000000-0000-0000-0000-00000057a6e1', 'Rls57 Agent', 'sales', '{rls57chat}', 1)
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, stage, status, warm, owner_chat, edited_at, next_follow_up)
+values ('57000000-0000-0000-0000-00000000000a', 'Rls57 Alpha', 6, 'Replied', true, 'rls57chat', now() - interval '3 days', null);
+insert into public.leads_mirror (notion_id, business, stage, status, deal_stage, job_value, deposit, collected, pay_status, edited_at)
+values ('57000000-0000-0000-0000-00000000000b', 'Rls57 Beta', 11, 'Won', 'Booked', 1500, 500, 500, 'Deposit paid', now() - interval '4 days'),
+       ('57000000-0000-0000-0000-00000000000c', 'Rls57 Gamma', 11, 'Won', 'Delivered', 2000, 500, 500, 'Balance overdue', now() - interval '6 days');
+update public.leads_mirror set pay_due = public.central_today() - 5 where notion_id = '57000000-0000-0000-0000-00000000000c';
+insert into public.deal_reminders (lead_id, kind, ref_day, deal, title)
+values ('57000000-0000-0000-0000-00000000000c', 'balance_late', public.central_today() - 5, 'Rls57 Gamma', 'Balance overdue: Rls57 Gamma $1,500 (due soon)')
+on conflict do nothing;
+insert into public.clients (id, name) values
+  ('00000000-0000-0000-0000-00000057c11b', 'Rls57 Beta'), ('00000000-0000-0000-0000-00000057c11d', 'Rls57 Retainer')
+on conflict (id) do nothing;
+insert into public.shoots (id, client_id, title, day, status) values
+  ('00000000-0000-0000-0000-0000000057b0', '00000000-0000-0000-0000-00000057c11b', 'Rls57 Beta shoot', public.central_today() - 3, 'done'),
+  ('00000000-0000-0000-0000-0000000057d0', '00000000-0000-0000-0000-00000057c11d', 'Rls57 Retainer weekly', public.central_today() + 1, 'scheduled'),
+  ('00000000-0000-0000-0000-0000000057e0', '00000000-0000-0000-0000-00000057c11d', 'Rls57 Retainer old', public.central_today() - 10, 'done');
+insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000000057b0', '57000000-0000-0000-0000-00000000000b');
+insert into public.tickets (id, shoot_id, part, title, status, person_id, due, uploaded_at) values
+  ('00000000-0000-0000-0000-0000000057b1', '00000000-0000-0000-0000-0000000057b0', 'shoot', 'Rls57 Beta shoot', 'grabbed', '00000000-0000-0000-0000-0000000000c1', null, null),
+  ('00000000-0000-0000-0000-0000000057b2', '00000000-0000-0000-0000-0000000057b0', 'edit', 'Rls57 Beta edit', 'open', null, public.central_today() + 4, null),
+  ('00000000-0000-0000-0000-0000000057d1', '00000000-0000-0000-0000-0000000057d0', 'shoot', 'Rls57 Retainer weekly', 'open', null, null, null),
+  ('00000000-0000-0000-0000-0000000057e1', '00000000-0000-0000-0000-0000000057e0', 'shoot', 'Rls57 Retainer old', 'done', '00000000-0000-0000-0000-0000000000c1', null, now() - interval '9 days'),
+  ('00000000-0000-0000-0000-0000000057e2', '00000000-0000-0000-0000-0000000057e0', 'edit', 'Rls57 Retainer old edit', 'in_progress', '00000000-0000-0000-0000-0000000000c2', public.central_today() - 2, null);
+insert into public.agent_reports (agent_id, kind, title, src_key, data)
+values ('00000000-0000-0000-0000-00000057a6e1', 'lead', 'Rls57 Lead Found', 'rls57-lead', '{"niche":"Dental","source":"Google Maps"}')
+on conflict do nothing;
+
+do $$
+declare
+  b jsonb;
+begin
+  if has_function_privilege('authenticated', 'public.pipeline_rows(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.pl_stuck(timestamptz, boolean)', 'execute')
+     or has_function_privilege('anon', 'public.pipeline_board(jsonb)', 'execute') then
+    raise exception 'FAIL: the app can run a server-only pipeline function'; end if;
+  b := public.ap_brief();
+  if (b ->> 'stuck')::int < 5 or jsonb_array_length(b -> 'stuck_top') <> 3 then raise exception 'FAIL: brief stuck (%)', b -> 'stuck'; end if;
+  if not exists (select 1 from public.modules where key = 'pipeline' and 'partner' = any (roles) and not ('crew' = any (roles))
+                   and config -> 'primary' ->> 'owner' = '3') then raise exception 'FAIL: pipeline module row'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  c jsonb;
+  d jsonb;
+  k text;
+begin
+  j := public.pipeline_board('{}');
+  if not (j ->> 'money')::boolean or jsonb_array_length(j -> 'stages') <> 9 then raise exception 'FAIL: owner board shape'; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000a';
+  if c is null or (c ->> 'stage')::int <> 2 or c ->> 'sub' <> 'replied' or c ->> 'stuck' <> 'Reply waiting on us 3 days'
+     or not (c ->> 'red')::boolean or c ->> 'who' <> 'Rls57 Agent' or c ->> 'act' <> 'queue' then raise exception 'FAIL: replied lead card %', c; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000b';
+  if c is null or (c ->> 'stage')::int <> 6 or c ->> 'stuck' <> 'Raw not uploaded' or c ->> 'act' <> 'nudge'
+     or c ->> 'act_ticket' <> '00000000-0000-0000-0000-0000000057b1' or (c ->> 'value')::numeric <> 1500 or c ->> 'who' <> 'Test' then
+    raise exception 'FAIL: raw not uploaded card %', c; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000c';
+  if c is null or (c ->> 'stage')::int <> 8 or c ->> 'stuck' <> 'Balance overdue' or c ->> 'act' <> 'notion' then raise exception 'FAIL: balance overdue card %', c; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 's:00000000-0000-0000-0000-0000000057d0';
+  if c is null or (c ->> 'stage')::int <> 4 or c ->> 'stuck' <> 'No crew, shoot tomorrow' or c ->> 'act' <> 'assign'
+     or c ->> 'client' <> 'Rls57 Retainer' then raise exception 'FAIL: no crew card %', c; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 's:00000000-0000-0000-0000-0000000057e0';
+  if c is null or (c ->> 'stage')::int <> 7 or c ->> 'stuck' <> 'Edit late 2 days' or c ->> 'act_ticket' <> '00000000-0000-0000-0000-0000000057e2' then
+    raise exception 'FAIL: edit late card %', c; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'client' = 'Rls57 Lead Found';
+  if c is null or (c ->> 'stage')::int <> 1 or c ->> 'niche' <> 'Dental' or c ->> 'agent' <> 'Rls57 Agent' then raise exception 'FAIL: researched card %', c; end if;
+  -- Stuck float to the top.
+  if exists (select 1 from jsonb_array_elements(j -> 'cards') with ordinality a(e, i), jsonb_array_elements(j -> 'cards') with ordinality b(f, n)
+              where a.i < b.n and (a.e ->> 'score')::int < (b.f ->> 'score')::int) then raise exception 'FAIL: cards not ordered stuck first'; end if;
+  -- Filters.
+  j := public.pipeline_board('{"stuck":true}');
+  if exists (select 1 from jsonb_array_elements(j -> 'cards') e where e ->> 'stuck' is null) then raise exception 'FAIL: stuck filter'; end if;
+  j := public.pipeline_board('{"stage":8}');
+  if exists (select 1 from jsonb_array_elements(j -> 'cards') e where (e ->> 'stage')::int <> 8) then raise exception 'FAIL: stage filter'; end if;
+  j := public.pipeline_board('{"who":"00000000-0000-0000-0000-0000000000c2"}');
+  if not exists (select 1 from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 's:00000000-0000-0000-0000-0000000057e0')
+     or exists (select 1 from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 's:00000000-0000-0000-0000-0000000057d0') then
+    raise exception 'FAIL: who filter'; end if;
+  j := public.pipeline_board('{"stage":"x","who":[1],"stuck":"maybe"}');
+  if j is null then raise exception 'FAIL: a bad filter broke the board'; end if;
+  -- One deal page.
+  d := public.pipeline_deal('5700000000000000000000000000000b', null);
+  if d is null or (d -> 'lead' ->> 'value')::numeric <> 1500 or jsonb_array_length(d -> 'shoots') <> 1
+     or jsonb_array_length(d -> 'shoots' -> 0 -> 'tickets') <> 2 or d -> 'card' ->> 'stuck' <> 'Raw not uploaded' or d -> 'agents' is null then
+    raise exception 'FAIL: owner deal page %', d; end if;
+  d := public.pipeline_deal(null, '00000000-0000-0000-0000-0000000057d0');
+  if d is null or jsonb_typeof(d -> 'lead') <> 'null' or d -> 'card' ->> 'stage' <> '4' then raise exception 'FAIL: shoot-only deal page %', d; end if;
+  if public.pipeline_deal('nope', null) is not null then raise exception 'FAIL: unknown deal'; end if;
+  -- Nudge: once per part per 6 hours.
+  if public.pipeline_nudge('00000000-0000-0000-0000-0000000057b1') <> 'Test' then raise exception 'FAIL: nudge name'; end if;
+  perform pg_temp.rls_expect($q$select public.pipeline_nudge('00000000-0000-0000-0000-0000000057b1')$q$, 'TOO_SOON');
+  perform pg_temp.rls_expect($q$select public.pipeline_nudge('00000000-0000-0000-0000-0000000057d1')$q$, 'NOT_FOUND');
+  j := public.pipeline_stuck();
+  if (j ->> 'count')::int < 5 or jsonb_array_length(j -> 'top') <> 3 then raise exception 'FAIL: owner stuck %', j; end if;
+end $$;
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1' and kind = 'nudge'
+                   and ref = 'pipe:00000000-0000-0000-0000-0000000057b1' and link = '?tab=jobs&ticket=00000000-0000-0000-0000-0000000057b1') then
+    raise exception 'FAIL: nudge did not reach the crew member'; end if;
+end $$;
+
+-- Partner, money off: the board without money.
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  c jsonb;
+  d jsonb;
+begin
+  j := public.pipeline_board('{}');
+  if j is null or (j ->> 'money')::boolean then raise exception 'FAIL: partner board money flag'; end if;
+  if exists (select 1 from jsonb_array_elements(j -> 'cards') e where e ->> 'value' is not null or e ->> 'stuck' like '%verdue%'
+               or e ->> 'stuck' = 'Balance not paid' or e ->> 'what' like 'Collect%') then raise exception 'FAIL: partner sees money on a card'; end if;
+  if exists (select 1 from jsonb_array_elements(j -> 'stages') e where e ->> 'value' is not null)
+     or j -> 'month' ->> 'collected' is not null or j -> 'month' ->> 'booked_value' is not null then raise exception 'FAIL: partner sees money totals'; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000c';
+  if c is null or c ->> 'stuck' is not null or c ->> 'what' <> 'Close out with Zuhayr' or c ->> 'act' <> 'notion' then raise exception 'FAIL: partner balance card %', c; end if;
+  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000b';
+  if c ->> 'stuck' <> 'Raw not uploaded' then raise exception 'FAIL: partner misses a crew reason'; end if;
+  d := public.pipeline_deal('57000000-0000-0000-0000-00000000000c', null);
+  if d is null or d -> 'lead' ? 'value' or d -> 'lead' ? 'pay_status' or d -> 'lead' ->> 'notes' is not null
+     or d -> 'card' ? 'value' or d -> 'card' ->> 'stuck' is not null or d -> 'agents' <> 'null'::jsonb
+     or exists (select 1 from jsonb_array_elements(d -> 'reminders') e where e ->> 'title' like '%$%') then
+    raise exception 'FAIL: partner deal page shows money %', d; end if;
+  j := public.pipeline_stuck();
+  if j is null or exists (select 1 from jsonb_array_elements(j -> 'top') e where e ->> 'reason' like '%verdue%') then raise exception 'FAIL: partner stuck'; end if;
+  perform pg_temp.rls_expect($q$select public.pipeline_nudge('00000000-0000-0000-0000-0000000057e2')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.pipeline_rows(null)$q$, 'permission denied');
+end $$;
+reset role;
+
+-- Partner, money on: amounts and money reasons.
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  c jsonb;
+begin
+  select e into c from jsonb_array_elements(public.pipeline_board('{}') -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000c';
+  if c ->> 'stuck' <> 'Balance overdue' or (c ->> 'value')::numeric <> 2000 then raise exception 'FAIL: partner with money %', c; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+
+-- Crew: nothing. Anon: no access.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.pipeline_board('{}') is not null then raise exception 'FAIL: crew gets the pipeline board'; end if;
+  if public.pipeline_deal('57000000-0000-0000-0000-00000000000b', null) is not null then raise exception 'FAIL: crew gets a deal page'; end if;
+  if public.pipeline_stuck() is not null then raise exception 'FAIL: crew gets the stuck count'; end if;
+  perform pg_temp.rls_expect($q$select public.pipeline_nudge('00000000-0000-0000-0000-0000000057e2')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select * from public.pipeline_rows(null)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pl_stuck(null, true)$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.pipeline_board('{}')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pipeline_deal('x', null)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pipeline_stuck()$q$, 'permission denied');
 end $$;
 reset role;
 

@@ -93,6 +93,10 @@ const READ_ONLY_RPCS = {
   feed_needs: {},
   remote_panel: {},
   leads_fresh: {},
+  // 0057 pipeline: owner / partner only; null without a signed-in person
+  pipeline_board: { filter: '{}' },
+  pipeline_deal: { lead: 'smoke' },
+  pipeline_stuck: {},
 };
 
 // ---------- scanner ----------

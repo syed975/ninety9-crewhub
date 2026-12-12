@@ -32,6 +32,7 @@ for f in supabase/migrations/*.sql; do
 done
 "${PSQL[@]}" -f supabase/tests/local/prod_like.sql >/dev/null
 for _ in $(seq 1 "$SCALE"); do "${PSQL[@]}" -f supabase/tests/local/heavy.sql >/dev/null; done
+"${PSQL[@]}" -f supabase/tests/local/heavy_pipeline.sql >/dev/null  # shoot ↔ lead links, stage history (F39)
 echo "migrations + prod-like + heavy data x$SCALE loaded ($("${PSQL[@]}" -At -c 'select count(*) from public.tickets') tickets)"
 
 out=$("${PSQL[@]}" -f supabase/tests/local/perf_home.sql 2>&1) || { echo "$out"; exit 1; }

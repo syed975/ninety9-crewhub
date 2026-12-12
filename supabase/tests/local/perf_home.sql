@@ -9,6 +9,9 @@ declare
     ['owner', 'select public.command_center()'], ['owner', 'select public.sales_desk()'], ['owner', 'select public.autopilot_page()'],
     ['owner', 'select count(*) from public.briefs_missing()'], ['owner', 'select public.onboarding_asks()'],
     ['owner', 'select public.home_briefs()'], ['owner', 'select public.crew_flow()'], ['owner', 'select public.booking_proposals_open()'], ['owner', 'select public.remote_state()'],
+    ['owner', 'select public.pipeline_board(''{}'')'], ['owner', 'select public.pipeline_stuck()'],
+    ['owner', 'select public.pipeline_deal(null, (select shoot_id from public.shoot_leads limit 1))'],
+    ['partner', 'select public.pipeline_board(''{}'')'],
     ['crew', 'select public.home_dashboard()'], ['crew', 'select public.hub_counts()'],
     ['partner', 'select public.home_dashboard()'], ['partner', 'select public.hub_counts()']];
   i int;

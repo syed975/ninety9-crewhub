@@ -28,7 +28,8 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
   await ready(page);
   const remote = page.getByRole('region', { name: 'Remote control' });
   await expect(remote).toBeVisible();
-  const btn = remote.getByRole('button').filter({ hasText: 'Health check' });
+  // 0054: Health check sits in the Data group (open by default on Home).
+  const btn = remote.locator('#rc-data').getByRole('button').filter({ hasText: 'Health check' });
   await btn.click();
   // The function answers through pg_net; the button polls every 3 s while it runs.
   await expect.poll(async () => (await last())?.status ?? 'not started', { timeout: 60_000, intervals: [2_000] }).toMatch(/^(ok|error)$/);
@@ -44,6 +45,7 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
     const run = await expectConsole(p, /status of (400|401|403)/, () => rpc(p, 'remote_run', { action: 'health' }));
     expect(run.error, `${who} remote_run`).toContain('OWNER_ONLY');
     expect((await rpc(p, 'remote_state')).data, `${who} remote_state`).toBeNull();
+    expect((await rpc(p, 'remote_panel')).data ?? null, `${who} remote_panel`).toBeNull();
   }
 });
 
@@ -121,4 +123,42 @@ test('owner: Add to schedule? → Not a shoot hides the proposal (after the Undo
   } finally {
     await sql(`delete from public.booking_proposals where id = ${lit(id)}`);
   }
+});
+
+test('F36: owner gets the Remote screen (groups, run log of 25 at most) and Agents Cards | Feed; crew get no Remote', async ({ as, phone }) => {
+  const owner = await as('owner');
+  await expect(title(owner)).toHaveText('Home');
+  await goTab(owner, 'Remote', phone);
+  const remote = owner.getByRole('region', { name: 'Remote control' });
+  await expect(remote).toBeVisible();
+  for (const g of ['Data', 'Crew', 'Sales', 'Agents', 'Autopilot']) {
+    await expect(remote.locator('details.rc-group > summary').filter({ hasText: new RegExp(`^${g}$`) }), `group ${g}`).toHaveCount(1);
+  }
+  await expect(remote.locator('#rc-data')).toHaveAttribute('open', ''); // every group open on the screen
+  await expect(remote.locator('#rc-data').getByRole('button').filter({ hasText: 'Health check' })).toBeVisible();
+  const log = remote.locator('details.rc-log > summary');
+  if (await log.count()) {
+    const n = Number(/\((\d+)\)/.exec((await log.textContent()) ?? '')?.[1] ?? '0');
+    expect(n, 'run log length').toBeGreaterThan(0);
+    expect(n, 'run log length').toBeLessThanOrEqual(25);
+  }
+
+  // Sales desk → Agents: Cards | Feed.
+  await owner.goto('/#/command/agents');
+  await expect(title(owner)).toHaveText('Sales desk');
+  await ready(owner);
+  const sw = owner.getByRole('group', { name: 'Agents view' });
+  await expect(sw.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
+  await sw.getByRole('button', { name: /^Feed/ }).click();
+  await expect(owner.getByRole('group', { name: 'Agents view' }).getByRole('button', { name: /^Feed/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(owner.getByRole('button', { name: 'Tell everyone', exact: true })).toHaveCount(0); // that's on Cards
+
+  // Crew: no Remote module, by nav or link.
+  const crew = await as('crew1');
+  await expect(title(crew)).toHaveText('Home');
+  expect(await crew.locator('nav.side .nav-item .lbl').allTextContents()).not.toContain('Remote');
+  await crew.goto('/?tab=remote');
+  await expect(title(crew)).not.toHaveText('Remote');
+  await ready(crew);
+  await expect(crew.getByRole('region', { name: 'Remote control' })).toHaveCount(0);
 });

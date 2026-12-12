@@ -155,7 +155,7 @@ function rules(list: ApRule[], ctx: Ctx): HTMLElement {
 
 function ruleForm(r: ApRule | null, ctx: Ctx): HTMLElement {
   const inp = (attrs: Record<string, string>, v: string | number | null | undefined) => { const i = h('input', attrs) as HTMLInputElement; i.value = v == null ? '' : String(v); return i; };
-  const title = field('Title in Notion', inp({ maxlength: '120', autocomplete: 'off', placeholder: 'Elevation · weekly reels' }, r?.title));
+  const title = field('Title in Notion', inp({ maxlength: '120', autocomplete: 'off', placeholder: 'Client · weekly reels' }, r?.title));
   const days = WEEKDAYS.map((label, i) => {
     const c = h('input', { type: 'checkbox', value: String(i + 1) }) as HTMLInputElement;
     c.checked = r ? r.weekdays.includes(i + 1) : false;

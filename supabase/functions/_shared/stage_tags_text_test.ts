@@ -28,4 +28,8 @@ Deno.test('stage write: page check and properties', () => {
   assertEquals(stageProps({ Stage: { type: 'number' } }, 7), { Stage: { number: 7 } });
   assertEquals(stageProps({ Stage: { type: 'rich_text' } }, 7), {});
   assertEquals(stageProps({ Stage: { type: 'number' } }, 13), {});
+  const w = { Stage: { type: 'number' }, Warm: { type: 'checkbox' } };
+  assertEquals(stageProps(w, 7), { Stage: { number: 7 }, Warm: { checkbox: true } });
+  assertEquals(stageProps(w, 0), { Stage: { number: 0 }, Warm: { checkbox: false } });
+  assertEquals(stageProps(w, 4), { Stage: { number: 4 } });
 });

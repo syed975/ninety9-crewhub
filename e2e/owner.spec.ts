@@ -10,6 +10,7 @@ const TARGETS: [RegExp, string, string | null][] = [
   [/shoots? in the next 3 days with no crew/, 'Schedule', null], // ?tab=shoots is Schedule since 0032
   [/edits? past due/, 'Creative', 'queue'],
   [/past or undated jobs? still open/, 'Command', 'past'],
+  [/decisions? waiting \(Today\)/, 'Office', 'decisions'], // when the brain snapshot has decisions
 ];
 
 test('owner lands on Home; each Command "Needs you" row opens the right place', async ({ as, phone }) => {

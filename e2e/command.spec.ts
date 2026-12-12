@@ -163,5 +163,5 @@ test('Focus layout hides Sales', async ({ as, phone }) => {
   await expect(page.locator('#cc-overview')).toBeVisible();
   await expect(page.locator('#cc-sales')).toHaveCount(0);
   await expect(page.locator('#cc-money')).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Command sections' }).getByRole('button', { name: 'Sales' })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Command sections' }).getByRole('button', { name: 'Sales', exact: true })).toHaveCount(0); // "Sales desk" stays (F25)
 });

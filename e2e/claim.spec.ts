@@ -1,6 +1,6 @@
 // New login → "Who are you?" → picks a name → owner approves on Crew hub → setup → Hub.
 // Uses its own login and its own crew name each run, and removes both at the end.
-import { test, expect, title, goTab, toast, ready } from './app';
+import { test, expect, title, goTab, toast, ready, answer } from './app';
 import { deleteLogin, lit, newLogin, sql, tag } from './staging';
 
 test('unlinked login only sees "Who are you?"', async ({ as }) => {
@@ -21,6 +21,7 @@ test('claim flow: pick a name, owner approves, setup, lands on Hub', async ({ as
     const me = await as(creds);
     await expect(me.getByRole('heading', { name: 'Who are you?' })).toBeVisible();
     await me.getByRole('button', { name, exact: true }).click();
+    await answer(me, `Yes, I'm ${name.split(' ')[0]}`); // asks once (F24: was confirm())
     await expect(me.getByRole('heading', { name: 'Waiting for Zuhayr to approve' })).toBeVisible();
 
     // Owner approves it on Crew hub → Approvals.

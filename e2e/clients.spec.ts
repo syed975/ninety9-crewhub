@@ -17,19 +17,25 @@ const rows = (page: Page, table: string) => page.evaluate(async (t) => {
 const kindOf = async (id: string) =>
   (await sql<{ kind: string | null; kind_source: string | null }>(`select kind, kind_source from public.clients where id = ${lit(id)}`))[0];
 
-test('only Zuhayr changes a client kind; MEGA last run shows its empty state, to Zuhayr only', async ({ as, phone }) => {
+test('only Zuhayr changes a client kind; MEGA last run (latest row, or the empty state) shows to Zuhayr only', async ({ as, phone }) => {
   const name = `E2E client ${tag()}`;
   const [{ id }] = await sql<{ id: string }>(`insert into public.clients (name, private) values (${lit(name)}, false) returning id`);
   try {
-    const [{ runs }] = await sql<{ runs: number }>('select count(*)::int as runs from public.mega_runs');
-    expect(runs, 'MEGA sorter runs logged on staging (no MEGA secrets there)').toBe(0);
+    // The latest sorter run, as Clients should show it (none on a fresh staging; the sorter is
+    // prod only since F23, but older runs can be in the log).
+    const [last] = await sql<{ ok: boolean; secs: number }>('select ok, round(coalesce(total_ms, 0) / 1000.0)::int as secs from public.mega_runs order by started_at desc limit 1');
 
     // Owner: Clients shows the empty run log, then sets the kind and hands it back to auto.
     const owner = await as('owner');
     await expect(title(owner)).toHaveText('Home');
     await goTab(owner, 'Clients', phone);
-    await expect(owner.locator('.ck-run')).toContainText('MEGA last run: none yet');
-    await expect(owner.locator('.ck-run')).toContainText('It runs in GitHub Actions once MEGA_EMAIL and MEGA_PASSWORD are set there.');
+    if (!last) {
+      await expect(owner.locator('.ck-run')).toContainText('MEGA last run: none yet');
+      await expect(owner.locator('.ck-run')).toContainText('It runs in GitHub Actions once MEGA_EMAIL and MEGA_PASSWORD are set there.');
+    } else {
+      await expect(owner.locator('.ck-run')).toContainText(`MEGA last run: ${last.ok ? 'ok' : 'failed'}, ${last.secs}s`);
+      await expect(owner.locator('.ck-run .chip')).toHaveText(last.ok ? 'OK' : 'Failed');
+    }
     const row = owner.locator('.ck-row').filter({ hasText: name });
     await expect(row).toContainText('Retainer');
     await row.getByLabel('Kind for ' + name).selectOption('marketplace');

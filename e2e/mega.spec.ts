@@ -1,7 +1,7 @@
 // MEGA footage folders (0035, sorter 0037). The folders are made by the MEGA sorter in GitHub
-// Actions (mega-sorter.yml), which never runs for staging: no MEGA secrets there, so the run log
-// stays empty. Owner: "Make folders now" queues the shoot, which stays Queued, and "MEGA has not
-// run yet" shows (owner only). Crew: the team folder and its Raw / Delivery links only for
+// Actions (mega-sorter.yml), prod only since F23, so on staging nothing is made. Owner: "Make
+// folders now" queues the shoot, which stays Queued, and the last-run line (from mega_runs, or
+// "MEGA has not run yet") shows to Zuhayr only. Crew: the team folder and its Raw / Delivery links only for
 // shoots and tickets they hold, the client link only once Zuhayr turns on "Crew can see the
 // client link".
 // Each test makes its own shoots (deleted at the end; shoot_storage goes with them).
@@ -62,12 +62,12 @@ const hrefs = (page: Page) => page.evaluate(() => {
   return Array.from(document.querySelectorAll('a[href]')).map((a) => (a as HTMLAnchorElement).href);
 });
 
-test('owner shoot page: Make folders now queues it; the MEGA run log is empty and owner only', async ({ as }) => {
+test('owner shoot page: Make folders now queues it; the MEGA last run line is owner only', async ({ as }) => {
   const name = `E2E mega ${tag()}`;
   const id = await makeShoot(name, 2, account('crew1').personId);
   try {
-    const [{ runs }] = await sql<{ runs: number }>('select count(*)::int as runs from public.mega_runs');
-    expect(runs, 'MEGA sorter runs logged on staging (no MEGA secrets there)').toBe(0);
+    const [last] = await sql<{ ok: boolean; secs: number }>('select ok, round(coalesce(total_ms, 0) / 1000.0)::int as secs from public.mega_runs order by started_at desc limit 1');
+    const runText = last ? `MEGA last run: ${last.ok ? 'ok' : 'failed'}, ${last.secs}s` : 'MEGA has not run yet.';
 
     const owner = await as('owner');
     await expect(title(owner)).toHaveText('Home');
@@ -75,7 +75,7 @@ test('owner shoot page: Make folders now queues it; the MEGA run log is empty an
     const sec = owner.locator('#sec-folder');
     await expect(sec.getByRole('heading', { name: 'Footage folder' })).toBeVisible();
     await expect(sec).toContainText('No folder yet.');
-    await expect(sec.locator('.mega-run')).toHaveText('MEGA has not run yet.');
+    await expect(sec.locator('.mega-run')).toHaveText(runText);
     await sec.getByRole('button', { name: 'Make folders now' }).click();
     await expect(toast(owner)).toContainText('Queued. Folders are made within a few minutes.');
     const s = await storage(id);
@@ -84,7 +84,7 @@ test('owner shoot page: Make folders now queues it; the MEGA run log is empty an
     await ready(owner);
     await expect(sec.locator('.mega-status .chip')).toHaveText('Queued');
     await expect(sec).toContainText('Folders are made within a few minutes.');
-    await expect(sec.locator('.mega-run')).toHaveText('MEGA has not run yet.');
+    await expect(sec.locator('.mega-run')).toHaveText(runText);
     await expect(sec.getByRole('link', { name: 'Open in MEGA' })).toHaveCount(0);
 
     // Partner: the status, but not the run log. Crew on the shoot: neither.

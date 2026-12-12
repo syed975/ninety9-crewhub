@@ -35,6 +35,32 @@ export function pushState(): 'on' | 'blocked' | 'off' | 'unsupported' {
   return 'off';
 }
 
+// Android/desktop Chrome and Edge fire beforeinstallprompt when Slate can be installed.
+// Keep it so the install screen can show a one-tap Install button. (Safari never fires it.)
+type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+let installEvent: InstallPrompt | null = null;
+const installListeners = new Set<() => void>();
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installEvent = e as InstallPrompt;
+    installListeners.forEach((f) => f());
+  });
+  window.addEventListener('appinstalled', () => { installEvent = null; installListeners.forEach((f) => f()); });
+}
+export function canPromptInstall(): boolean { return installEvent !== null; }
+export function onInstallChange(f: () => void): void { installListeners.add(f); }
+/** Show the browser's install dialog (must run from a tap). Returns true if installed. */
+export async function promptInstall(): Promise<boolean> {
+  if (!installEvent) return false;
+  const e = installEvent;
+  installEvent = null;
+  await e.prompt();
+  const { outcome } = await e.userChoice;
+  installListeners.forEach((f) => f());
+  return outcome === 'accepted';
+}
+
 // Called once at start-up. Safe to call when unsupported.
 export async function registerServiceWorker(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;

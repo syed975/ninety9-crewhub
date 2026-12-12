@@ -9,8 +9,8 @@
 //   - Push: shows the notification and opens the app on tap.
 //
 // Bump VERSION when this file changes so old caches are cleared.
-const VERSION = 'crewhub-v3'; // v3: Slate icons and fonts
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png',
+const VERSION = 'crewhub-v4'; // v4: Android status-bar badge
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/badge-96.png',
   '/fonts/inter-latin-400-normal.woff2', '/fonts/inter-latin-600-normal.woff2', '/fonts/archivo-latin-900-normal.woff2'];
 
 self.addEventListener('install', (event) => {
@@ -68,7 +68,7 @@ self.addEventListener('push', (event) => {
     self.registration.showNotification(data.title || 'Slate', {
       body: data.body || '',
       icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
+      badge: '/icons/badge-96.png', // white silhouette: Android tints it in the status bar
       data: { url: data.url || '/' },
     }),
   );

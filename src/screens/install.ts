@@ -3,7 +3,7 @@
 // reachable any time from Me → "Install and notifications".
 import { h, brandMark } from '../lib/dom';
 import type { Person } from '../lib/auth';
-import { installed, platform, pushState, turnOnPush } from '../lib/push';
+import { canPromptInstall, installed, onInstallChange, platform, promptInstall, pushState, turnOnPush } from '../lib/push';
 
 const SEEN = 'crewhub-install-seen';
 
@@ -55,9 +55,23 @@ export function installScreen(me: Person, done: () => void): HTMLElement {
     ? h('p', { class: 'muted' }, 'On iPhone, notifications only work after Slate is on your Home Screen (iOS 16.4 or newer).')
     : null;
 
+  // Android / desktop Chrome: one tap instead of the menu steps (the steps stay as a fallback).
+  const installBtn = h('button', {
+    type: 'button', class: 'btn primary',
+    onclick: (async () => {
+      const ok = await promptInstall();
+      msg.className = 'msg';
+      msg.textContent = ok ? 'Slate is on your Home Screen. Open it from there.' : '';
+    }) as EventListener,
+  }, 'Install Slate');
+  const syncInstall = () => { installBtn.hidden = installed() || !canPromptInstall(); };
+  syncInstall();
+  onInstallChange(syncInstall);
+
   return h('section', { class: 'card install' },
     h('div', { class: 'brand' }, brandMark(), h('span', {}, 'Slate')),
     h('h1', {}, installed() ? 'Turn on notifications' : 'Put Slate on your Home Screen'),
+    installBtn,
     installed() ? null : h('ol', { class: 'steps' }, ...STEPS[p].map((s) => h('li', {}, s))),
     iosNote,
     // iPhone in Safari: push can't work until Slate is on the Home Screen, so no button yet (F24).

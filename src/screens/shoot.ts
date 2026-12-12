@@ -5,6 +5,7 @@
 // No prices anywhere (none are stored).
 // 0031 adds: Got it on the call time (crew; owner/partner see who has confirmed), a parking
 // note, and offline-safe "I'm here" and Got it (lib/outbox.ts). Decline asks once.
+import { openPicker } from './picker';
 import { dot, h } from '../lib/dom';
 import { ask } from '../lib/ask';
 import { pending, QUEUED } from '../lib/outbox';
@@ -12,8 +13,8 @@ import { grabTicket, onChanges } from '../lib/data';
 import { addShot, removeShot, shotChecks, shotList, tickShot, type ShotItem } from '../lib/crew';
 import { teamList } from '../lib/hub';
 import {
-  addComment, checkIn, confirmCall, deleteComment, longDay, offerTicket, partName, respondOffer, setParking, setShootInfo,
-  shootExtras, shootPage, whoIsFree, withdrawOffer, hourRuns, centralToday, type FieldResult, type OpenSlot, type ShootPage,
+  addComment, checkIn, confirmCall, deleteComment, longDay, partName, respondOffer, setParking, setShootInfo,
+  shootExtras, shootPage, whoIsFree, withdrawOffer, centralToday, type FieldResult, type OpenSlot, type ShootPage,
   type ShootExtras,
 } from '../lib/shoots';
 import { closeShoot } from '../lib/shootlink';
@@ -245,8 +246,8 @@ function crewRow(c: ShootPage['crew'][number], p: ShootPage): HTMLElement {
 }
 
 // An open part. Crew: Grab. Owner/partner: who it's offered to, and offer it to someone
-// (free people that day first, from Availability).
-function openRow(s: OpenSlot, p: ShootPage, team: { id: string; name: string; role: string }[], free: { person_id: string; free: number[]; booked: string[] }[], ctx: Ctx): HTMLElement {
+// (the picker: free people at that time first, from Availability).
+function openRow(s: OpenSlot, p: ShootPage, _team: { id: string; name: string; role: string }[], _free: { person_id: string; free: number[]; booked: string[] }[], ctx: Ctx): HTMLElement {
   const msg = h('p', { class: 'msg' });
   const label = partName(s.part, s.kind) + (s.est_hours ? ` · ~${s.est_hours}h` : '');
   if (!p.lead) {
@@ -258,28 +259,16 @@ function openRow(s: OpenSlot, p: ShootPage, team: { id: string; name: string; ro
       }) as EventListener }, 'Grab'));
   }
   const offers = p.offers.filter((o) => o.ticket_id === s.ticket_id && o.status === 'offered');
-  const taken = new Set(p.crew.map((c) => c.person_id));
-  const freeIds = new Set(free.filter((f) => f.free.length && !f.booked.length).map((f) => f.person_id));
-  const people = team.filter((t) => t.role !== 'owner' && !taken.has(t.id) && !offers.some((o) => o.person_id === t.id))
-    .sort((a, b) => Number(freeIds.has(b.id)) - Number(freeIds.has(a.id)) || a.name.localeCompare(b.name));
-  const pick = h('select', { class: 'small', 'aria-label': 'Offer to' }, h('option', { value: '' }, 'Offer to...'),
-    ...people.map((t) => {
-      const f = free.find((x) => x.person_id === t.id);
-      const note = f?.booked.length ? ' (booked)' : f?.free.length ? ` (free ${hourRuns(f.free)})` : '';
-      return h('option', { value: t.id }, t.name + note);
-    })) as HTMLSelectElement;
-  const send = h('button', { type: 'button', class: 'btn small', onclick: (async () => {
-    if (!pick.value) { msg.className = 'msg err'; msg.textContent = 'Pick someone first.'; return; }
-    const err = await offerTicket(s.ticket_id, pick.value);
-    ctx.refresh(err ?? 'Offer sent.');
-  }) as EventListener }, 'Offer');
+  // Who's free at that time, best fit first: one tap to assign (Zuhayr) or offer (picker.ts, 0044).
+  const find = h('button', { type: 'button', class: 'btn small', onclick: (() => void openPicker(ctx, { ticket_id: s.ticket_id, title: `${p.title} · ${label}`,
+    when: [p.day ? longDay(p.day) : null, p.start_time].filter(Boolean).join(' · ') })) as EventListener }, ctx.me.role === 'owner' ? 'Assign' : 'Offer');
   return h('div', { class: 'job' }, h('b', {}, label),
     offers.length ? h('div', { class: 'list mt8' }, ...offers.map((o) => h('div', { class: 'row-line' },
       h('span', { class: 'meta' }, `Offered to ${o.name}, waiting`),
       h('button', { type: 'button', class: 'btn small', onclick: (async () => ctx.refresh((await withdrawOffer(o.id)) ?? 'Offer taken back.')) as EventListener }, 'Take back'))))
       : null,
     p.status === 'tentative' ? h('p', { class: 'meta muted mt8' }, 'Inquiry shoots can be offered once they are booked.')
-      : h('div', { class: 'actions mt8' }, pick, send),
+      : h('div', { class: 'actions mt8 ack' }, find),
     msg);
 }
 

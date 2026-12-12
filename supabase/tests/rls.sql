@@ -4200,5 +4200,158 @@ begin
 end $$;
 reset role;
 
+-- ---------------------------------------------------------------- 0044 crew flow
+-- 44. Crew flow (0044). Test rows by fixed id, 40 days out (no earlier section's shoots there).
+-- Zuhayr assigns crew A (marks + notification), A says Got it (B can't), a new holder clears
+-- the marks; the picker and the week grid are lead only (partner without Zuhayr's row); the
+-- nudges are service role only and go once.
+reset role;
+insert into public.shoots (id, client_id, title, kind, day, start_time, end_time, place, parking, status) values
+  ('00000000-0000-0000-0000-0000000044a1', '00000000-0000-0000-0000-00000000c11e', 'RLS 44 shoot', 'Video', public.central_today() + 40, '10 AM', '12 PM', 'Plano', 'Lot B', 'scheduled'),
+  ('00000000-0000-0000-0000-0000000044a2', '00000000-0000-0000-0000-00000000c11e', 'RLS 44 second', 'Video', public.central_today() + 40, '11 AM', null, 'Plano', null, 'scheduled');
+insert into public.tickets (id, group_id, shoot_id, client_id, part, kind, title, day, start_time, status, person_id, est_hours) values
+  ('00000000-0000-0000-0000-0000000044f1', '00000000-0000-0000-0000-0000000044b1', '00000000-0000-0000-0000-0000000044a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 44 shoot', public.central_today() + 40, '10 AM', 'open', null, 2),
+  ('00000000-0000-0000-0000-0000000044f2', '00000000-0000-0000-0000-0000000044b2', '00000000-0000-0000-0000-0000000044a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Video', 'RLS 44 second', public.central_today() + 40, '10 AM', 'open', null, 2);
+insert into public.availability (person_id, day, slots) values
+  ('00000000-0000-0000-0000-0000000000c1', public.central_today() + 40, '{"10":"free","11":"free"}'),
+  ('00000000-0000-0000-0000-0000000000c2', public.central_today() + 40, '{"10":"busy"}')
+on conflict (person_id, day) do update set slots = excluded.slots;
+set local role authenticated;
+
+-- 44a. Owner: the picker ranks A (free) over B (busy); assign A; marks and the notification.
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare a text; b text;
+begin
+  select free into a from public.assign_picker('00000000-0000-0000-0000-0000000044f1') where person_id = '00000000-0000-0000-0000-0000000000c1';
+  select free into b from public.assign_picker('00000000-0000-0000-0000-0000000044f1') where person_id = '00000000-0000-0000-0000-0000000000c2';
+  if a is distinct from 'free' or b is distinct from 'busy' then raise exception 'FAIL: picker free/busy (% / %)', a, b; end if;
+  if (select array_agg(person_id order by ord) from (select person_id, row_number() over () ord from public.assign_picker('00000000-0000-0000-0000-0000000044f1')) x
+       where person_id in ('00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2'))
+     <> array['00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000000000c2']::uuid[] then
+    raise exception 'FAIL: picker puts busy B before free A'; end if;
+  if not exists (select 1 from public.assign_picker('00000000-0000-0000-0000-0000000044f1') where role = 'owner') then
+    raise exception 'FAIL: owner picker leaves out Zuhayr'; end if;
+  perform public.assign_ticket('00000000-0000-0000-0000-0000000044f1', '00000000-0000-0000-0000-0000000000c1');
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000044f1'
+                   and assigned_by = '00000000-0000-0000-0000-0000000000a1' and assigned_at is not null and seen_at is null) then
+    raise exception 'FAIL: assign_ticket did not set the assignment marks'; end if;
+  if (select count(*) from public.team_week(public.central_today() + 40) where person_id = '00000000-0000-0000-0000-0000000000c1') <> 7 then
+    raise exception 'FAIL: team_week is not 7 days per person'; end if;
+  if (select booked->0->>'title' from public.team_week(public.central_today() + 40)
+       where person_id = '00000000-0000-0000-0000-0000000000c1' and day = public.central_today() + 40) is distinct from 'RLS 44 shoot' then
+    raise exception 'FAIL: team_week does not show the shoot A holds'; end if;
+  if public.crew_flow() is not null then raise exception 'FAIL: crew_flow for the owner'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1'
+        and ref = 'grab:00000000-0000-0000-0000-0000000044b1' and title like '% put you on a shoot') <> 1 then
+    raise exception 'FAIL: assign made no single "put you on a shoot" notification'; end if;
+end $$;
+
+-- 44b. Partner: picker and grid without Zuhayr's row; can't assign.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.assign_picker('00000000-0000-0000-0000-0000000044f2') where role = 'owner') then
+    raise exception 'FAIL: partner picker shows Zuhayr'; end if;
+  if not exists (select 1 from public.assign_picker('00000000-0000-0000-0000-0000000044f2') where person_id = '00000000-0000-0000-0000-0000000000c1' and clash = 'RLS 44 shoot') then
+    raise exception 'FAIL: picker misses the clash with the shoot A holds'; end if;
+  if exists (select 1 from public.team_week(public.central_today()) where role = 'owner') then
+    raise exception 'FAIL: partner team_week shows Zuhayr'; end if;
+  perform pg_temp.rls_expect($q$select public.assign_ticket('00000000-0000-0000-0000-0000000044f2', '00000000-0000-0000-0000-0000000000c2')$q$, 'NOT_ALLOWED');
+end $$;
+reset role;
+
+-- 44c. Crew: no picker, no grid, no nudges; B can't ack A's part; A sees it, says Got it once.
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.ack_ticket('00000000-0000-0000-0000-0000000044f1')$q$, 'NOT_YOURS');
+  if jsonb_array_length(public.crew_flow()->'assigned') <> (select count(*) from public.tickets where person_id = public.my_person_id()
+       and assigned_by is not null and seen_at is null and status in ('grabbed', 'in_progress')) then
+    raise exception 'FAIL: crew_flow assigned is not B''s own'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb := public.crew_flow();
+begin
+  if exists (select 1 from public.assign_picker('00000000-0000-0000-0000-0000000044f2')) then raise exception 'FAIL: crew read assign_picker'; end if;
+  if exists (select 1 from public.team_week(public.central_today())) then raise exception 'FAIL: crew read team_week'; end if;
+  perform pg_temp.rls_expect($q$select public.crew_nudges()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.skill_fits(public.my_person_id(), 'shoot', null)$q$, 'permission denied');
+  -- No direct write: the update reaches no row (crew have no update policy on tickets).
+  begin
+    update public.tickets set seen_at = now() where id = '00000000-0000-0000-0000-0000000044f1';
+  exception when insufficient_privilege then null;
+  end;
+  if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000044f1' and seen_at is not null) then
+    raise exception 'FAIL: crew wrote seen_at directly'; end if;
+  if not exists (select 1 from jsonb_array_elements(j->'assigned') x where x->>'ticket_id' = '00000000-0000-0000-0000-0000000044f1' and x->>'by' = 'Test') then
+    raise exception 'FAIL: crew_flow does not list the part Zuhayr assigned'; end if;
+  if public.ack_ticket('00000000-0000-0000-0000-0000000044f1') <> 1 then raise exception 'FAIL: Got it did not mark the part'; end if;
+  if public.ack_ticket('00000000-0000-0000-0000-0000000044f1') <> 0 then raise exception 'FAIL: Got it twice marked again'; end if;
+  if exists (select 1 from jsonb_array_elements(public.crew_flow()->'assigned') x where x->>'ticket_id' = '00000000-0000-0000-0000-0000000044f1') then
+    raise exception 'FAIL: crew_flow still lists a part after Got it'; end if;
+end $$;
+reset role;
+do $$
+begin
+  if not exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000044f1' and seen_at is not null) then
+    raise exception 'FAIL: seen_at not set'; end if;
+  -- A new holder by any other path clears the marks.
+  update public.tickets set person_id = '00000000-0000-0000-0000-0000000000c2' where id = '00000000-0000-0000-0000-0000000044f1';
+  if exists (select 1 from public.tickets where id = '00000000-0000-0000-0000-0000000044f1' and (assigned_by is not null or seen_at is not null)) then
+    raise exception 'FAIL: a new holder kept the assignment marks'; end if;
+  update public.tickets set person_id = '00000000-0000-0000-0000-0000000000c1' where id = '00000000-0000-0000-0000-0000000044f1';
+end $$;
+
+-- 44d. The sync (service role): Sunday 7 PM empty-week nudge and the tomorrow card, once each.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare
+  sun date := public.central_today() + 39 - (extract(isodow from public.central_today() + 39)::int % 7); -- the Sunday on or before day 39
+  at timestamptz := (sun::timestamp + interval '19 hours') at time zone 'America/Chicago';
+  ref_a text := 'avail:00000000-0000-0000-0000-0000000000c1:' || (sun + 1);
+begin
+  -- Before 6 PM nothing goes.
+  if public.crew_nudges((sun::timestamp + interval '17 hours') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: nudges before 6 PM'; end if;
+  -- Move the RLS 44 shoot to the Monday after that Sunday so it is "tomorrow"; A's week is empty.
+  update public.shoots set day = sun + 1 where id = '00000000-0000-0000-0000-0000000044a1';
+  delete from public.availability where person_id = '00000000-0000-0000-0000-0000000000c1' and day between sun + 1 and sun + 7;
+  perform public.crew_nudges(at);
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1' and kind = 'avail' and ref = ref_a) <> 1 then
+    raise exception 'FAIL: no empty-week nudge to crew A'; end if;
+  if (select count(*) from public.notifications where person_id = '00000000-0000-0000-0000-0000000000c1' and kind = 'shoot'
+        and ref = 'tomorrow:00000000-0000-0000-0000-0000000044a1:00000000-0000-0000-0000-0000000000c1' and body like '%Parking: Lot B%') <> 1 then
+    raise exception 'FAIL: no tomorrow card to crew A'; end if;
+  perform public.crew_nudges(at);
+  if (select count(*) from public.notifications where ref in (ref_a, 'tomorrow:00000000-0000-0000-0000-0000000044a1:00000000-0000-0000-0000-0000000000c1')) <> 2 then
+    raise exception 'FAIL: nudges went twice'; end if;
+  if exists (select 1 from public.notifications where kind = 'avail' and ref like 'avail:%:' || (sun + 1)
+               and person_id in (select id from public.people where role <> 'crew')) then
+    raise exception 'FAIL: empty-week nudge to a non-crew person'; end if;
+end $$;
+reset role;
+
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.crew_flow()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.ack_ticket('00000000-0000-0000-0000-0000000044f1')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.assign_picker('00000000-0000-0000-0000-0000000044f1')$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

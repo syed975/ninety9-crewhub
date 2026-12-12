@@ -32,7 +32,7 @@ import { openTicketsView } from './tickets';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { needsYou, plural } from './needs';
-import { acceptOffer, declineOffer, folded, frame, frameSkeleton, type Act } from './homeframe';
+import { acceptOffer, declineOffer, folded, frame, frameSkeleton, later, type Act } from './homeframe';
 import { undoable, whenSettled } from '../lib/undo';
 import { requestStatus } from '../lib/status';
 
@@ -314,13 +314,13 @@ function dayCard(d: HomeData, ctx: Ctx): HTMLElement | null {
   h('span', { class: 'grow' }, h('b', {}, x.title), h('span', { class: 'meta block' }, x.type === 'shoot' ? x.place || 'No place set' : `${x.status} · due today`)))));
 }
 
-function jobsCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
+function jobsCard(d: HomeData, ctx: Ctx, _act: Act): HTMLElement | null {
   const j = d.jobs;
   if (!j?.groups) return null;
   // Every open job (what the Hub used to list), loaded only when opened.
   // Only when there are more jobs than the list shows.
   const more = j.groups > new Set(j.list.map((t) => t.group_id)).size;
-  const all = more ? lazyFold(`All open jobs (${j.groups})`, async () => openTicketsView(await listTickets(), (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'home'), ctx.me.role !== 'crew')) : null;
+  const all = more ? lazyFold(`All open jobs (${j.groups})`, async () => { const all = await listTickets(); return openTicketsView(all, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'home'), ctx.me.role !== 'crew', all.filter((t) => t.person_id === ctx.me.id)); }) : null;
   if (!j.list.length) return h('div', {}, h('p', { class: 'meta' }, 'None that fit your skills right now.'), all);
   return h('div', {},
     list(...j.list.map((t) => h('div', { class: 'hrow' },
@@ -331,7 +331,7 @@ function jobsCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
         t.clash ? h('div', { class: 'meta warn' }, `Clashes with ${t.clash}`) : null),
       t.clash
         ? h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': `Grab ${t.title}: clashes with ${t.clash}` }, 'Grab')
-        : btn('Grab', () => void act(() => grabTicket(t.ticket_id, false), `It's yours: ${t.title}`))))),
+        : h('button', { type: 'button', class: 'btn small', onclick: ((e: Event) => { const b = e.currentTarget as HTMLButtonElement; b.disabled = true; later(ctx, b, '.hrow', `It's yours: ${t.title}`, () => grabTicket(t.ticket_id, false)); }) as EventListener }, 'Grab')))),
     all);
 }
 

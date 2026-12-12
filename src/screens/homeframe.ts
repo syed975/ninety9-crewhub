@@ -26,6 +26,11 @@ import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
 import { isLate, setTaskDone } from '../lib/tasks';
 import { setupNeeds } from '../lib/syncsetup';
+import { ackTicket } from '../lib/crewflow';
+import { doneUploading } from '../lib/mega';
+import { logHours } from '../lib/data';
+import { confirmCall } from '../lib/shoots';
+import '../styles/crewflow.css';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -145,6 +150,20 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
       h('a', { href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(n.place), target: '_blank', rel: 'noopener' }, 'Google Maps')) : null,
     n.is_today ? h('div', { class: 'actions mt8' }, d.clock ? h('span', { class: 'chip ok' }, 'Clocked in')
       : tap('Clock in', () => void act(async () => { const r = await clockIn(ctx.me.id, n.ticket_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Clocked in.'), 'btn small')) : null);
+  // Day-of (0044): today's or tomorrow's shoot gets parking, the gear out with me and Got it
+  // on the call time, so the card is all I need on the way there.
+  const x = d.flow?.dayof?.shoot_id === n.shoot_id ? d.flow.dayof : null;
+  if (x) {
+    const items = [
+      x.parking ? h('li', {}, h('b', {}, 'Parking: '), x.parking) : null,
+      x.gear.length ? h('li', {}, h('b', {}, 'Bring: '), x.gear.join(', ')) : null,
+    ].filter(Boolean) as HTMLElement[];
+    if (items.length) hero.append(h('ul', { class: 'do-list' }, ...items));
+    if (!x.confirmed && (n.call_time || n.start_time)) {
+      hero.append(h('div', { class: 'actions mt8' }, laterBtn(`Got it: call ${n.call_time ?? n.start_time}`, (b) =>
+        later(ctx, b, '.actions', 'Call time confirmed.', async () => { const r = await confirmCall(ctx.me.id, n.shoot_id, x.call_key); return r.error ?? null; }))));
+    }
+  }
   const shots = m?.shots ?? null;
   return [hero, shortcuts([
     ['Call sheet', () => openShoot(ctx, n.shoot_id, 'home')],
@@ -198,7 +217,7 @@ function shortcuts(list: [string, () => void][]): HTMLElement {
 
 // ---------------------------------------------------------------- 4. Needs you
 
-interface NeedRow { id?: string; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
+interface NeedRow { id?: string; wide?: boolean; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
 
 function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   const out: NeedRow[] = [];
@@ -230,6 +249,26 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
       title: t.title, detail: ['Task', t.note?.split('\n')[0].slice(0, 60)].filter(Boolean).join(' · '),
       actions: [laterBtn('Done', (b) => later(ctx, b, '.nrow', `Done: ${t.title}`, () => setTaskDone(t.id, true)))] });
   }
+  // Assigned by Zuhayr (0044): Got it tells him it's seen. Top of the list until tapped.
+  for (const a of d.flow?.assigned ?? []) {
+    out.push({ wide: true, rank: 0.3, chip: ['Assigned', 'wn'], title: a.title,
+      detail: [`From ${a.by ?? 'Zuhayr'}`, a.day ? dayLabel(a.day, d.today) : a.due ? 'Due ' + dayLabel(a.due, d.today) : null, a.start_time, a.place].filter(Boolean).join(' · '),
+      actions: [laterBtn('Got it', (b) => later(ctx, b, '.nrow', `Got it. ${a.by ?? 'Zuhayr'} sees you saw it.`, () => ackTicket(a.ticket_id))),
+        go('Open', () => (a.shoot_id ? openShoot(ctx, a.shoot_id, 'home') : ctx.go('jobs')))] });
+  }
+  // After a shoot (0044): Open Raw (the exact folder), then Done uploading; then hours in one tap.
+  for (const u of d.flow?.uploads ?? []) {
+    if ((d.uploads ?? []).includes(u.ticket_id)) continue;
+    out.push({ wide: true, rank: 0.8, chip: ['Upload', 'wn'], title: u.title,
+      detail: [dayLabel(u.day, d.today), u.raw_url ? 'footage goes in Raw' : 'folder is being made'].join(' · '),
+      actions: [u.raw_url ? h('a', { class: 'btn small primary', href: u.raw_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open Raw') : go('Details', () => openShoot(ctx, u.shoot_id, 'home')),
+        laterBtn('Done uploading', (b) => later(ctx, b, '.nrow', 'Upload marked done. Zuhayr is told.', () => doneUploading(u.ticket_id)))] });
+  }
+  for (const u of (d.flow?.uploads ?? []).filter((x) => !x.logged && x.hours > 0 && !d.clock)) {
+    out.push({ wide: true, rank: 1.9, chip: ['Hours', 'in'], title: `${u.hours}h for ${u.title}`, detail: `${dayLabel(u.day, d.today)} · booked hours, Zuhayr approves`,
+      actions: [laterBtn(`Log ${u.hours}h`, (b) => later(ctx, b, '.nrow', `Logged ${u.hours}h.`, () => logHours(ctx.me.id, u.day, u.hours, 'Booked hours', u.ticket_id))),
+        go('Change', () => ctx.go('hours'))] });
+  }
   if (d.frame?.avail) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
   for (const p of d.posts?.list ?? []) {
     if (p.mine || p.got_it) continue;
@@ -237,7 +276,7 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   }
   const job = (d.jobs?.list ?? []).find((t) => !t.clash);
   if (job) out.push({ rank: 3, chip: ['New', 'in'], title: [job.title, job.day ? dayLabel(job.day, d.today).split(',')[0] : null, job.start_time].filter(Boolean).join(' · '),
-    detail: `Open job · ${job.part}${job.est_hours ? ' · ' + job.est_hours + 'h' : ''}`, actions: [tap('Grab', () => void act(() => grabTicket(job.ticket_id, false), `It's yours: ${job.title}`))] });
+    detail: `Open job · ${job.part}${job.est_hours ? ' · ' + job.est_hours + 'h' : ''}`, actions: [laterBtn('Grab', (b) => later(ctx, b, '.nrow', `It's yours: ${job.title}`, () => grabTicket(job.ticket_id, false)))] });
   return out;
 }
 
@@ -293,7 +332,7 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
 
 function needsBlock(rows: NeedRow[]): HTMLElement {
   rows.sort((a, b) => a.rank - b.rank);
-  const row = (r: NeedRow) => h('div', { class: 'nrow' },
+  const row = (r: NeedRow) => h('div', { class: 'nrow' + (r.wide ? ' wide' : '') },
     h('span', { class: `chip ${r.chip[1]} nrow-chip` }, r.chip[0]),
     h('div', { class: 'nrow-t' }, h('b', {}, r.title), h('span', { class: 'faint' }, r.detail)),
     h('div', { class: 'nrow-a' }, ...r.actions));

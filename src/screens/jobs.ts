@@ -15,9 +15,9 @@
 import { h } from '../lib/dom';
 import { listTickets, crewList, type Ticket } from '../lib/data';
 import { gearDesk } from '../lib/gear';
-import { myOffers, offerTicket, partName, respondOffer, longDay } from '../lib/shoots';
+import { myOffers, partName, respondOffer, longDay } from '../lib/shoots';
 import { openShoot } from '../lib/shootlink';
-import { assignTicket, hubCounts, type HubCounts } from '../lib/hubs';
+import { hubCounts, type HubCounts } from '../lib/hubs';
 import { editStatus, statusTone, ticketStatus } from '../lib/status';
 import type { Ctx } from '../modules/types';
 import { NO_CLIENT, openTicketsView, partLabel, when } from './tickets';
@@ -37,6 +37,9 @@ import { isLate, nextVersion } from '../lib/delivery';
 import { versionsOf } from '../lib/versions';
 import { todayCentral } from '../lib/when';
 import { savedSort, sortBy, sortMenu, type SortBy } from '../lib/sort';
+import { openPicker } from './picker';
+import { ackTicket } from '../lib/crewflow';
+import { at } from '../lib/when';
 import { deliveredBtn, doneUploadingBtn, folderMaking, megaLinks, moveToClient, pathLine, savedPick, slotPicker, uploadSteps } from './upload';
 
 type Seg = 'shoot' | 'edit' | 'tasks' | 'offers' | 'gear' | 'all' | 'booking' | 'quotes';
@@ -168,6 +171,7 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
         t.shoot_id ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(ctx, t.shoot_id!, 'jobs')) as EventListener }, t.title) : h('b', {}, t.title),
         h('span', { class: 'chip ' + statusTone(t.status) }, ticketStatus(t.status))),
       h('div', { class: 'meta muted' }, [when(t), t.place].filter(Boolean).join(' · ')),
+      gotIt(ctx, t),
       // Footage → Raw, then Done uploading. Shooters only get Raw (Delivery is the editor's, F22).
       // folders = null: the links didn't load (offline); never claim the folder is being made.
       !folders ? h('p', { class: 'meta muted' }, "Links didn't load. Pull down to try again.")
@@ -175,7 +179,7 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
       f?.folder_url ? h('div', { class: 'up-row' }, megaLinks(f.raw_url ?? f.folder_url, null), doneUploadingBtn(ctx, f.uploaded_at ?? t.uploaded_at, t.id)) : null);
   });
   const open = tickets.filter((t) => isOpenGroup(tickets, t, true));
-  let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead);
+  let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead, mine);
   const none = !!grab.querySelector('.empty');
   if (none) grab = emptyState('No shoots to grab right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
   return h('div', {},
@@ -254,6 +258,7 @@ function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, folders: Map<st
     // Zuhayr's note goes first: it is what to do next.
     changes && e?.last_note ? h('p', { class: 'eb-note dv-note' }, h('b', {}, `Changes for v${version}: `), e.last_note) : null,
     h('div', { class: 'meta muted' }, [partLabel(t), e?.client ?? t.clients?.name].filter(Boolean).join(' · ')),
+    gotIt(ctx, t),
     h('div', { class: 'eb-tags' },
       sent ? h('span', { class: 'chip eb-ver' }, e?.status === 'In review' ? `v${sent} sent` : `v${version}`) : null,
       due ? h('span', { class: late ? 'chip late' : 'chip' }, (late ? 'Late · due ' : 'Due ') + shortDate(due)) : h('span', { class: 'chip' }, 'No due date')),
@@ -266,7 +271,27 @@ function editCard(ctx: Ctx, t: Ticket, e: BoardEdit | undefined, folders: Map<st
     review, e?.status === 'In review' ? h('p', { class: 'meta muted' }, `v${sent || 1} sent. Waiting on Zuhayr${ctx.me.role === 'crew' ? ' or Huzaifa' : ''}.`) : null, msg);
 }
 
+/** Zuhayr put me on it and I haven't said Got it (0044): the same Got it as Home. */
+function gotIt(ctx: Ctx, t: Ticket): HTMLElement | null {
+  if (!t.assigned_by || t.seen_at) return null;
+  const b = h('button', { type: 'button', class: 'btn small primary' }, 'Got it') as HTMLButtonElement;
+  const row = h('div', { class: 'actions mt8 ack' }, h('span', { class: 'meta seen wn' }, 'Zuhayr put you on this.'), b);
+  b.onclick = () => {
+    b.disabled = true;
+    undoable('Got it. Zuhayr sees you saw it.', { apply: () => { row.hidden = true; }, revert: () => { row.hidden = false; b.disabled = false; },
+      commit: () => ackTicket(t.id), after: (err) => { if (!err) ctx.refresh(); } });
+  };
+  return row;
+}
+
 // ---------------------------------------------------------------- All tickets (owner / partner)
+
+/** Assigned by Zuhayr: "Seen Fri, Dec 11 · 3:10 PM" or "Not seen yet" (Got it on their Home, 0044). */
+export function seenLine(t: Ticket): HTMLElement | null {
+  if (!t.assigned_by) return null;
+  return t.seen_at ? h('p', { class: 'meta seen ok' }, 'Assigned · seen ' + at(t.seen_at, true))
+    : h('p', { class: 'meta seen wn' }, 'Assigned · not seen yet');
+}
 
 // Tasks first, then every current ticket split To shoot / To edit, sorted by the saved pick.
 async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElement> {
@@ -291,28 +316,12 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
       f?.folder_url ? h('div', { class: 'up-row' }, megaLinks(f.raw_url ?? f.folder_url, deliveryLink(f))) : null,
       f?.status === 'error' && f.error ? h('p', { class: 'mega-err' }, f.error) : null,
       moveToClient(ctx, f?.folder_name ?? null, f?.store ?? null, f?.ref ?? null, clients));
-    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, folder);
+    if (t.status !== 'open') return h('div', { class: 'job' }, head, meta, seenLine(t), folder);
 
-    const pick = h('select', { class: 'small', 'aria-label': `Who for ${t.title}` }, h('option', { value: '' }, 'Pick someone'),
-      ...crew.map((p) => h('option', { value: p.id }, p.name))) as HTMLSelectElement;
-    const need = () => { if (pick.value) return true; msg.className = 'msg err'; msg.textContent = 'Pick someone first.'; return false; };
-    const assign = h('button', { type: 'button', class: 'btn small', onclick: (async (e: Event) => {
-      if (!need()) return;
-      const btn = e.currentTarget as HTMLButtonElement;
-      btn.disabled = true;
-      const [err, clash] = await assignTicket(t.id, pick.value);
-      if (err) { msg.className = 'msg err'; msg.textContent = err; btn.disabled = false; return; }
-      ctx.refresh(clash ? `Assigned. Heads up: clashes with ${clash}.` : `Assigned to ${nameOf(pick.value)}.`);
-    }) as EventListener }, 'Assign');
-    const offer = h('button', { type: 'button', class: 'btn small', onclick: (async (e: Event) => {
-      if (!need()) return;
-      const btn = e.currentTarget as HTMLButtonElement;
-      btn.disabled = true;
-      const err = await offerTicket(t.id, pick.value);
-      if (err) { msg.className = 'msg err'; msg.textContent = err; btn.disabled = false; return; }
-      ctx.refresh(`Offered to ${nameOf(pick.value)}.`);
-    }) as EventListener }, 'Offer');
-    return h('div', { class: 'job' }, head, meta, folder, h('div', { class: 'actions mt8' }, pick, owner ? assign : null, offer), msg);
+    // Who's free at that time, best fit first, one tap to assign or offer (picker.ts, 0044).
+    const find = h('button', { type: 'button', class: 'btn small', onclick: (() => void openPicker(ctx, { ticket_id: t.id, title: t.title, when: [partLabel(t), when(t), t.place].filter(Boolean).join(' · ') })) as EventListener },
+      owner ? 'Assign' : 'Offer');
+    return h('div', { class: 'job' }, head, meta, folder, h('div', { class: 'actions mt8 ack' }, find), msg);
   };
 
   const key = (t: Ticket) => ({ client: t.clients?.name ?? NO_CLIENT, date: t.day ?? t.due, status: t.status, person: t.status === 'open' ? '' : nameOf(t.person_id) });

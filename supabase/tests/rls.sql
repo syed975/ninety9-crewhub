@@ -5009,5 +5009,13 @@ begin
 end $$;
 reset role;
 
+-- 0050: stale_job_groups() is only for other server functions (it reads every open ticket).
+do $$
+begin
+  if has_function_privilege('authenticated', 'public.stale_job_groups()', 'execute')
+     or has_function_privilege('anon', 'public.stale_job_groups()', 'execute') then
+    raise exception 'FAIL: the app can run stale_job_groups'; end if;
+end $$;
+
 select 'RLS OK' as result;
 rollback;

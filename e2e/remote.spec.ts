@@ -1,11 +1,22 @@
-// Remote control, Assign ▾ and "Add to schedule?" (0052, F33). Owner only throughout.
-//   * Health check on Home's Remote runs (the `remote` Edge Function) and its result shows.
-//   * Crew and partner can't call remote_run (or read the run log).
+// Remote (cockpit since 0065), Assign ▾ and grey tickets on Schedule (0052, F33, F52). Owner only.
+//   * Office → Remote is the cockpit: panels 01 TODAY … 10 DECISIONS. A press goes to the Remote
+//     runner, which staging doesn't have: it fails with "Remote runner not connected yet".
+//   * The old sync / crew / sales buttons sit folded under System; Health check runs there (the
+//     `remote` Edge Function) and its result shows. Crew and partner can't call remote_run.
 //   * All tickets → Assign ▾ puts someone on a part; Unassign has Undo (nothing sent), then sticks.
-//   * Home → Needs you → Add to schedule? → Not a shoot hides the proposal (after the Undo window).
+//   * Schedule shows open booking proposals as grey tickets to Zuhayr only; Not a shoot hides one.
 import { test, expect, title, toast, ready, goTab, rowWith, undo, expectConsole } from './app';
 import type { Page } from '@playwright/test';
 import { account, day, dropJob, lit, makeJob, sql, tag } from './staging';
+
+/** Office → Remote, then open the folded System block (the old remote, loaded when opened). */
+async function openSystem(page: Page) {
+  await page.locator('#ck-system > summary').click();
+  const remote = page.locator('#ck-system').getByRole('region', { name: 'Remote control' });
+  await expect(remote).toBeVisible();
+  await ready(page);
+  return remote;
+}
 
 const rpc = (page: Page, fn: string, args: Record<string, unknown> = {}) => page.evaluate(async ([f, a]) => {
   type Sb = { rpc: (f: string, a: object) => Promise<{ data: unknown; error: { message: string } | null }> };
@@ -31,8 +42,7 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
   await page.getByRole('group', { name: 'Remote status' }).locator('#rs-open').click();
   await expect(title(page)).toHaveText('Remote');
   await ready(page);
-  const remote = page.getByRole('region', { name: 'Remote control' });
-  await expect(remote).toBeVisible();
+  const remote = await openSystem(page); // F52: under System on the cockpit
   // F47 (0062): compact rows; Health check is a row in Data (open by default) with its own Run.
   const row = remote.locator('#rc-data #rc-row-health');
   await expect(row).toBeVisible();
@@ -43,7 +53,7 @@ test('owner: Remote → Health check runs and shows its result; crew and partner
   expect(r?.result, 'Health check result (remote_done keeps it since 0061)').toBeTruthy();
   await page.reload(); // don't wait on the 30 s re-check
   await ready(page);
-  const fresh = page.getByRole('region', { name: 'Remote control' }).locator('#rc-data #rc-row-health');
+  const fresh = (await openSystem(page)).locator('#rc-data #rc-row-health');
   await expect(fresh.getByRole('img', { name: r!.status === 'ok' ? 'Done' : 'Failed' })).toBeVisible();
   await expect(fresh.locator('.rc-res2')).toHaveText(r!.result!);
 
@@ -101,36 +111,71 @@ test('owner: All tickets → Assign ▾ assigns a part; Unassign with Undo chang
   }
 });
 
-test('owner: Add to schedule? → Not a shoot hides the proposal (after the Undo window)', async ({ as }) => {
+test('Schedule: grey ticket for an open proposal (owner only); Not a shoot hides it after the Undo window', async ({ as, phone }) => {
   const client = `E2E Prospect ${tag()}`;
   const [{ id }] = await sql<{ id: string }>(`insert into public.booking_proposals (source, source_id, client, day, start_time, place, kind)
-    values ('Lead', ${lit('e2e-' + client)}, ${lit(client)}, ${lit(day(0))}, '2 PM', '880 Main St, Frisco', 'Video') returning id`);
+    values ('Lead', ${lit('e2e-' + client)}, ${lit(client)}, ${lit(day(2))}, '2 PM', '880 Main St, Frisco', 'Video') returning id`);
   const status = async () => (await sql<{ status: string }>(`select status from public.booking_proposals where id = ${lit(id)}`))[0].status;
   try {
+    // Crew: no grey tickets, on the screen or from the API.
+    const crew = await as('crew1');
+    await expect(title(crew)).toHaveText('Home');
+    await goTab(crew, 'Schedule', phone);
+    await expect(crew.locator('#gt-' + id)).toHaveCount(0);
+    await expect(crew.locator('#main')).not.toContainText(client);
+    const x = await rpc(crew, 'schedule_extras', { from_day: day(0), to_day: day(30) });
+    expect(JSON.stringify(x.data ?? null), 'schedule_extras for crew').not.toContain(client);
+
     const owner = await as('owner');
     await expect(title(owner)).toHaveText('Home');
-    await ready(owner);
-    const group = owner.locator('#sec-addschedule');
-    await expect(group).toBeVisible();
-    const all = group.getByRole('button', { name: /^See all/ });
-    if (await all.count()) await all.click();
-    const row = rowWith(group, client, 'Not a shoot');
-    await expect(row).toContainText('2 PM');
-    await expect(row.getByRole('button', { name: 'Add to schedule' })).toBeVisible();
-    await row.getByRole('button', { name: 'Not a shoot' }).click();
+    await goTab(owner, 'Schedule', phone);
+    const card = owner.locator('#gt-' + id);
+    await expect(card).toContainText('From texts · not confirmed');
+    await expect(card).toContainText(client);
+    await expect(card).toContainText('2 PM');
+    await expect(card.getByRole('button', { name: 'Confirm' })).toBeVisible();
+    await card.getByRole('button', { name: 'Not a shoot' }).click();
     await expect(toast(owner)).toContainText(`Not a shoot: ${client}.`);
     expect(await status(), 'sent before the Undo window closed').toBe('open');
     await expect.poll(status, { timeout: 20_000 }).toBe('not_shoot');
     await owner.reload();
     await ready(owner);
-    await expect(owner.locator('#main')).not.toContainText(client);
-
-    // Crew never get proposals.
-    const crew = await as('crew1');
-    await expect(title(crew)).toHaveText('Home');
-    expect((await rpc(crew, 'booking_proposals_open')).data, 'crew booking_proposals_open').toEqual([]);
+    await expect(owner.locator('#gt-' + id)).toHaveCount(0);
   } finally {
     await sql(`delete from public.booking_proposals where id = ${lit(id)}`);
+  }
+});
+
+test('Remote cockpit: the panels show, and a press fails with "Remote runner not connected yet" on staging', async ({ as, phone }) => {
+  const owner = account('owner').personId!;
+  // Refresh is allowed once a minute: clear this test's own recent presses first.
+  await sql(`delete from public.remote_commands where kind = 'refresh' and created_by = ${lit(owner)} and created_at > now() - interval '2 minutes'`);
+  const [{ t0 }] = await sql<{ t0: string }>('select now()::text as t0');
+  const press = async () => (await sql<{ status: string; error: string | null }>(
+    `select status, error from public.remote_commands where kind = 'refresh' and created_at > ${lit(t0)}::timestamptz order by created_at desc limit 1`))[0] ?? null;
+
+  const page = await as('owner');
+  await expect(title(page)).toHaveText('Home');
+  await goTab(page, 'Remote', phone);
+  for (const [n, t] of [['01', 'TODAY'], ['03', 'APPROVE'], ['04', 'MONEY'], ['05', 'MASTER'], ['06', 'AGENTS'], ['07', 'ACTIONS'], ['08', 'COMMAND'], ['09', 'LOG'], ['10', 'DECISIONS']]) {
+    await expect(page.getByRole('heading', { name: `${n} · ${t}`, exact: true }), `panel ${t}`).toBeVisible();
+  }
+  await expect(page.locator('#ck-system > summary')).toHaveText('System: sync, crew and sales buttons');
+
+  await page.locator('#ck-m-refresh').click();
+  await expect.poll(async () => (await press())?.status ?? 'none', { timeout: 60_000, intervals: [2_000] }).toBe('failed');
+  expect((await press())?.error).toBe('Remote runner not connected yet');
+  await expect(async () => {
+    await page.reload();
+    await ready(page);
+    await expect(page.locator('#ck-m-refresh')).toContainText('FAILED · Remote runner not connected yet', { timeout: 3_000 });
+  }).toPass({ timeout: 30_000 });
+
+  // Crew and partner: no cockpit.
+  for (const who of ['crew1', 'partner'] as const) {
+    const p = await as(who);
+    await expect(title(p)).not.toHaveText('');
+    expect((await rpc(p, 'cockpit_panel')).data ?? null, `${who} cockpit_panel`).toBeNull();
   }
 });
 
@@ -138,8 +183,7 @@ test('F36/F47: owner gets the Remote screen (status strip, Sync everything, grou
   const owner = await as('owner');
   await expect(title(owner)).toHaveText('Home');
   await goTab(owner, 'Remote', phone);
-  const remote = owner.getByRole('region', { name: 'Remote control' });
-  await expect(remote).toBeVisible();
+  const remote = await openSystem(owner); // F52: the old remote is folded under System
   for (const g of ['Data', 'Crew', 'Sales', 'Agents', 'Autopilot']) {
     // Match the label span only: the summary also holds a chip ('1 failed', 'Running', '3 on') that depends on staging state.
     await expect(remote.locator('details.rc-group > summary > .klbl').filter({ hasText: new RegExp(`^${g}$`) }), `group ${g}`).toHaveCount(1);

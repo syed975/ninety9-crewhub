@@ -129,6 +129,9 @@ test('Schedule: grey ticket for an open proposal (owner only); Not a shoot hides
     const owner = await as('owner');
     await expect(title(owner)).toHaveText('Home');
     await goTab(owner, 'Schedule', phone);
+    // Laptops open Schedule on Month, where a grey ticket is only a name in its day: use List.
+    await owner.getByRole('tablist', { name: 'View' }).getByRole('tab', { name: 'List', exact: true }).click();
+    await ready(owner);
     const card = owner.locator('#gt-' + id);
     await expect(card).toContainText('From texts · not confirmed');
     await expect(card).toContainText(client);
@@ -140,7 +143,7 @@ test('Schedule: grey ticket for an open proposal (owner only); Not a shoot hides
     await expect.poll(status, { timeout: 20_000 }).toBe('not_shoot');
     await owner.reload();
     await ready(owner);
-    await expect(owner.locator('#gt-' + id)).toHaveCount(0);
+    await expect(owner.locator('#main')).not.toContainText(client); // gone from every view
   } finally {
     await sql(`delete from public.booking_proposals where id = ${lit(id)}`);
   }

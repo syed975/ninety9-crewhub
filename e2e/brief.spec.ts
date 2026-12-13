@@ -75,7 +75,8 @@ test('brief: owner edits it; crew on the shoot get What to do with the contact a
     const todo = crew.locator('#sec-brief');
     await expect(todo).toBeInViewport();
     await expect(todo.getByRole('heading', { name: 'What to do' })).toBeVisible();
-    await expect(todo.getByText('Brief updated')).toBeVisible();
+    // (The badge itself was checked on the Jobs card: opening the page marks it seen, and a
+    // second draw of the page can already come back without it.)
     await expect(todo).toContainText(NAME);
     await expect(todo).toContainText(PHONE);
     // Opening it clears the badge.

@@ -1,7 +1,8 @@
 /* Remote, the cockpit (0065). Slate tokens only (themes.css); the approved demo's look:
-   bg --bg, panels --surface, lines --border, text --text, red --accent, display font = Archivo 900
-   (--font-display), numbers --font-mono. LEDs: grey --text3, blue --info, amber --warning,
-   green --success, red --danger. Phone first; 64 px pads, 44 px minimum for everything else. */
+   bg --bg, panels --surface, lines --border, text --text, accent --accent (Zuhayr's theme, never a
+   fixed red: NAVIGATE, SEND, the header rule, guarded pads, CLOSE IT), display font = Archivo 900
+   (--font-display), numbers --font-mono. Status colors stay fixed in meaning: LEDs grey --text3,
+   blue --info, amber --warning, green --success, red --danger; failed / paused / offline text too. Phone first; 64 px pads, 44 px minimum for everything else. */
 
 .ck { position: relative; max-width: 760px; margin: 0 auto; padding-bottom: 120px; color: var(--text); }
 .ck .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -16,7 +17,7 @@
 .ck-head h1 { margin: 2px 0 0; font: 900 26px/1 'Archivo', var(--font-display); letter-spacing: .02em; }
 .ck-mute { min-width: 52px; min-height: 44px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg);
   color: var(--text2); font: 700 11px var(--font-mono); cursor: pointer; }
-.ck-mute[aria-pressed="true"] { color: var(--danger); }
+.ck-mute[aria-pressed="true"] { color: var(--accent-text); }
 .ck-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .ck-tile { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
 .ck-tile .ck-num { font-size: 15px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -33,7 +34,7 @@
 .ck-ph h2 { margin: 0; font: 700 11px/1.2 var(--font-mono); letter-spacing: .16em; color: var(--text2); }
 .ck-tag { font: 500 10px var(--font-mono); letter-spacing: .08em; color: var(--text2); text-transform: uppercase; }
 .ck-tag.warn { color: var(--warning); }
-.ck-tag.danger { color: var(--danger); }
+.ck-tag.danger { color: var(--accent-text); }
 .ck-grid2, .ck-grid3 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .ck-grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (min-width: 900px) { .ck-grid2 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -47,7 +48,7 @@
 .ck-pad:focus-visible, .ck-big:focus-visible, .ck-owe:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 .ck-pad.run { border-color: var(--warning); }
 .ck-pad.fail { border-color: var(--danger); }
-.ck-pad.risky:not(.run):not(.fail) { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.ck-pad.risky:not(.run):not(.fail) { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .ck-pad-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ck-pad-t b { font: 700 13px/1.2 var(--font-body); }
 .ck-pad.run .ck-sub { color: var(--warning); }
@@ -69,7 +70,7 @@
 #ck-master .ck-pad-t b { font: 900 11px/1.15 'Archivo', var(--font-display); letter-spacing: .02em; }
 .ck-cover { position: relative; overflow: hidden; }
 .ck-cover::after { content: attr(data-cover); padding: 0 6px; text-align: center; line-height: 1.4; position: absolute; inset: 0; display: grid; place-items: center; font: 700 10px var(--font-mono); letter-spacing: .2em;
-  color: var(--text2); background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--danger) 18%, var(--surface)) 0 6px, var(--surface) 6px 12px);
+  color: var(--text2); background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--accent) 18%, var(--surface)) 0 6px, var(--surface) 6px 12px);
   border-radius: 8px; transition: transform var(--dur-normal) var(--ease-spring); transform-origin: top; }
 .ck-cover.up::after { transform: perspective(300px) rotateX(-80deg) translateY(-70%); opacity: .25; }
 
@@ -95,10 +96,10 @@
 
 /* ---------------------------------------------------------------- close it */
 .ck-hot { display: grid; gap: 10px; }
-.ck-hot1 { display: grid; gap: 6px; padding: 14px; border: 2px solid var(--danger); border-radius: 12px;
-  background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
+.ck-hot1 { display: grid; gap: 6px; padding: 14px; border: 2px solid var(--accent); border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 .ck-hot-h { display: flex; align-items: center; gap: 8px; }
-.ck-hot-h b { font: 900 22px/1 'Archivo', var(--font-display); letter-spacing: .04em; color: var(--danger); }
+.ck-hot-h b { font: 900 22px/1 'Archivo', var(--font-display); letter-spacing: .04em; color: var(--accent-text); }
 .ck-hot-c { margin: 0; font: 700 18px/1.25 var(--font-body); }
 .ck-hot-w { margin: 0; font-size: 13px; color: var(--text2); }
 .ck-row2 { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }

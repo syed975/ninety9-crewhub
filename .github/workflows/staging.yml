@@ -52,6 +52,14 @@ jobs:
       # staging then always runs exactly what `next` holds, whichever PR changed it.
       # Pinned: 'latest' asks the GitHub API for the newest release and can fail on its rate
       # limit (12/12 run 49043430634). Bump by hand when a new CLI is needed.
+      # The pg_cron jobs on staging (names and schedules only), so a run shows they exist.
+      - name: Scheduled jobs (staging)
+        run: |
+          curl -sf -X POST -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' \
+            "https://api.supabase.com/v1/projects/$STAGING_REF/database/query" \
+            -d '{"query":"select jobname, schedule, active from cron.job order by jobname"}' \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const j of JSON.parse(s))console.log(`  ${j.jobname}  ${j.schedule}  ${j.active?"active":"off"}`)})'
+
       - uses: supabase/setup-cli@v1
         with: { version: 3.6.0 }
       - name: Deploy Edge Functions (staging only)

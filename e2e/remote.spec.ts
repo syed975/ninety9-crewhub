@@ -1,5 +1,5 @@
 // Remote (cockpit since 0065), Assign ▾ and grey tickets on Schedule (0052, F33, F52). Owner only.
-//   * Office → Remote is the cockpit: panels 01 TODAY … 10 DECISIONS. A press goes to the Remote
+//   * Office → Remote is the cockpit: panels 01 TODAY, 02 AGENTS … 09 DECISIONS. A press goes to the Remote
 //     runner, which staging doesn't have: it fails with "Remote runner not connected yet".
 //   * The old sync / crew / sales buttons sit folded under System; Health check runs there (the
 //     `remote` Edge Function) and its result shows. Crew and partner can't call remote_run.
@@ -160,9 +160,10 @@ test('Remote cockpit: the panels show, and a press fails with "Remote runner not
   const page = await as('owner');
   await expect(title(page)).toHaveText('Home');
   await goTab(page, 'Remote', phone);
-  for (const [n, t] of [['01', 'TODAY'], ['03', 'APPROVE'], ['04', 'MONEY'], ['05', 'MASTER'], ['06', 'AGENTS'], ['07', 'ACTIONS'], ['08', 'COMMAND'], ['09', 'LOG'], ['10', 'DECISIONS']]) {
-    await expect(page.getByRole('heading', { name: `${n} · ${t}`, exact: true }), `panel ${t}`).toBeVisible();
-  }
+  // Panels in page order (F52b look: Today, then Agents, then the rest). The CLOSE IT banner has no number.
+  const panels = ['01 · TODAY', '02 · AGENTS', '03 · APPROVE', '04 · MONEY', '05 · MASTER', '06 · ACTIONS', '07 · COMMAND', '08 · LOG', '09 · DECISIONS'];
+  for (const name of panels) await expect(page.getByRole('heading', { name, exact: true }), `panel ${name}`).toBeVisible();
+  await expect(page.locator('#sec-remote .ck-panel > .ck-ph > h2')).toHaveText(panels);
   await expect(page.locator('#ck-system > summary')).toHaveText('System: sync, crew and sales buttons');
 
   await page.locator('#ck-m-refresh').click();

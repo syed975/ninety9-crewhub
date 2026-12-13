@@ -96,8 +96,8 @@ export const MODULES: Record<string, ModuleDef> = {
   autopilot: { label: 'Autopilot', roles: ['owner'], sort: 11, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/autopilot')).autopilotScreen(c) },
   // Job templates (0048): the brief every new shoot starts from, per Type and client kind.
   jobtemplates: { label: 'Job templates', roles: ['owner'], sort: 97, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/jobtemplates')).jobTemplatesScreen(c) },
-  // Remote (0054): the full remote control (Data, Crew, Sales, Agents, Autopilot, run log). Owner only.
-  remote: { label: 'Remote', roles: ['owner'], sort: 7, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/remote')).remoteScreen(c) },
+  // Remote (0054; the cockpit since 0065): today, hot leads, approvals, money, agents, actions, command, decisions. Owner only.
+  remote: { label: 'Remote', roles: ['owner'], sort: 7, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/cockpit')).cockpitScreen(c) },
   // Pipeline (0057): every deal from research to paid. Owner's bar slot 3 (Jobs moved to the sidebar); partner without money.
   pipeline: { label: 'Pipeline', roles: LEADS, sort: 6, group: 'Office', primary: { owner: 3 }, noLiveRedraw: true, load: async (c) => (await import('../screens/pipeline')).pipelineScreen(c) },
   research: { label: 'Research', roles: LEADS, sort: 10, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/research')).researchScreen(c) }, // F43 (0059): leads by agent, niche, source; partner without money

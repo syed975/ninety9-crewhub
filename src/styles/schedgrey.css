@@ -1,0 +1,38 @@
+/* Grey tickets and Needs crew on Schedule (0065). Slate tokens; a card takes its assignee's color
+   through --who (set with CSSOM, never a style attribute). Unconfirmed = dashed edge. */
+.gt-list { display: grid; gap: 8px; margin-top: 8px; }
+@media (min-width: 900px) { .gt-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.gt { --who: var(--text3); display: grid; gap: 4px; padding: 10px 12px; border: 2px dashed var(--who); border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--who) 10%, var(--surface)); min-width: 0; }
+.gt.grey { --who: var(--text3); background: var(--surface2); }
+.gt-h { display: flex; justify-content: space-between; gap: 8px; }
+.gt-lbl { font: 600 11px/1.2 var(--font-mono); letter-spacing: .06em; color: var(--text2); text-transform: uppercase; }
+.gt-app { font: 500 11px var(--font-mono); color: var(--text2); text-transform: capitalize; }
+.gt-t { font: 700 16px/1.25 var(--font-body); overflow-wrap: anywhere; }
+.gt-said { font-size: 13px; color: var(--text2); font-style: italic; overflow-wrap: anywhere; }
+.gt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.gt.tinted .gt-who { border-color: var(--who); color: var(--text); }
+.gt-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.gt-acts .btn { min-height: 44px; }
+.gt-only { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; }
+.gt-block h3 { margin-top: 12px; }
+.cal-item.gt-cal { border: 1px dashed var(--text3); background: transparent; color: var(--text2); }
+
+/* Assign sheet for a grey ticket */
+.gt-pick { display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.gt-person { --who: var(--text3); display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; font: inherit; color: var(--text);
+  text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-control); cursor: pointer; }
+.gt-person.on { border-color: var(--who); }
+.gt-person .chip { margin-left: auto; }
+.gt-sw { --who: inherit; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--who, var(--text3)); }
+
+/* Needs crew row under a shoot */
+.nc-wrap { display: grid; gap: 4px; }
+.nc { display: grid; gap: 6px; padding: 8px 10px; border-left: 3px solid var(--warning); background: color-mix(in srgb, var(--warning) 8%, var(--surface)); border-radius: 0 10px 10px 0; }
+.nc-lbl { font: 700 11px var(--font-mono); letter-spacing: .08em; color: var(--warning); text-transform: uppercase; }
+.nc-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.nc-btns .btn { min-height: 44px; }
+.nc-p { --who: var(--text3); display: inline-flex; align-items: center; gap: 6px; border-color: var(--who); }
+.nc-free { color: var(--success); font-size: 11px; }
+.nc-ask { flex-basis: 100%; font-size: 13px; color: var(--text2); }
+.nc-shoot { margin-top: 6px; }

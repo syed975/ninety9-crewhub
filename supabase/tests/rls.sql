@@ -6329,5 +6329,351 @@ begin
 end $$;
 reset role;
 
+-- 65. Cockpit (0065, F52). remote_commands, agent_status, remote_runner and remote_hot are owner-only
+-- (partner with money on, crew: zero rows, presses refused; anon denied). Presses: Run now hands the
+-- agent a 'remote' command; guards (once a minute, pause and client-facing actions need confirm,
+-- wake 8 AM–9 PM and once per deal per hour, reminders once per lead per 12 h); the router picks
+-- the agent; Approve / Edit / Reject write the right rows and close the card; Who Owes Us answers at
+-- once; the runner's envelopes (through agent_feed_import) move a press to running / done and fill
+-- agent status; the agent closing its handoff closes the press. The brain export has no amounts.
+-- Test rows by fixed id; leads 'rls65-*'.
+reset role;
+insert into public.leads_mirror (notion_id, business, status, job_value, deal_stage, owner_chat, pay_status, deposit, pay_due, edited_at) values
+  ('rls65-owe', 'Rlssixtyfive Owes', 'Won', 900, 'Deposit', 'Deal Desk', 'Deposit due', 175, public.central_today() + 2, now()),
+  ('rls65-deal', 'Rlssixtyfive Bigquote', 'Proposal sent', 2600, 'Quoted', 'Email Manager', null, null, null, now())
+on conflict (notion_id) do update set pay_status = excluded.pay_status, deposit = excluded.deposit, deal_stage = excluded.deal_stage,
+  job_value = excluded.job_value, edited_at = excluded.edited_at, owner_chat = excluded.owner_chat;
+insert into public.booking_proposals (id, source, source_id, client, day, start_time, confidence) values
+  ('00000000-0000-0000-0000-0000006500b1', 'Agent', 'rls65-hot', 'Rlssixtyfive Hotlead', public.central_today() + 60, '5 PM', 'CONFIRMED')
+on conflict (id) do nothing;
+insert into public.agent_reports (id, agent_id, kind, title, src_key, data, state) values
+  ('00000000-0000-0000-0000-0000006500a1', (select id from public.sales_agents where name = 'Email Manager'), 'task',
+   'Approve the follow-up for Rlssixtyfive Dental', 'ref:rls65-approve',
+   '{"approve": {"kind": "client_text", "to": "Dr. Rls", "text": "Hi Dr. Rls, following up on the video idea.", "owner_chat": "Email Manager"}}', 'open'),
+  ('00000000-0000-0000-0000-0000006500a2', (select id from public.sales_agents where name = 'Email Manager'), 'task',
+   'Approve the text for Rlssixtyfive Other', 'ref:rls65-reject',
+   '{"approve": {"kind": "client_text", "to": "Other", "text": "Hello"}}', 'open')
+on conflict (id) do nothing;
+insert into public.agent_reports (id, agent_id, kind, title, src_key, data, state) values
+  ('00000000-0000-0000-0000-0000006500a3', (select id from public.sales_agents where name = 'Deal Desk'), 'task',
+   'Rlssixtyfive Diana: who shoots?', 'ref:rls65-decide', '{"options": ["Juvsionz", "Hadi", {"label": "Skip"}]}', 'open')
+on conflict (id) do nothing;
+-- Schedule: a grey ticket that clashes with a booked shoot, a shoot that needs crew with an agent's crew question.
+insert into public.shoots (id, title, day, start_time, status) values
+  ('00000000-0000-0000-0000-0000006500c1', 'Rlssixtyfive booked shoot', public.central_today() + 20, '6 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-0000006500c2', 'Rlssixtyfive needs crew', public.central_today() + 21, '2 PM', 'scheduled')
+on conflict (id) do nothing;
+insert into public.tickets (id, shoot_id, part, title, day, status) values
+  ('00000000-0000-0000-0000-0000006500d2', '00000000-0000-0000-0000-0000006500c2', 'shoot', 'Rlssixtyfive needs crew', public.central_today() + 21, 'open')
+on conflict (id) do nothing;
+insert into public.availability (person_id, day, slots) values
+  ('00000000-0000-0000-0000-0000000000c2', public.central_today() + 21, '{"14": "free"}')
+on conflict (person_id, day) do update set slots = excluded.slots;
+insert into public.booking_proposals (id, source, source_id, client, day, start_time, place, kind, who, quote, confidence) values
+  ('00000000-0000-0000-0000-0000006500b2', 'Messages', 'whatsapp:rls65-grey', 'Rlssixtyfive Greyticket', public.central_today() + 20, '7 PM', 'Frisco', 'Photo', 'Rls Grey', 'can you do the 20th at 7', 'REQUEST')
+on conflict (id) do nothing;
+insert into public.agent_reports (id, agent_id, kind, title, src_key, data, state) values
+  ('00000000-0000-0000-0000-0000006500a4', (select id from public.sales_agents where name = 'Deal Desk'), 'task',
+   'Rlssixtyfive who shoots the crew one?', 'ref:rls65-crewq', jsonb_build_object('options', jsonb_build_array('Test Crew B', 'Skip'), 'shoot_id', '00000000-0000-0000-0000-0000006500c2'), 'open')
+on conflict (id) do nothing;
+-- The brain's questions (snapshot): one decision with options, one Needs Zuhayr item, one handoff from an agent Slate doesn't know.
+update public.brain_snapshot set data = jsonb_set(jsonb_set(data, '{decisions}', coalesce(data -> 'decisions', '[]'::jsonb)
+    || '[{"key": "rls65-adm", "rank": 1, "text": "Rls65 raise the retainer?", "dollars": 500, "options": [{"label": "Yes", "hint": null}, {"label": "No", "hint": null}], "answer_in_chat": false}]'::jsonb),
+  '{tasks,zuhayr}', coalesce(data -> 'tasks' -> 'zuhayr', '[]'::jsonb)
+    || '[{"key": "needs:rls65", "title": "Rls65 allow the preview sign-in", "source": "CrewHub", "due": null, "detail": null, "pri": 2, "owner": "Zuhayr", "link": null},
+         {"key": "handoff:rls65.md", "title": "Rls65 pick the venue", "source": "Handoff", "due": null, "detail": "From Rls65 Unknown Chat", "pri": 2, "owner": "Zuhayr", "link": null}]'::jsonb)
+ where id = 1;
+insert into public.brain_snapshot (id, data) select 1, '{"decisions": [{"key": "rls65-adm", "rank": 1, "text": "Rls65 raise the retainer?", "dollars": 500, "options": [{"label": "Yes", "hint": null}]}],
+  "tasks": {"zuhayr": [{"key": "needs:rls65", "title": "Rls65 allow the preview sign-in", "source": "CrewHub"}, {"key": "handoff:rls65.md", "title": "Rls65 pick the venue", "source": "Handoff", "detail": "From Rls65 Unknown Chat"}]}}'
+ where not exists (select 1 from public.brain_snapshot where id = 1);
+
+do $$
+begin
+  if has_function_privilege('authenticated', 'public.remote_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_fire_text(uuid)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_fired(uuid, boolean, text, text)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_sync_kick()', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_hot_scan()', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_card(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_hot_now()', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_decision(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_decisions_export()', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_feed_import_core(jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.remote_press(text, text, jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.cockpit_panel()', 'execute')
+     or has_function_privilege('anon', 'public.schedule_extras(date, date)', 'execute')
+     or has_function_privilege('anon', 'public.booking_proposal_assign(uuid, uuid)', 'execute') then
+    raise exception 'FAIL: the app (or anon) can run a server-only cockpit function'; end if;
+  -- The router.
+  if public.remote_route('Follow up with Justin about the deposit') ->> 'agent' <> 'Deal Desk'
+     or public.remote_route('Answer the Thumbtack lead in Plano') ->> 'agent' <> 'Marketplace Closer'
+     or public.remote_route('send 20 LinkedIn invites') ->> 'agent' <> 'LinkedIn'
+     or public.remote_route('check the inbox for bounces') ->> 'agent' <> 'Email Manager'
+     or public.remote_route('find 10 dental leads in Allen') ->> 'agent' <> 'Researcher'
+     or public.remote_route('build the audit for Plano Dental') ->> 'agent' <> 'Audit Builder'
+     or public.remote_route('what is our usage this week') ->> 'agent' <> 'Systems Manager'
+     or public.remote_route('remind me to call mom') ->> 'agent' <> 'Chief of Staff'
+     or public.remote_route('remind me to call mom') ->> 'why' is not null
+     or public.remote_route('Follow up with Justin about the deposit') ->> 'why' <> 'deposit' then
+    raise exception 'FAIL: remote_route picked the wrong agent'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-remote-hot' and command like '%remote_hot_scan%')
+     or not exists (select 1 from cron.job where jobname = 'crewhub-remote-expire' and command like '%remote_commands_expire%')
+     or not exists (select 1 from cron.job where jobname = 'crewhub-remote-sync' and command like '%remote_sync_kick%') then
+    raise exception 'FAIL: cockpit cron jobs missing'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  p jsonb;
+  rid uuid;
+  tk text;
+  ac public.agent_commands%rowtype;
+begin
+  -- Run now: one remote_commands row and an urgent 'remote' handoff for that agent.
+  j := public.remote_press('run', 'deal');
+  rid := (j ->> 'id')::uuid;
+  if j ->> 'status' <> 'queued' or j -> 'agents' <> '["Deal Desk"]'::jsonb then raise exception 'FAIL: run press %', j; end if;
+  select * into ac from public.agent_commands where remote_id = rid;
+  if ac.kind <> 'remote' or not ac.urgent or ac.agent_id <> (select id from public.sales_agents where name = 'Deal Desk')
+     or (select agent_command_id from public.remote_commands where id = rid) <> ac.id then raise exception 'FAIL: run press did not hand off to Deal Desk'; end if;
+  if (select payload from public.remote_commands where id = rid) ? '_body' then raise exception 'FAIL: the handoff body stayed in the payload'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('run', 'deal')$q$, 'TOO_SOON');
+  perform pg_temp.rls_expect($q$select public.remote_press('run', 'nobody')$q$, 'NO_AGENT');
+  -- Pause needs the flip-cover confirm; all = the eight agents; outreach = three.
+  perform pg_temp.rls_expect($q$select public.remote_press('pause', 'all')$q$, 'CONFIRM');
+  j := public.remote_press('pause', 'all', '{"confirm": "yes"}');
+  if jsonb_array_length(j -> 'agents') <> 9 or not (j -> 'agents') ? 'Booking Scanner'
+     or (select payload ->> 'scope' from public.remote_commands where id = (j ->> 'id')::uuid) <> 'everything' then raise exception 'FAIL: pause all is not everything %', j -> 'agents'; end if;
+  j := public.remote_press('action', 'scan');
+  if j -> 'agents' <> '["Booking Scanner"]'::jsonb or (select payload ->> 'label' from public.remote_commands where id = (j ->> 'id')::uuid) <> 'Full Chat Scan'
+    then raise exception 'FAIL: full chat scan goes to the Booking Scanner %', j; end if;
+  j := public.remote_press('resume', 'outreach');
+  if j -> 'agents' <> '["Marketplace Closer", "Email Manager", "LinkedIn"]'::jsonb then raise exception 'FAIL: outreach agents %', j -> 'agents'; end if;
+  if exists (select 1 from public.agent_commands where remote_id = (j ->> 'id')::uuid) then raise exception 'FAIL: resume wrote a handoff (runner only)'; end if;
+  -- Client-facing actions need the confirm; Who Owes Us is answered at once.
+  perform pg_temp.rls_expect($q$select public.remote_press('action', 'follow')$q$, 'CONFIRM');
+  perform pg_temp.rls_expect($q$select public.remote_press('action', 'nope')$q$, 'BAD_ACTION');
+  j := public.remote_press('action', 'follow', '{"confirm": "yes"}');
+  if (select count(*) from public.agent_commands where remote_id = (j ->> 'id')::uuid) <> 2 then raise exception 'FAIL: follow-ups to Email + Closer'; end if;
+  j := public.remote_press('action', 'owes');
+  if j ->> 'status' <> 'done' or j ->> 'result' not like '%Rlssixtyfive Owes $175%' then raise exception 'FAIL: who owes us %', j; end if;
+  -- COMMAND: the router, or Zuhayr's pick.
+  j := public.remote_press('command', 'auto', '{"text": "send 20 LinkedIn invites today"}');
+  if j ->> 'target' <> 'LinkedIn' or not exists (select 1 from public.agent_commands where remote_id = (j ->> 'id')::uuid and body = 'send 20 LinkedIn invites today')
+    then raise exception 'FAIL: command not routed to LinkedIn %', j; end if;
+  j := public.remote_press('command', 'Researcher', '{"text": "send 20 LinkedIn invites today"}');
+  if j ->> 'target' <> 'Researcher' then raise exception 'FAIL: Zuhayr''s pick did not win %', j; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('command', 'auto', '{"text": "  "}')$q$, 'EMPTY');
+  -- The panel.
+  p := public.cockpit_panel();
+  if not (p ?& array['next', 'hot', 'approve', 'decisions', 'money', 'agents', 'actions', 'log', 'mac']) then raise exception 'FAIL: cockpit_panel keys %', p; end if;
+  if jsonb_array_length(p -> 'agents') <> 8 or jsonb_array_length(p -> 'actions') <> 10 then raise exception 'FAIL: cockpit agents/actions'; end if;
+  if (p -> 'log' -> 0 ->> 'kind') is null or jsonb_array_length(p -> 'log') > 50 then raise exception 'FAIL: cockpit log'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'hot') x where x ->> 'key' = 'bp:00000000-0000-0000-0000-0000006500b1') then raise exception 'FAIL: confirmed proposal not hot'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'approve') x where x ->> 'key' = 'rep:00000000-0000-0000-0000-0000006500a1' and x ->> 'type' = 'client_text') then raise exception 'FAIL: client text card missing'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'approve') x where x ->> 'key' = 'deal:rls65-deal' and (x ->> 'amount')::numeric = 2600) then raise exception 'FAIL: $2,000+ quote card missing'; end if;
+  if exists (select 1 from jsonb_array_elements(p -> 'approve') x where x ->> 'type' = 'crew' or x ->> 'key' like 'tk:%') then raise exception 'FAIL: crew cards are back'; end if;
+  if exists (select 1 from jsonb_array_elements(p -> 'approve') x where x ->> 'key' = 'rep:00000000-0000-0000-0000-0000006500a3') then raise exception 'FAIL: a question landed in Approve'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'decisions') x where x ->> 'key' = 'rep:00000000-0000-0000-0000-0000006500a3'
+                   and x -> 'options' = '["Juvsionz", "Hadi", "Skip"]'::jsonb and x ->> 'agent' = 'Deal Desk') then raise exception 'FAIL: agent question missing %', p -> 'decisions'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'decisions') x where x ->> 'key' = 'adm:rls65-adm' and x -> 'options' ? 'Yes')
+     or not exists (select 1 from jsonb_array_elements(p -> 'decisions') x where x ->> 'key' = 'brain:needs:rls65' and x ->> 'agent' = 'CrewHub App Builder')
+     or not exists (select 1 from jsonb_array_elements(p -> 'decisions') x where x ->> 'key' = 'brain:handoff:rls65.md' and x ->> 'agent' = 'Rls65 Unknown Chat')
+    then raise exception 'FAIL: brain questions missing'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'money' -> 'owes') x where x ->> 'id' = 'rls65-owe' and (x ->> 'owed')::numeric = 175) then raise exception 'FAIL: who owes us list'; end if;
+  if (p -> 'money' ->> 'goal')::int <> 12000 then raise exception 'FAIL: goal is not $12K'; end if;
+  -- Approve a client text: the agent gets the exact text, the card closes.
+  j := public.remote_press('approve', 'rep:00000000-0000-0000-0000-0000006500a1');
+  select * into ac from public.agent_commands where remote_id = (j ->> 'id')::uuid;
+  if ac.agent_id <> (select id from public.sales_agents where name = 'Email Manager') or ac.body not like '%Hi Dr. Rls, following up on the video idea.%'
+     or ac.body not like '%APPROVED%' then raise exception 'FAIL: approve handoff %', ac.body; end if;
+  if (select state from public.agent_reports where id = '00000000-0000-0000-0000-0000006500a1') <> 'done' then raise exception 'FAIL: approved card still open'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('approve', 'rep:00000000-0000-0000-0000-0000006500a1')$q$, 'NOT_FOUND');
+  -- Reject needs a reason; Edit needs the new words.
+  perform pg_temp.rls_expect($q$select public.remote_press('reject', 'rep:00000000-0000-0000-0000-0000006500a2')$q$, 'REASON');
+  perform pg_temp.rls_expect($q$select public.remote_press('edit', 'rep:00000000-0000-0000-0000-0000006500a2')$q$, 'EMPTY');
+  j := public.remote_press('edit', 'rep:00000000-0000-0000-0000-0000006500a2', '{"text": "Hello, new words"}');
+  if (select body from public.agent_commands where remote_id = (j ->> 'id')::uuid) not like '%Hello, new words%' then raise exception 'FAIL: edit handoff'; end if;
+  j := public.remote_press('reject', 'deal:rls65-deal', '{"reason": "Too low"}');
+  if (select body from public.agent_commands where remote_id = (j ->> 'id')::uuid) not like '%Reason: Too low%' then raise exception 'FAIL: reject handoff'; end if;
+  if exists (select 1 from jsonb_array_elements(public.cockpit_panel() -> 'approve') x where x ->> 'key' in ('deal:rls65-deal', 'rep:00000000-0000-0000-0000-0000006500a2'))
+    then raise exception 'FAIL: decided cards still in the inbox'; end if;
+  -- Decide: the asking agent gets the answer (a handoff when Slate knows it; else the runner writes it); the question goes.
+  perform pg_temp.rls_expect($q$select public.remote_press('decide', 'rep:00000000-0000-0000-0000-0000006500a3', '{}')$q$, 'EMPTY');
+  j := public.remote_press('decide', 'rep:00000000-0000-0000-0000-0000006500a3', '{"choice": "Hadi"}');
+  if (select body from public.agent_commands where remote_id = (j ->> 'id')::uuid and agent_id = (select id from public.sales_agents where name = 'Deal Desk'))
+       not like '%who shoots?%Answer: Hadi%' then raise exception 'FAIL: decide handoff'; end if;
+  if (select state from public.agent_reports where id = '00000000-0000-0000-0000-0000006500a3') <> 'done' then raise exception 'FAIL: answered question still open'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('decide', 'rep:00000000-0000-0000-0000-0000006500a3', '{"choice": "Skip"}')$q$, 'NOT_FOUND');
+  j := public.remote_press('decide', 'brain:handoff:rls65.md', '{"choice": "OK"}');
+  if exists (select 1 from public.agent_commands where remote_id = (j ->> 'id')::uuid) or j -> 'agents' <> '[]'::jsonb
+     or (select payload ->> 'ask_agent' from public.remote_commands where id = (j ->> 'id')::uuid) <> 'Rls65 Unknown Chat' then raise exception 'FAIL: decide for an unknown chat %', j; end if;
+  if exists (select 1 from jsonb_array_elements(public.cockpit_panel() -> 'decisions') x where x ->> 'key' in ('rep:00000000-0000-0000-0000-0000006500a3', 'brain:handoff:rls65.md'))
+    then raise exception 'FAIL: answered questions still listed'; end if;
+  -- Deposit reminder: confirm, then once per lead per 12 hours.
+  perform pg_temp.rls_expect($q$select public.remote_press('remind', 'rls65-owe')$q$, 'CONFIRM');
+  j := public.remote_press('remind', 'rls65-owe', '{"confirm": "yes"}');
+  if (select body from public.agent_commands where remote_id = (j ->> 'id')::uuid) not like '%$175.00 (Deposit due)%' then raise exception 'FAIL: reminder handoff'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('remind', 'rls65-owe', '{"confirm": "yes"}')$q$, 'TOO_SOON');
+  perform pg_temp.rls_expect($q$select public.remote_press('remind', 'rls65-deal', '{"confirm": "yes"}')$q$, 'NOT_OWED');
+  -- Wake: any time of day, once per deal per hour.
+  j := public.remote_press('wake', 'bp:00000000-0000-0000-0000-0000006500b1');
+  if (select body from public.agent_commands where remote_id = (j ->> 'id')::uuid) not like 'HOT DEAL%Rlssixtyfive Hotlead%' then raise exception 'FAIL: wake handoff'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('wake', 'bp:00000000-0000-0000-0000-0000006500b1')$q$, 'TOO_SOON');
+  -- Got it hides the banner (a wake already did; the call is safe again).
+  perform public.remote_hot_seen('bp:00000000-0000-0000-0000-0000006500b1');
+  if exists (select 1 from jsonb_array_elements(public.cockpit_panel() -> 'hot') x where x ->> 'key' = 'bp:00000000-0000-0000-0000-0000006500b1') then raise exception 'FAIL: Got it did not hide the banner'; end if;
+  -- Schedule: the grey ticket (with its clash), the Needs crew row (suggestion + the agent's question), assign / edit.
+  p := public.schedule_extras(public.central_today(), public.central_today() + 62);
+  if not exists (select 1 from jsonb_array_elements(p -> 'grey') x where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2'
+                   and x ->> 'clash' like 'Clash: % 6 PM' and x ->> 'app' = 'whatsapp' and x ->> 'quote' like 'can you do%')
+    then raise exception 'FAIL: grey ticket or its clash %', p -> 'grey'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'crew') x where x ->> 'shoot_id' = '00000000-0000-0000-0000-0000006500c2'
+                   and x ->> 'ticket_id' = '00000000-0000-0000-0000-0000006500d2'
+                   and x -> 'asks' -> 0 ->> 'id' = '00000000-0000-0000-0000-0000006500a4') then raise exception 'FAIL: needs crew row %', p -> 'crew'; end if;
+  if exists (select 1 from jsonb_array_elements(public.cockpit_panel() -> 'decisions') x where x ->> 'key' = 'rep:00000000-0000-0000-0000-0000006500a4')
+    then raise exception 'FAIL: a crew question is in the Remote decisions'; end if;
+  perform pg_temp.rls_expect($q$select public.schedule_extras(public.central_today(), public.central_today() + 90)$q$, 'BAD_RANGE');
+  perform public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', '00000000-0000-0000-0000-0000000000c2');
+  if (select x -> 'person' ->> 'name' from jsonb_array_elements(public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'grey') x
+       where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2') <> 'Test Crew B'
+     or (select x -> 'person' ->> 'color' from jsonb_array_elements(public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'grey') x
+       where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2') is null then raise exception 'FAIL: grey assign / color'; end if;
+  perform public.booking_proposal_edit('00000000-0000-0000-0000-0000006500b2', public.central_today() + 22, '5 PM', 'Plano', 'Video');
+  if (select place || kind from public.booking_proposals where id = '00000000-0000-0000-0000-0000006500b2') <> 'PlanoVideo' then raise exception 'FAIL: grey edit'; end if;
+  perform pg_temp.rls_expect($q$select public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', '00000000-0000-0000-0000-00000000dead')$q$, 'NO_PERSON');
+  perform public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', null);
+  if exists (select 1 from public.people where active and (color is null or color = '')) then raise exception 'FAIL: someone has no color'; end if;
+  if (select (public.cockpit_panel() ->> 'grey')::int) < 1 then raise exception 'FAIL: grey count'; end if;
+  -- Owner reads the tables; can't change a press.
+  if not exists (select 1 from public.remote_commands where id = rid) then raise exception 'FAIL: owner cannot read remote_commands'; end if;
+  perform pg_temp.rls_expect(format($q$update public.remote_commands set status = 'done' where id = %L$q$, rid), 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.agent_status (agent_id, state) select id, 'idle' from public.sales_agents limit 1$q$, 'permission denied');
+  -- A plain insert works for the owner and is filled in by the server (status forced to queued).
+  insert into public.remote_commands (kind, target, payload, status, result) values ('refresh', 'all', '{}', 'done', 'fake');
+  if not exists (select 1 from public.remote_commands where kind = 'refresh' and status = 'queued' and result is null) then raise exception 'FAIL: direct insert not normalized'; end if;
+end $$;
+reset role;
+
+-- The runner (through agent_feed_import, as brain-sync calls it) and the agent closing its handoff.
+do $$
+declare
+  rid uuid := (select c.id from public.remote_commands c where c.kind = 'run' and c.target = 'deal' order by c.created_at desc limit 1);
+  rid2 uuid := (select c.id from public.remote_commands c where c.kind = 'command' and c.target = 'Researcher' order by c.created_at desc limit 1);
+  j jsonb;
+  x jsonb;
+begin
+  j := public.agent_feed_import(jsonb_build_array(
+    jsonb_build_object('v', 1, 'agent', 'Remote runner', 'kind', 'status', 'title', 'Firing Deal Desk', 'ref', 'remote-' || rid,
+      'data', jsonb_build_object('command_id', rid, 'status', 'running', 'steps', jsonb_build_array('Firing Deal Desk', 'Deal Desk is running'))),
+    jsonb_build_object('v', 1, 'agent', 'Remote runner', 'kind', 'status', 'title', 'Mac runner online', 'ref', 'remote-status',
+      'data', jsonb_build_object('mac', 'online', 'agents', jsonb_build_array(
+        jsonb_build_object('name', 'Deal Desk', 'state', 'running', 'last_run', '2026-12-13T15:00:00Z', 'next_run', '2026-12-13T17:15:00Z', 'last_result', '43 deals checked'),
+        jsonb_build_object('name', 'Closer', 'state', 'paused'),
+        jsonb_build_object('name', 'Nobody Real', 'state', 'running'))))));
+  if (j -> 'remote' ->> 'commands')::int <> 1 or (j -> 'remote' ->> 'agents')::int <> 2 then raise exception 'FAIL: remote import %', j; end if;
+  if exists (select 1 from public.sales_agents where lower(name) = 'remote runner') then raise exception 'FAIL: the runner became an agent'; end if;
+  if (select status from public.remote_commands where id = rid) <> 'running'
+     or (select steps from public.remote_commands where id = rid) <> '["Firing Deal Desk", "Deal Desk is running"]'::jsonb
+     or (select picked_at from public.remote_commands where id = rid) is null then raise exception 'FAIL: running step not saved'; end if;
+  if (select state from public.agent_status s join public.sales_agents a on a.id = s.agent_id where a.name = 'Marketplace Closer') <> 'paused'
+     or (select next_run from public.agent_status s join public.sales_agents a on a.id = s.agent_id where a.name = 'Deal Desk') <> '2026-12-13T17:15:00Z'
+     or (select seen_at from public.remote_runner) is null then raise exception 'FAIL: agent status / runner heartbeat'; end if;
+  -- Done: result saved, Zuhayr pushed; a late "running" can't reopen it.
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Remote runner', 'kind', 'status', 'title', 'Deal Desk ran',
+    'data', jsonb_build_object('command_id', rid, 'status', 'done', 'steps', jsonb_build_array('Firing Deal Desk', 'Done'), 'result', '43 deals checked, 1 deposit waiting'))));
+  perform public.remote_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Remote runner', 'kind', 'status', 'title', 'late',
+    'data', jsonb_build_object('command_id', rid, 'status', 'running'))));
+  if (select status || '|' || result from public.remote_commands where id = rid) <> 'done|43 deals checked, 1 deposit waiting' then raise exception 'FAIL: done not saved or reopened'; end if;
+  if not exists (select 1 from public.notifications where ref = 'remote:' || rid and title like 'Done: Run deal%') then raise exception 'FAIL: no push on done'; end if;
+  -- The agent closed its handoff (brain-sync sets done) → the press is done.
+  update public.agent_commands set status = 'done', done_at = now() where remote_id = rid2;
+  if (select status from public.remote_commands where id = rid2) <> 'done' then raise exception 'FAIL: handoff done did not close the press'; end if;
+  -- What the runner is sent: the open press, no amounts, no handoff text.
+  j := public.remote_fire_text((select c.id from public.remote_commands c where c.kind = 'remind' and c.target = 'rls65-owe' order by c.created_at desc limit 1));
+  if j ->> 'kind' <> 'remind' or j -> 'agents' <> '["Deal Desk"]'::jsonb or jsonb_array_length(j -> 'handoffs') <> 1 then raise exception 'FAIL: fire text %', j; end if;
+  if j::text like '%175%' or j::text like '%_body%' then raise exception 'FAIL: fire text carries amounts or the handoff body'; end if;
+  if public.remote_fire_text(rid) is not null then raise exception 'FAIL: fire text for a press that is not queued'; end if;
+  -- remote-fire's answer: picked with the run link, or failed with why. Only a queued press.
+  perform public.remote_fired(rid2, true, 'https://claude.ai/code/session_x');
+  select c.id into rid2 from public.remote_commands c where c.kind = 'command' and c.target = 'LinkedIn' order by c.created_at desc limit 1;
+  perform public.remote_fired(rid2, true, 'https://claude.ai/code/session_rls65');
+  if (select status || '|' || session_url from public.remote_commands where id = rid2) <> 'picked|https://claude.ai/code/session_rls65'
+     or (select steps ->> 0 from public.remote_commands where id = rid2) <> 'Runner started' then raise exception 'FAIL: remote_fired ok'; end if;
+  perform public.remote_fired(rid2, false, null, 'Remote runner not connected yet');
+  if (select status from public.remote_commands where id = rid2) <> 'picked' then raise exception 'FAIL: remote_fired changed a picked press'; end if;
+  select c.id into rid2 from public.remote_commands c where c.kind = 'action' and c.target = 'follow' order by c.created_at desc limit 1;
+  perform public.remote_fired(rid2, false, null, 'Remote runner not connected yet');
+  if (select status || '|' || error from public.remote_commands where id = rid2) <> 'failed|Remote runner not connected yet' then raise exception 'FAIL: remote_fired failed'; end if;
+  -- While one is picked: the sync kick goes once, then waits 2 minutes.
+  delete from public.app_config where key = 'remote_sync_at';
+  if not public.remote_sync_kick() or public.remote_sync_kick() then raise exception 'FAIL: remote_sync_kick not once per 2 minutes'; end if;
+  -- The decisions file for brain-sync.
+  if not exists (select 1 from jsonb_array_elements(public.remote_decisions_export()) e where e ->> 'key' = 'rep:00000000-0000-0000-0000-0000006500a3' and e ->> 'choice' = 'Hadi')
+    then raise exception 'FAIL: decisions export'; end if;
+  -- Expire: a 7-hour-old press fails.
+  update public.remote_commands set created_at = now() - interval '7 hours' where kind = 'pause' and target = 'all' and status = 'queued';
+  perform public.remote_commands_expire();
+  if (select status from public.remote_commands where kind = 'pause' and target = 'all' order by created_at desc limit 1) <> 'failed' then raise exception 'FAIL: old press not expired'; end if;
+end $$;
+
+-- Partner (money on too), crew: nothing; anon: denied.
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.cockpit_panel() is not null then raise exception 'FAIL: partner gets cockpit_panel (money)'; end if;
+  -- partner_money on: grey tickets, no crew rows; can't assign or edit.
+  if not exists (select 1 from jsonb_array_elements(public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'grey') x
+                   where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2') then raise exception 'FAIL: partner (money on) misses grey tickets'; end if;
+  if public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'crew' <> '[]'::jsonb then raise exception 'FAIL: partner gets Needs crew rows'; end if;
+  perform pg_temp.rls_expect($q$select public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', null)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.booking_proposal_edit('00000000-0000-0000-0000-0000006500b2', null, null, null, null)$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.remote_commands) or exists (select 1 from public.agent_status) or exists (select 1 from public.remote_runner)
+     or exists (select 1 from public.remote_hot) then raise exception 'FAIL: partner reads cockpit tables'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('run', 'deal')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.remote_hot_seen('bp:x')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$insert into public.remote_commands (kind, target) values ('refresh', 'all')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.schedule_extras(public.central_today(), public.central_today() + 7) is not null then raise exception 'FAIL: partner (money off) gets grey tickets'; end if;
+end $$;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.cockpit_panel() is not null then raise exception 'FAIL: crew gets cockpit_panel'; end if;
+  if public.schedule_extras(public.central_today(), public.central_today() + 7) is not null then raise exception 'FAIL: crew gets grey tickets'; end if;
+  perform pg_temp.rls_expect($q$select public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', null)$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.remote_commands) or exists (select 1 from public.agent_status) or exists (select 1 from public.remote_hot)
+    then raise exception 'FAIL: crew reads cockpit tables'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('action', 'owes')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$insert into public.remote_commands (kind, target) values ('action', 'owes')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.remote_import('[]')$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select count(*) from public.remote_commands$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select count(*) from public.agent_status$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.cockpit_panel()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.remote_press('run', 'deal')$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

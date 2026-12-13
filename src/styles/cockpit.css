@@ -1,0 +1,184 @@
+/* Remote, the cockpit (0065). Slate tokens only (themes.css); the approved demo's look:
+   bg --bg, panels --surface, lines --border, text --text, red --accent, display font = Archivo 900
+   (--font-display), numbers --font-mono. LEDs: grey --text3, blue --info, amber --warning,
+   green --success, red --danger. Phone first; 64 px pads, 44 px minimum for everything else. */
+
+.ck { position: relative; max-width: 760px; margin: 0 auto; padding-bottom: 120px; color: var(--text); }
+.ck .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.ck-k { font: 500 10px/1.2 var(--font-mono); letter-spacing: .14em; color: var(--text2); text-transform: uppercase; }
+.ck-num { font-family: var(--font-mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+.ck-sub { font: 500 11px/1.3 var(--font-mono); color: var(--text2); overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- header */
+.ck-head { display: grid; gap: 10px; padding: 14px 16px 12px; margin: 0 -4px 14px; background: var(--surface);
+  border-bottom: 3px solid var(--accent); border-radius: var(--r-card) var(--r-card) 0 0; }
+.ck-head1 { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.ck-head h1 { margin: 2px 0 0; font: 900 26px/1 'Archivo', var(--font-display); letter-spacing: .02em; }
+.ck-mute { min-width: 52px; min-height: 44px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg);
+  color: var(--text2); font: 700 11px var(--font-mono); cursor: pointer; }
+.ck-mute[aria-pressed="true"] { color: var(--danger); }
+.ck-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ck-tile { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.ck-tile .ck-num { font-size: 15px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-tile.ok .ck-num { color: var(--success); }
+.ck-tile.warn .ck-num { color: var(--warning); }
+.ck-tile.bad .ck-num { color: var(--danger); }
+
+/* ---------------------------------------------------------------- panels */
+.ck-body { display: grid; gap: 14px; }
+.ck-panel { display: grid; gap: 10px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.ck-panel.skel { min-height: 120px; background: var(--surface2); border-color: transparent; }
+.ck-panel.skel.tall { min-height: 260px; }
+.ck-ph { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ck-ph h2 { margin: 0; font: 700 11px/1.2 var(--font-mono); letter-spacing: .16em; color: var(--text2); }
+.ck-tag { font: 500 10px var(--font-mono); letter-spacing: .08em; color: var(--text2); text-transform: uppercase; }
+.ck-tag.warn { color: var(--warning); }
+.ck-tag.danger { color: var(--danger); }
+.ck-grid2, .ck-grid3 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ck-grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 900px) { .ck-grid2 { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* ---------------------------------------------------------------- the pad + LED */
+.ck-pad { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 64px; padding: 8px 10px; text-align: left;
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; cursor: pointer;
+  transition: transform var(--dur-instant) var(--ease-standard), border-color var(--dur-fast); min-width: 0; }
+.ck-pad:active:not(:disabled) { transform: translateY(1px); }
+.ck-pad:disabled { cursor: default; opacity: .7; }
+.ck-pad:focus-visible, .ck-big:focus-visible, .ck-owe:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.ck-pad.run { border-color: var(--warning); }
+.ck-pad.fail { border-color: var(--danger); }
+.ck-pad.risky:not(.run):not(.fail) { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.ck-pad-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ck-pad-t b { font: 700 13px/1.2 var(--font-body); }
+.ck-pad.run .ck-sub { color: var(--warning); }
+.ck-pad.done .ck-sub { color: var(--success); }
+.ck-pad.fail .ck-sub, .ck-pad.paused .ck-sub { color: var(--danger); }
+.ck-led { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--text3); box-shadow: 0 0 0 transparent; }
+.ck-led.ready { background: var(--info); box-shadow: 0 0 8px var(--info); }
+.ck-led.run { background: var(--warning); box-shadow: 0 0 8px var(--warning); animation: ck-pulse 1s ease-in-out infinite; }
+.ck-led.run.red { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+.ck-led.done { background: var(--success); box-shadow: 0 0 8px var(--success); }
+.ck-led.fail { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+@keyframes ck-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .ck-led.run { animation: none; } }
+
+/* Master: striped pads; the pause pads sit under a flip cover until the first tap. */
+#ck-master .ck-pad { flex-direction: column; justify-content: center; text-align: center; gap: 4px; padding: 6px;
+  background: repeating-linear-gradient(135deg, var(--surface) 0 8px, var(--surface2) 8px 16px); border-width: 2px; }
+#ck-master .ck-pad-t { align-items: center; }
+#ck-master .ck-pad-t b { font: 900 11px/1.15 'Archivo', var(--font-display); letter-spacing: .02em; }
+.ck-cover { position: relative; overflow: hidden; }
+.ck-cover::after { content: attr(data-cover); padding: 0 6px; text-align: center; line-height: 1.4; position: absolute; inset: 0; display: grid; place-items: center; font: 700 10px var(--font-mono); letter-spacing: .2em;
+  color: var(--text2); background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--danger) 18%, var(--surface)) 0 6px, var(--surface) 6px 12px);
+  border-radius: 8px; transition: transform var(--dur-normal) var(--ease-spring); transform-origin: top; }
+.ck-cover.up::after { transform: perspective(300px) rotateX(-80deg) translateY(-70%); opacity: .25; }
+
+/* Agents: the pad and its ⋯ (long-press does the same) */
+.ck-agent { position: relative; min-width: 0; }
+.ck-agent .ck-pad { padding-right: 44px; }
+.ck-more { position: absolute; top: 0; right: 0; width: 44px; height: 64px; border: 0; background: none; color: var(--text2);
+  font: 700 18px var(--font-mono); cursor: pointer; border-radius: 0 10px 10px 0; }
+.ck-agent .ck-pad { -webkit-touch-callout: none; user-select: none; }
+
+/* ---------------------------------------------------------------- today */
+.ck-next { display: flex; gap: 12px; align-items: flex-start; }
+.ck-time { flex: none; min-width: 74px; font: 700 22px/1.1 var(--font-mono); color: var(--accent-text); }
+.ck-nt { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 14px; }
+.ck-nt b { font: 700 16px/1.25 var(--font-body); }
+.ck-addr { color: var(--text); overflow-wrap: anywhere; }
+.ck-crew { color: var(--text2); font-size: 13px; }
+.ck-crew.none { color: var(--warning); }
+.ck-big { display: grid; place-items: center; min-height: 64px; border-radius: 10px; border: 0; background: var(--accent); color: var(--on-accent);
+  font: 900 15px 'Archivo', var(--font-display); letter-spacing: .06em; text-decoration: none; cursor: pointer; }
+.ck-big:disabled { background: var(--surface2); color: var(--text3); cursor: default; }
+.ck-big.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); font: 700 14px var(--font-body); letter-spacing: 0; }
+
+/* ---------------------------------------------------------------- close it */
+.ck-hot { display: grid; gap: 10px; }
+.ck-hot1 { display: grid; gap: 6px; padding: 14px; border: 2px solid var(--danger); border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
+.ck-hot-h { display: flex; align-items: center; gap: 8px; }
+.ck-hot-h b { font: 900 22px/1 'Archivo', var(--font-display); letter-spacing: .04em; color: var(--danger); }
+.ck-hot-c { margin: 0; font: 700 18px/1.25 var(--font-body); }
+.ck-hot-w { margin: 0; font-size: 13px; color: var(--text2); }
+.ck-row2 { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+.ck-result .ck-row2 { display: flex; gap: 8px; }
+
+/* ---------------------------------------------------------------- approve + decisions cards */
+.ck-cards { display: grid; gap: 10px; }
+@media (min-width: 900px) { .ck-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ck-card { display: grid; gap: 6px; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.ck-card-h { display: flex; align-items: center; gap: 8px; }
+.ck-card-h .ck-num { color: var(--warning); }
+.ck-from { margin-left: auto; font: 500 11px var(--font-mono); color: var(--text2); }
+.ck-card-t { margin: 0; font: 600 15px/1.3 var(--font-body); overflow-wrap: anywhere; }
+.ck-to { margin: 0; font-size: 13px; color: var(--text2); }
+.ck-text { margin: 0; padding: 8px 10px; border-left: 0; border-radius: 8px; background: var(--surface2); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ck-err { margin: 0; color: var(--danger); font-size: 13px; }
+.ck-acts3 { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
+.ck-acts3 .btn, .ck-opts .btn { min-height: 44px; width: 100%; }
+.ck-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.ck-opts .btn { width: auto; flex: 1 1 30%; }
+
+/* ---------------------------------------------------------------- money */
+.ck-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ck-nums > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ck-nums .ck-num { font-size: 18px; }
+.ck-num.booked { color: var(--info); }
+.ck-num.coll { color: var(--success); }
+.ck-gauge { width: 100%; height: 22px; display: block; }
+.ck-gauge .g-track { fill: var(--surface2); }
+.ck-gauge .g-booked { fill: color-mix(in srgb, var(--info) 55%, transparent); }
+.ck-gauge .g-coll { fill: var(--success); }
+.ck-gauge .g-goal { fill: var(--text); }
+.ck-togo { margin: -4px 0 0; }
+.ck-owes-h { margin: 4px 0 0; }
+.ck-owes { display: grid; gap: 6px; }
+.ck-owe { display: grid; grid-template-columns: 12px 1fr auto; grid-template-areas: "l n a" "l s s"; align-items: center; column-gap: 10px; row-gap: 2px;
+  min-height: 56px; padding: 8px 10px; text-align: left; font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.ck-owe .ck-led { grid-area: l; }
+.ck-owe-n { grid-area: n; font-weight: 600; overflow-wrap: anywhere; }
+.ck-owe .ck-num { grid-area: a; color: var(--warning); }
+.ck-owe .ck-sub { grid-area: s; }
+.ck-owe:disabled { cursor: default; opacity: .75; }
+.ck-owe.done .ck-sub { color: var(--success); }
+
+/* ---------------------------------------------------------------- command */
+.ck-cmdrow { display: flex; gap: 8px; }
+.ck-cmdrow input { flex: 1; min-width: 0; height: 48px; box-sizing: border-box; padding: 0 12px; font-size: 16px; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
+.ck-send { flex: none; width: 76px; height: 48px; border: 0; border-radius: 10px; background: var(--accent); color: var(--on-accent);
+  font: 900 13px 'Archivo', var(--font-display); letter-spacing: .06em; cursor: pointer; }
+.ck-cmdto { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ck-cmdto select { min-height: 44px; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 0 10px; }
+.ck-status { display: flex; align-items: center; gap: 8px; margin: 0; font: 500 12px/1.3 var(--font-mono); }
+.ck-status.run { color: var(--warning); }
+.ck-status.done { color: var(--success); }
+.ck-status.fail { color: var(--danger); }
+
+/* ---------------------------------------------------------------- log, system */
+.ck-log { list-style: none; margin: 0; padding: 0; display: grid; }
+.ck-l { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.ck-l:last-child { border-bottom: 0; }
+.ck-l .ck-led { margin-top: 3px; width: 10px; height: 10px; }
+.ck-l-m { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ck-l-t { display: flex; gap: 8px; align-items: baseline; }
+.ck-l-t b { font: 600 14px/1.25 var(--font-body); overflow-wrap: anywhere; }
+.ck-when { margin-left: auto; flex: none; font: 500 11px var(--font-mono); color: var(--text2); }
+.ck-l.failed .ck-sub { color: var(--danger); }
+.ck-run { min-height: 32px; font-size: 13px; padding: 0; text-align: left; }
+.ck-sys { margin-top: 4px; border-top: 1px solid var(--border); padding-top: 6px; }
+.ck-sys > summary { min-height: 44px; display: flex; align-items: center; font: 600 13px var(--font-body); color: var(--text2); cursor: pointer; }
+
+/* ---------------------------------------------------------------- result card (slides up) */
+.ck-result { position: fixed; left: 10px; right: 10px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 40; max-width: 740px; margin: 0 auto;
+  display: grid; gap: 6px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--border); border-top: 3px solid var(--success);
+  border-radius: 12px; box-shadow: var(--lift); animation: ck-up var(--dur-slow) var(--ease-spring); }
+.ck-result.bad { border-top-color: var(--danger); }
+.ck-result p { margin: 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.ck-result-h { display: flex; justify-content: space-between; align-items: center; font: 700 11px var(--font-mono); letter-spacing: .12em; color: var(--success); }
+.ck-result.bad .ck-result-h { color: var(--danger); }
+.ck-x { width: 44px; height: 44px; margin: -10px -10px -10px 0; border: 0; background: none; color: var(--text2); font-size: 20px; cursor: pointer; }
+@keyframes ck-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (min-width: 900px) { .ck-result { bottom: 20px; } }

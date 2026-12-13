@@ -403,7 +403,11 @@ function agentSheet(env: Env, a: SdAgent | null): void {
 }
 
 /** A booking proposal (0052) the sheet is filled from: Home → Add to schedule?. */
-export interface FromProposal { id: string; day: string | null; start: string | null; place: string | null; kind: string | null; source: string }
+export interface FromProposal {
+  id: string; day: string | null; start: string | null; place: string | null; kind: string | null; source: string;
+  /** Schedule grey ticket assigned before Confirm (0065): pre-ticked in Crew (matched on the first name). */
+  crew?: string | null;
+}
 
 /** "7 PM" / "4:15 pm" / "14:30" → "19:00" for the time input, or ''. */
 export function to24(t: string | null): string {
@@ -446,6 +450,10 @@ function finalizeSheet(env: Env, l: SdLead, from?: FromProposal): void {
   const crewBoxes = d.crew.map((n) => h('input', { type: 'checkbox', value: n }) as HTMLInputElement);
   const crewList = h('div', { class: 'sd-crew', hidden: true }, ...crewBoxes.map((b) => h('label', { class: 'cbx' }, b, b.value)));
   open.onchange = () => { crewList.hidden = open.checked; };
+  // A grey ticket's assignee stays on when it's confirmed (0065).
+  const keep = from?.crew?.split(' ')[0].toLowerCase();
+  const hit = keep ? crewBoxes.find((b) => b.value.split(' ')[0].toLowerCase() === keep) : undefined;
+  if (hit) { hit.checked = true; open.checked = false; crewList.hidden = false; }
   const price = h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' }) as HTMLInputElement;
   price.value = l.value ? String(l.value) : '';
   const deposit = h('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric' }) as HTMLInputElement;

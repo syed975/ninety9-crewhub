@@ -24,7 +24,7 @@ export interface AgentCard {
   last_run: string | null; next_run: string | null; last_result: string | null; status_at: string | null; report_at: string | null; health: string;
 }
 export interface Cockpit {
-  now: string; runner: number;
+  now: string; runner: number; scan_new: number; grey: number;
   mac: { seen_at: string | null; note: string | null; state: 'online' | 'offline' | 'unknown' };
   next: Shoot | null; hot: Hot[]; approve: Card[]; decisions: Decision[];
   money: { goal: number; month: string; booked: number; collected: number; owes: Owe[] };

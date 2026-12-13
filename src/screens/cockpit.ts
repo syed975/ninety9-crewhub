@@ -223,7 +223,9 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
           h('b', {}, s.title),
           s.client && !s.title.toLowerCase().includes(s.client.toLowerCase()) ? h('span', {}, s.client) : null,
           h('span', { class: 'ck-addr' }, s.place ?? 'No address yet'),
-          h('span', { class: s.crew ? 'ck-crew' : 'ck-crew none' }, s.crew ? 'Crew: ' + s.crew : 'No crew yet' + (s.open ? ` · ${s.open} open` : '')))),
+          // Crew is read-only here; who shoots is decided on Schedule (Zuhayr 12/13).
+          h('button', { type: 'button', class: 'linkbtn ck-crew' + (s.crew ? '' : ' none'), onclick: (() => ctx.go('schedule')) as EventListener },
+            (s.crew ? 'Crew: ' + s.crew : 'No crew yet' + (s.open ? ` · ${s.open} open` : '')) + ' · Schedule'))),
       s.place
         ? h('a', { class: 'ck-big ck-nav', href: mapsLink(s.place), target: '_blank', rel: 'noopener', onclick: (() => click()) as EventListener }, 'NAVIGATE')
         : h('button', { type: 'button', class: 'ck-big ck-nav', disabled: true }, 'NO ADDRESS'));
@@ -442,9 +444,14 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         const p = latest('action', x.key);
         const l = ledFor(p, ACTION_SUB[x.key] ?? '');
         if (p && p.status === 'done' && x.key === 'owes' && p.result) l.sub = p.result;
+        if (x.key === 'scan' && p && p.status === 'done') l.sub = `${st!.scan_new} new on Schedule`;
         return pad({ id, name: x.label + (x.risky ? ' *' : ''), led: l, risky: x.risky,
           onTap: () => void go(id, 'action', x.key, {}, x.risky ? { q: x.label + '?', yes: 'Do it', detail: riskyText(x.key) } : undefined) });
       })),
+      // Grey tickets the scan (and agents, intake) put on Schedule.
+      st!.grey ? h('button', { type: 'button', class: 'linkbtn ck-grey', onclick: (() => {
+        void import('../lib/schedgrey').then((m) => { m.askGreyOnly(); ctx.go('schedule'); });
+      }) as EventListener }, `${st!.grey} from texts on Schedule, not confirmed →`) : null,
       system());
   }
   const riskyText = (k: string) => k === 'follow' ? 'Sends follow-ups to leads who went quiet. This reaches clients.'

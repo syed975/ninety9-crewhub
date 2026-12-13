@@ -6358,6 +6358,24 @@ insert into public.agent_reports (id, agent_id, kind, title, src_key, data, stat
   ('00000000-0000-0000-0000-0000006500a3', (select id from public.sales_agents where name = 'Deal Desk'), 'task',
    'Rlssixtyfive Diana: who shoots?', 'ref:rls65-decide', '{"options": ["Juvsionz", "Hadi", {"label": "Skip"}]}', 'open')
 on conflict (id) do nothing;
+-- Schedule: a grey ticket that clashes with a booked shoot, a shoot that needs crew with an agent's crew question.
+insert into public.shoots (id, title, day, start_time, status) values
+  ('00000000-0000-0000-0000-0000006500c1', 'Rlssixtyfive booked shoot', public.central_today() + 20, '6 PM', 'scheduled'),
+  ('00000000-0000-0000-0000-0000006500c2', 'Rlssixtyfive needs crew', public.central_today() + 21, '2 PM', 'scheduled')
+on conflict (id) do nothing;
+insert into public.tickets (id, shoot_id, part, title, day, status) values
+  ('00000000-0000-0000-0000-0000006500d2', '00000000-0000-0000-0000-0000006500c2', 'shoot', 'Rlssixtyfive needs crew', public.central_today() + 21, 'open')
+on conflict (id) do nothing;
+insert into public.availability (person_id, day, slots) values
+  ('00000000-0000-0000-0000-0000000000c2', public.central_today() + 21, '{"14": "free"}')
+on conflict (person_id, day) do update set slots = excluded.slots;
+insert into public.booking_proposals (id, source, source_id, client, day, start_time, place, kind, who, quote, confidence) values
+  ('00000000-0000-0000-0000-0000006500b2', 'Messages', 'whatsapp:rls65-grey', 'Rlssixtyfive Greyticket', public.central_today() + 20, '7 PM', 'Frisco', 'Photo', 'Rls Grey', 'can you do the 20th at 7', 'REQUEST')
+on conflict (id) do nothing;
+insert into public.agent_reports (id, agent_id, kind, title, src_key, data, state) values
+  ('00000000-0000-0000-0000-0000006500a4', (select id from public.sales_agents where name = 'Deal Desk'), 'task',
+   'Rlssixtyfive who shoots the crew one?', 'ref:rls65-crewq', jsonb_build_object('options', jsonb_build_array('Test Crew B', 'Skip'), 'shoot_id', '00000000-0000-0000-0000-0000006500c2'), 'open')
+on conflict (id) do nothing;
 -- The brain's questions (snapshot): one decision with options, one Needs Zuhayr item, one handoff from an agent Slate doesn't know.
 update public.brain_snapshot set data = jsonb_set(jsonb_set(data, '{decisions}', coalesce(data -> 'decisions', '[]'::jsonb)
     || '[{"key": "rls65-adm", "rank": 1, "text": "Rls65 raise the retainer?", "dollars": 500, "options": [{"label": "Yes", "hint": null}, {"label": "No", "hint": null}], "answer_in_chat": false}]'::jsonb),
@@ -6382,7 +6400,9 @@ begin
      or has_function_privilege('authenticated', 'public.remote_decisions_export()', 'execute')
      or has_function_privilege('authenticated', 'public.agent_feed_import_core(jsonb)', 'execute')
      or has_function_privilege('anon', 'public.remote_press(text, text, jsonb)', 'execute')
-     or has_function_privilege('anon', 'public.cockpit_panel()', 'execute') then
+     or has_function_privilege('anon', 'public.cockpit_panel()', 'execute')
+     or has_function_privilege('anon', 'public.schedule_extras(date, date)', 'execute')
+     or has_function_privilege('anon', 'public.booking_proposal_assign(uuid, uuid)', 'execute') then
     raise exception 'FAIL: the app (or anon) can run a server-only cockpit function'; end if;
   -- The router.
   if public.remote_route('Follow up with Justin about the deposit') ->> 'agent' <> 'Deal Desk'
@@ -6507,6 +6527,28 @@ begin
   -- Got it hides the banner (a wake already did; the call is safe again).
   perform public.remote_hot_seen('bp:00000000-0000-0000-0000-0000006500b1');
   if exists (select 1 from jsonb_array_elements(public.cockpit_panel() -> 'hot') x where x ->> 'key' = 'bp:00000000-0000-0000-0000-0000006500b1') then raise exception 'FAIL: Got it did not hide the banner'; end if;
+  -- Schedule: the grey ticket (with its clash), the Needs crew row (suggestion + the agent's question), assign / edit.
+  p := public.schedule_extras(public.central_today(), public.central_today() + 62);
+  if not exists (select 1 from jsonb_array_elements(p -> 'grey') x where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2'
+                   and x ->> 'clash' like 'Clash: % 6 PM' and x ->> 'app' = 'whatsapp' and x ->> 'quote' like 'can you do%')
+    then raise exception 'FAIL: grey ticket or its clash %', p -> 'grey'; end if;
+  if not exists (select 1 from jsonb_array_elements(p -> 'crew') x where x ->> 'shoot_id' = '00000000-0000-0000-0000-0000006500c2'
+                   and x ->> 'ticket_id' = '00000000-0000-0000-0000-0000006500d2'
+                   and x -> 'asks' -> 0 ->> 'id' = '00000000-0000-0000-0000-0000006500a4') then raise exception 'FAIL: needs crew row %', p -> 'crew'; end if;
+  if exists (select 1 from jsonb_array_elements(public.cockpit_panel() -> 'decisions') x where x ->> 'key' = 'rep:00000000-0000-0000-0000-0000006500a4')
+    then raise exception 'FAIL: a crew question is in the Remote decisions'; end if;
+  perform pg_temp.rls_expect($q$select public.schedule_extras(public.central_today(), public.central_today() + 90)$q$, 'BAD_RANGE');
+  perform public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', '00000000-0000-0000-0000-0000000000c2');
+  if (select x -> 'person' ->> 'name' from jsonb_array_elements(public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'grey') x
+       where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2') <> 'Test Crew B'
+     or (select x -> 'person' ->> 'color' from jsonb_array_elements(public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'grey') x
+       where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2') is null then raise exception 'FAIL: grey assign / color'; end if;
+  perform public.booking_proposal_edit('00000000-0000-0000-0000-0000006500b2', public.central_today() + 22, '5 PM', 'Plano', 'Video');
+  if (select place || kind from public.booking_proposals where id = '00000000-0000-0000-0000-0000006500b2') <> 'PlanoVideo' then raise exception 'FAIL: grey edit'; end if;
+  perform pg_temp.rls_expect($q$select public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', '00000000-0000-0000-0000-00000000dead')$q$, 'NO_PERSON');
+  perform public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', null);
+  if exists (select 1 from public.people where active and (color is null or color = '')) then raise exception 'FAIL: someone has no color'; end if;
+  if (select (public.cockpit_panel() ->> 'grey')::int) < 1 then raise exception 'FAIL: grey count'; end if;
   -- Owner reads the tables; can't change a press.
   if not exists (select 1 from public.remote_commands where id = rid) then raise exception 'FAIL: owner cannot read remote_commands'; end if;
   perform pg_temp.rls_expect(format($q$update public.remote_commands set status = 'done' where id = %L$q$, rid), 'permission denied');
@@ -6587,6 +6629,12 @@ select set_config('request.jwt.claims',
 do $$
 begin
   if public.cockpit_panel() is not null then raise exception 'FAIL: partner gets cockpit_panel (money)'; end if;
+  -- partner_money on: grey tickets, no crew rows; can't assign or edit.
+  if not exists (select 1 from jsonb_array_elements(public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'grey') x
+                   where x ->> 'id' = '00000000-0000-0000-0000-0000006500b2') then raise exception 'FAIL: partner (money on) misses grey tickets'; end if;
+  if public.schedule_extras(public.central_today(), public.central_today() + 62) -> 'crew' <> '[]'::jsonb then raise exception 'FAIL: partner gets Needs crew rows'; end if;
+  perform pg_temp.rls_expect($q$select public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', null)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.booking_proposal_edit('00000000-0000-0000-0000-0000006500b2', null, null, null, null)$q$, 'OWNER_ONLY');
   if exists (select 1 from public.remote_commands) or exists (select 1 from public.agent_status) or exists (select 1 from public.remote_runner)
      or exists (select 1 from public.remote_hot) then raise exception 'FAIL: partner reads cockpit tables'; end if;
   perform pg_temp.rls_expect($q$select public.remote_press('run', 'deal')$q$, 'OWNER_ONLY');
@@ -6597,10 +6645,18 @@ reset role;
 update public.settings set partner_money = false where id = 1;
 set local role authenticated;
 select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.schedule_extras(public.central_today(), public.central_today() + 7) is not null then raise exception 'FAIL: partner (money off) gets grey tickets'; end if;
+end $$;
+select set_config('request.jwt.claims',
   '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
 do $$
 begin
   if public.cockpit_panel() is not null then raise exception 'FAIL: crew gets cockpit_panel'; end if;
+  if public.schedule_extras(public.central_today(), public.central_today() + 7) is not null then raise exception 'FAIL: crew gets grey tickets'; end if;
+  perform pg_temp.rls_expect($q$select public.booking_proposal_assign('00000000-0000-0000-0000-0000006500b2', null)$q$, 'OWNER_ONLY');
   if exists (select 1 from public.remote_commands) or exists (select 1 from public.agent_status) or exists (select 1 from public.remote_hot)
     then raise exception 'FAIL: crew reads cockpit tables'; end if;
   perform pg_temp.rls_expect($q$select public.remote_press('action', 'owes')$q$, 'OWNER_ONLY');

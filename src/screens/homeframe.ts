@@ -32,7 +32,6 @@ import { logHours } from '../lib/data';
 import { confirmCall } from '../lib/shoots';
 import { megaAppHint, megaNote } from './megastep';
 import { askRows } from './onboardasks';
-import { proposalRows } from './proposals';
 import { feedRows } from './feedneeds';
 import '../styles/crewflow.css';
 import '../styles/megastep.css';
@@ -477,8 +476,13 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
   const rows = role === 'owner' ? [...ownerNeeds(d, ctx), ...feedRows(d.feed ?? [], ctx, later)] : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
   // Zuhayr: every onboarding step that needs him, as one group (0049).
   const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
-  const bk: NeedRow[] = role === 'owner' ? proposalRows(d.proposals ?? [], ctx, later, d.today, () => void fetchHome(ctx.me.id, ctx.me.role).then(() => ctx.refresh()))
-    .map((r, i) => ({ ...r, rank: i, wide: true })) : [];
+  // Grey tickets live on Schedule since 0065 (Zuhayr 12/13): Home keeps a count with a way there.
+  const nb = role === 'owner' ? (d.proposals ?? []).length : 0;
+  const bk: NeedRow[] = nb ? [{ rank: 0, wide: true, chip: ['From texts', 'wn'], title: `${nb} not confirmed on Schedule`,
+    detail: 'Confirm, edit, assign or dismiss them on their dates.',
+    actions: [h('button', { type: 'button', class: 'btn small primary', onclick: (() => {
+      void import('../lib/schedgrey').then((m) => { m.askGreyOnly(); ctx.go('schedule'); });
+    }) as EventListener }, 'Open Schedule')] }] : [];
   const needs = needsBlock(rows, ob, bk);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
   const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));

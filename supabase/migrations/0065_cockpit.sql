@@ -35,6 +35,19 @@
 --     $2,000+ quotes and monthly plans, the daily audits. Decisions (remote_decision): every open
 --     question with its options as buttons: agent tasks with data.options, the brain's decisions
 --     and Needs Zuhayr items and handoffs waiting on him (from brain_snapshot). Money goal $12K/month.
+--   * Schedule (Zuhayr 12/13): schedule_extras(from, to) for the owner's Schedule tab, one call:
+--       grey     every open booking proposal (Full Chat Scan → Booking Scanner, agent feed bookings,
+--                Booking intake, Leads, Deal Desk) on its date: "From texts · not confirmed", with a
+--                clash chip (a booked shoot within 2 hours, or nobody free at that hour). Confirm =
+--                the existing Finalize path; Edit = booking_proposal_edit(); Not a shoot = decide.
+--       crew     shoots with an open shoot part: up to 3 suggested people (free that day, nothing else
+--                booked) and agent crew questions for that shoot (data.shoot_id / topic crew). Tapping
+--                a name assigns through owner_assign (the app's Undo).
+--     Grey tickets can be assigned before they're confirmed (booking_proposals.person_id, owner only:
+--     booking_proposal_assign); the card takes that person's color and Finalize keeps them. Every
+--     active person gets a stable color (people.color, filled once from the Slate palette where empty;
+--     Zuhayr changes it on their team page).
+--     Partner: grey tickets only with settings.partner_money (they carry no amounts). Crew: null.
 --   * cockpit_panel(): the screen's one call. Today strip, hot leads, Approve inbox, money gauge,
 --     agents with the runner's status, actions, master state, the last 50 presses. null for anyone
 --     but Zuhayr. remote_route(text): which agent a COMMAND goes to.
@@ -559,6 +572,11 @@ grant execute on function public.remote_card(text) to service_role;
 
 -- ---------------------------------------------------------------- Decisions
 
+-- A crew question ("who shoots?"): data.topic 'crew' or a data.shoot_id. Those go to Schedule's
+-- Needs crew row, never the Remote's Decisions (Zuhayr 12/13).
+create or replace function public.remote_is_crew_q(d jsonb) returns boolean
+language sql immutable as $$ select coalesce(d ->> 'topic', '') = 'crew' or coalesce(d ->> 'shoot_id', '') <> '' $$;
+
 -- Every open question for Zuhayr, with its options (buttons):
 --   rep:<report id>    an agent task with data.options (["Juvsionz", "Hadi", "Skip"] or [{label}]);
 --                      the asking agent = the report's agent
@@ -580,6 +598,7 @@ language sql stable security definer set search_path = public as $$
            a.name as agent, x.link, x.at
       from agent_reports x join sales_agents a on a.id = x.agent_id
      where x.state = 'open' and x.kind = 'task' and jsonb_typeof(x.data -> 'options') = 'array' and not (x.data ? 'approve')
+       and not public.remote_is_crew_q(x.data)  -- crew questions go to Schedule (Zuhayr 12/13)
     union all
     select 'adm:' || (d ->> 'key'), 'brain', d ->> 'text',
            case when coalesce((d ->> 'dollars')::numeric, 0) > 0 then '$' || to_char((d ->> 'dollars')::numeric, 'FM999,990') || ' at stake' end,
@@ -868,6 +887,124 @@ $$;
 revoke execute on function public.agent_feed_import(jsonb) from public, anon, authenticated;
 grant execute on function public.agent_feed_import(jsonb) to service_role;
 
+-- ---------------------------------------------------------------- Schedule: grey tickets, Needs crew
+
+alter table public.booking_proposals add column if not exists person_id uuid references public.people (id) on delete set null;
+
+-- A stable color for everyone (the Slate person palette), only where none is set yet.
+update public.people p set color = (array['#FF6B5B', '#4FC3F7', '#7CE38B', '#FFB547', '#B46CFF', '#2EE6A6', '#FF8AD8', '#8AB4FF', '#F3D35B', '#5BD1C7'])
+    [1 + ((x.n - 1) % 10)]
+  from (select id, row_number() over (order by created_at, id) as n from public.people) x
+ where x.id = p.id and (p.color is null or trim(p.color) = '');
+
+-- New people get the next palette color too (trigger), so no one is ever colorless.
+create or replace function public.people_color_default() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if new.color is null or trim(new.color) = '' then
+    new.color := (array['#FF6B5B', '#4FC3F7', '#7CE38B', '#FFB547', '#B46CFF', '#2EE6A6', '#FF8AD8', '#8AB4FF', '#F3D35B', '#5BD1C7'])
+                 [1 + ((select count(*) from people)::int % 10)];
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function public.people_color_default() from public, anon, authenticated;
+drop trigger if exists people_color_default on public.people;
+create trigger people_color_default before insert on public.people for each row execute function public.people_color_default();
+
+-- Assign a grey ticket (still unconfirmed) to anyone, or unassign (person null). Owner only.
+create or replace function public.booking_proposal_assign(proposal uuid, person uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_owner() then raise exception 'OWNER_ONLY' using errcode = '42501'; end if;
+  if person is not null and not exists (select 1 from people x where x.id = person and x.active) then raise exception 'NO_PERSON' using errcode = 'P0001'; end if;
+  update booking_proposals p set person_id = person where p.id = proposal and p.status = 'open';
+  if not found then raise exception 'NOT_FOUND' using errcode = 'P0001'; end if;
+end;
+$$;
+revoke execute on function public.booking_proposal_assign(uuid, uuid) from public, anon;
+grant execute on function public.booking_proposal_assign(uuid, uuid) to authenticated;
+
+-- "6 PM" / "18:00" → 18, or null.
+create or replace function public.sched_hour(t text) returns int
+language sql immutable as $$ select nullif(split_part(public.ab_time(t), ':', 1), '')::int $$;
+
+create or replace function public.schedule_extras(from_day date, to_day date)
+returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  owner boolean := public.is_owner();
+  grey jsonb;
+  crew jsonb;
+begin
+  if not owner and not (public.is_partner() and coalesce((select s.partner_money from settings s where s.id = 1), false)) then return null; end if;
+  if from_day is null or to_day is null or to_day < from_day or to_day - from_day > 62 then raise exception 'BAD_RANGE' using errcode = 'P0001'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'source', p.source, 'client', p.client, 'who', p.who, 'day', p.day, 'start_time', p.start_time,
+           'place', p.place, 'kind', p.kind, 'quote', p.quote, 'confidence', p.confidence, 'created_at', p.created_at, 'lead_id', p.lead_notion_id,
+           'person_id', p.person_id, 'person', (select jsonb_build_object('name', x.name, 'color', x.color) from people x where x.id = p.person_id),
+           'app', case p.source when 'Messages' then coalesce(nullif(split_part(p.source_id, ':', 1), p.source_id), 'Texts') when 'Agent' then coalesce(p.who, 'Agent')
+                                else p.source end,
+           'clash', (select 'Clash: ' || sh.title || coalesce(' ' || sh.start_time, '') from shoots sh
+                      where sh.day = p.day and sh.status <> 'cancelled'
+                        and (public.sched_hour(p.start_time) is null or public.sched_hour(sh.start_time) is null
+                             or abs(public.sched_hour(sh.start_time) - public.sched_hour(p.start_time)) < 2)
+                      order by sh.start_time limit 1),
+           'no_crew', public.sched_hour(p.start_time) is not null
+                      and exists (select 1 from availability a join people pp on pp.id = a.person_id and pp.active and pp.role = 'crew' where a.day = p.day)
+                      and not exists (select 1 from availability a join people pp on pp.id = a.person_id and pp.active and pp.role = 'crew'
+                                       where a.day = p.day and a.slots ->> public.sched_hour(p.start_time)::text = 'free'))
+           order by p.day nulls first, p.start_time), '[]'::jsonb) into grey
+    from booking_proposals p
+   where p.status = 'open' and (p.day is null or p.day between greatest(from_day, public.central_today()) and to_day);
+  if owner then
+    select coalesce(jsonb_agg(jsonb_build_object('shoot_id', s.id, 'ticket_id', t.id, 'title', s.title, 'day', s.day, 'time', coalesce(s.call_time, s.start_time),
+             'suggest', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'color', x.color)) from (
+                 select p.id, p.name, p.color from people p join availability av on av.person_id = p.id and av.day = s.day
+                  where p.active and p.role = 'crew'
+                    and (case when public.sched_hour(s.start_time) is not null then av.slots ->> public.sched_hour(s.start_time)::text = 'free'
+                              else exists (select 1 from jsonb_each_text(av.slots) e(k, v) where e.v = 'free') end)
+                    and not exists (select 1 from tickets t2 join shoots s2 on s2.id = t2.shoot_id where t2.person_id = p.id and s2.day = s.day
+                                      and t2.status in ('grabbed', 'in_progress', 'done') and s2.status <> 'cancelled')
+                  order by (select count(*) from tickets t3 where t3.person_id = p.id and t3.part = 'shoot' and t3.status = 'done') desc, p.name
+                  limit 3) x), '[]'::jsonb),
+             'asks', coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'title', r.title, 'agent', a.name,
+                        'options', coalesce(r.data -> 'options', '[]'::jsonb)) order by r.at desc)
+                 from agent_reports r join sales_agents a on a.id = r.agent_id
+                where r.state = 'open' and r.kind = 'task' and r.data ->> 'shoot_id' = s.id::text), '[]'::jsonb))
+             order by s.day, public.shoot_start_at(s.day, s.start_time) nulls last), '[]'::jsonb) into crew
+      from shoots s
+      cross join lateral (select k.id from tickets k where k.shoot_id = s.id and k.part = 'shoot' and k.status = 'open' and k.person_id is null and not k.is_test
+                           order by k.created_at limit 1) t
+     where s.status = 'scheduled' and s.day between greatest(from_day, public.central_today()) and to_day;
+  end if;
+  return jsonb_build_object('grey', grey, 'crew', case when owner then crew else '[]'::jsonb end,
+    -- Crew questions from agents that name no shoot Slate knows (topic crew only): listed on their own.
+    'asks', case when owner then coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'title', r.title, 'agent', a.name, 'options', coalesce(r.data -> 'options', '[]'::jsonb)) order by r.at desc)
+                   from agent_reports r join sales_agents a on a.id = r.agent_id
+                  where r.state = 'open' and r.kind = 'task' and public.remote_is_crew_q(r.data)
+                    and not exists (select 1 from shoots s where s.id::text = r.data ->> 'shoot_id' and s.status = 'scheduled' and s.day >= public.central_today())), '[]'::jsonb)
+                else '[]'::jsonb end);
+end;
+$$;
+revoke execute on function public.schedule_extras(date, date) from public, anon;
+grant execute on function public.schedule_extras(date, date) to authenticated, service_role;
+
+-- Edit a grey ticket before confirming it: date, time, place, type. Owner only, open rows only.
+create or replace function public.booking_proposal_edit(proposal uuid, day date, start_time text, place text, kind text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_owner() then raise exception 'OWNER_ONLY' using errcode = '42501'; end if;
+  update booking_proposals p set day = booking_proposal_edit.day,
+         start_time = left(nullif(trim(coalesce(booking_proposal_edit.start_time, '')), ''), 20),
+         place = left(nullif(trim(coalesce(booking_proposal_edit.place, '')), ''), 300),
+         kind = left(nullif(trim(coalesce(booking_proposal_edit.kind, '')), ''), 60)
+   where p.id = proposal and p.status = 'open';
+  if not found then raise exception 'NOT_FOUND' using errcode = 'P0001'; end if;
+end;
+$$;
+revoke execute on function public.booking_proposal_edit(uuid, date, text, text, text) from public, anon;
+grant execute on function public.booking_proposal_edit(uuid, date, text, text, text) to authenticated;
+
 -- ---------------------------------------------------------------- cockpit_panel (the screen's one call)
 
 -- The money gauge's goal line (Zuhayr 12/13: $12K a month).
@@ -890,6 +1027,10 @@ begin
     'mac', jsonb_build_object('seen_at', run.seen_at, 'note', run.note,
              'state', case when run.seen_at is null then 'unknown' when run.mac = 'asleep' then 'offline' else 'online' end),
     'runner', (select count(*) from remote_commands c where c.status in ('picked', 'running')),
+    -- Full Chat Scan: proposals that came in since the last scan press ("N new on Schedule").
+    'scan_new', (select count(*) from booking_proposals p where p.status = 'open'
+                  and p.created_at >= (select max(c.created_at) from remote_commands c where c.kind = 'action' and c.target = 'scan')),
+    'grey', (select count(*) from booking_proposals p where p.status = 'open' and (p.day is null or p.day >= today)),
     'next', (select jsonb_build_object('id', s.id, 'title', s.title, 'day', s.day, 'time', coalesce(s.call_time, s.start_time),
                'start', s.start_time, 'place', s.place, 'client', c.name,
                'crew', (select string_agg(public.first_name(k.person_id), ', ' order by public.first_name(k.person_id))

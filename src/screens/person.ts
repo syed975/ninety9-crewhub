@@ -7,7 +7,7 @@
 // The database decides what loads (RLS, 0005/0009/0023): the owner gets everything; the partner
 // gets crew pages but not Zuhayr's, and pay status only with settings.partner_money on;
 // crew get the public card for anyone else, never phone, email or pay.
-import { h } from '../lib/dom';
+import { dot, h } from '../lib/dom';
 import { listTickets, myAvailability, myEdits, myHours, myNeeds, myProfile, today } from '../lib/data';
 import { payLines, rateOn, rates, updatePerson, type PayLine } from '../lib/admin';
 import { ROLES } from './setup';
@@ -66,6 +66,7 @@ export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElem
     h('div', { class: 'row-line' }, h('h2', {}, p.name), back),
     await cardView(ctx, card, profile?.phone ?? p.phone, false),
     me.role === 'owner' ? skillsEditor(ctx, p.id, p.name, card.skills) : null,
+    me.role === 'owner' ? colorEditor(ctx, p.id, p.name, card.color) : null,
     h('p', { class: 'muted' }, `Below: ${p.name}'s own tabs. Read only.`),
 
     h('div', { class: 'section' }, h('h3', {}, 'Info'),
@@ -190,4 +191,23 @@ function skillsEditor(ctx: Ctx, pid: string, name: string, current: string[]): H
   }) as EventListener }, 'Save skills');
   return h('div', { class: 'section', id: 'sec-skills' }, h('h3', {}, 'Skills'),
     h('div', { class: 'chips mt8' }, ...ROLES.map(chip)), msg, h('div', { class: 'mt8' }, save));
+}
+
+// Each person's color (people.color, 0065): their tickets on Schedule (grey ones once assigned) and
+// their dots use it. Zuhayr picks from the Slate person palette.
+const PALETTE = ['#FF6B5B', '#4FC3F7', '#7CE38B', '#FFB547', '#B46CFF', '#2EE6A6', '#FF8AD8', '#8AB4FF', '#F3D35B', '#5BD1C7'];
+function colorEditor(ctx: Ctx, pid: string, name: string, current: string | null): HTMLElement {
+  const sw = (c: string) => {
+    const on = (current ?? '').toLowerCase() === c.toLowerCase();
+    const b = h('button', { type: 'button', class: 'chip tap color-sw' + (on ? ' on' : ''), 'aria-pressed': String(on), 'aria-label': `Color ${c}` }, dot(c)) as HTMLButtonElement;
+    b.onclick = async () => {
+      b.disabled = true;
+      const err = await updatePerson(pid, { color: c });
+      if (err) { b.disabled = false; ctx.refresh(err); return; }
+      ctx.refresh(`${name.split(' ')[0]}'s color saved.`);
+    };
+    return b;
+  };
+  return h('div', { class: 'section', id: 'sec-color' }, h('h3', {}, 'Color'),
+    h('p', { class: 'meta muted' }, 'Their tickets and dots on Schedule use it.'), h('div', { class: 'chips mt8' }, ...PALETTE.map(sw)));
 }

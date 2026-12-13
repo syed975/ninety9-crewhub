@@ -47,3 +47,8 @@ verify_jwt = false
 # remote is started by remote_run() (0052, Zuhayr's remote control) through pg_net with x-cron-secret.
 [functions.remote]
 verify_jwt = false
+
+# remote-fire is started by the remote_commands insert trigger and remote_sync_kick() (0065, the
+# cockpit) through pg_net with x-cron-secret.
+[functions.remote-fire]
+verify_jwt = false

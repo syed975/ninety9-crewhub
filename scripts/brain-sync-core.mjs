@@ -35,6 +35,10 @@
 //        yesterday's Logs/ → one status row per role through agent_feed_import().
 //   7. F43 (0059), prod only: .tools/state/agent-queues.json (brain-queues.mjs): per agent its
 //      queued Slate commands, due follow-ups and pipeline cards where it has the next move.
+//   8. F52 (0065), prod only: .tools/state/crewhub-decisions.json, Zuhayr's answers from Remote →
+//      Decisions (remote_decisions_export). And cockpit presses reach agents as 'remote' handoffs (from: Zuhayr (via Remote),
+//      with remote_id). The Remote runner's answers (Inbox/Slate/remote-*.json) come in through
+//      step 5: agent_feed_import() routes them to remote_commands.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -71,7 +75,7 @@ async function readJson(path) { try { return JSON.parse(await readFile(path, 'ut
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The only handoff paths a command may have (also checked by the workflow before commit). */
-export const COMMAND_PATH = /^Handoffs\/\d{4}-\d{2}-\d{2} Slate (command|outreach|finalize) [^/]+\)\.md$/;
+export const COMMAND_PATH = /^Handoffs\/\d{4}-\d{2}-\d{2} Slate (command|outreach|finalize|remote) [^/]+\)\.md$/;
 const fileSafe = (s, n) => String(s ?? '').replace(/[^A-Za-z0-9 ,.'&-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n).trim();
 
 /** The note an agent receives for one agent_commands row. */
@@ -81,18 +85,22 @@ export function commandNote(c, stamp) {
   const lead = c.lead ? (c.lead_url && /^https:\/\//.test(c.lead_url) ? `[${oneLine(c.lead)}](${c.lead_url})` : oneLine(c.lead)) : null;
   const title = c.kind === 'outreach' ? `Outreach push now (Zuhayr)`
     : c.kind === 'finalize' ? `Finalized in Slate: ${oneLine(c.lead || 'deal')}`
+    : c.kind === 'remote' ? `Zuhayr (Remote): ${oneLine(c.body).slice(0, 80)}`
     : `Zuhayr: ${oneLine(c.body).slice(0, 80)}`;
+  // 0065: a cockpit press. The agent puts this id in its status report (data.command_id) so the
+  // button on Zuhayr's phone shows its steps and result.
+  const remote = c.kind === 'remote' && UUID.test(String(c.remote_id ?? '')) ? c.remote_id : null;
   return `---
 to: ${agent}
-from: Zuhayr (via Slate)
+from: Zuhayr (via ${c.kind === 'remote' ? 'Remote' : 'Slate'})
 status: open
 date: ${day}
 due: ${day}
 type: slate-${c.kind}
 urgent: ${c.urgent ? 'yes' : 'no'}
 slate_id: ${c.id}
----
-**To:** [[Roles/${agent}]] · **From:** Zuhayr (Slate → Sales desk)
+${remote ? `remote_id: ${remote}\n` : ''}---
+**To:** [[Roles/${agent}]] · **From:** Zuhayr (${c.kind === 'remote' ? 'Slate → Remote' : 'Slate → Sales desk'})
 
 # ${title}
 
@@ -100,7 +108,7 @@ ${String(c.body).trim()}
 
 ${[lead ? `- **Lead:** ${lead}` : null, `- **Sent:** ${stamp} Central`, c.urgent ? '- **Urgent:** yes. Do this first on your next run.' : null].filter(Boolean).join('\n')}
 
-When it's done, set \`status: done\` here. Slate shows it as done after the next sync.
+${remote ? `When you report to Slate (Inbox/Slate/, Systems/Agent feed.md), put \`"data": {"command_id": "${remote}", "status": "done", "result": "one line"}\` in your status report so the button on Zuhayr's phone turns green.\n\n` : ''}When it's done, set \`status: done\` here. Slate shows it as done after the next sync.
 `;
 }
 
@@ -132,6 +140,7 @@ export async function syncOnce(o) {
   let ccTables = false;
   let f38 = null; // 0056: { fuOn, logOn, followups } from prod, null before 0056
   let queues = null; // 0059: agent_queues_export() from prod, null before 0059
+  let decided = null; // 0065: remote_decisions_export() from prod, null before 0065
 
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
@@ -160,6 +169,7 @@ export async function syncOnce(o) {
     if (hasCmd?.ok) {
       const [r] = await query(writeBackFrom, `select coalesce(json_agg(json_build_object('id', c.id, 'agent', a.name, 'kind', c.kind,
           'body', c.body, 'urgent', c.urgent, 'status', c.status, 'path', c.handoff_path, 'created_at', ${iso('c.created_at')},
+          'remote_id', to_jsonb(c) ->> 'remote_id',
           'lead', l.business, 'lead_url', l.url) order by c.created_at), '[]') as cmds
         from public.agent_commands c join public.sales_agents a on a.id = c.agent_id
         left join public.leads_mirror l on l.notion_id = c.lead_notion_id
@@ -181,9 +191,15 @@ export async function syncOnce(o) {
       const [r] = await query(writeBackFrom, `select public.agent_queues_export() as q`);
       queues = r?.q ?? {};
     }
+    // 0065: Zuhayr's answers to Remote → Decisions.
+    const [hasD] = await query(writeBackFrom, `select to_regproc('public.remote_decisions_export') is not null as ok`);
+    if (hasD?.ok) {
+      const [r] = await query(writeBackFrom, `select public.remote_decisions_export() as d`);
+      decided = Array.isArray(r?.d) ? r.d : [];
+    }
   }
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]), f38, queues })).digest('hex');
+    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -304,6 +320,14 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
     }
     // F43 (0059): one queue file every agent reads at the start of its run.
     if (queues) await writeIfChanged('.tools/state/agent-queues.json', queuesFile(queues));
+    // F52 (0065): Zuhayr's answers from Remote → Decisions (last 30 days). The Remote runner also
+    // hands each one to the chat that asked; this file is the record any chat can read.
+    if (decided) await writeIfChanged('.tools/state/crewhub-decisions.json', {
+      as_of: now.toISOString(),
+      source: 'CrewHub prod',
+      note: 'Written by Slate (scripts/brain-sync.mjs) from Remote → Decisions, live app only. key: rep:<agent report id> (an agent task with options), adm:<dash_inputs decision id>, brain:<snapshot task key> (Needs Zuhayr item or handoff). choice = what Zuhayr tapped.',
+      decisions: decided.slice(-200).map((d) => ({ id: d.id, key: oneLine(d.key), question: oneLine(d.question), choice: oneLine(d.choice), agent: oneLine(d.agent), status: d.status, at: d.at })),
+    });
 
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),

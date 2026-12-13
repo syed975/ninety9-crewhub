@@ -43,5 +43,5 @@ export function remoteSummary(d: HomeData, ctx: Ctx, needs: number): HTMLElement
       cell('rs-needs', needs ? 'wn' : null, String(needs), 'Needs you', `${needs} need you. Jump to Needs you.`,
         () => document.getElementById('sec-needsyou')?.scrollIntoView({ block: 'start' })),
       h('button', { type: 'button', class: 'rc-cell rs-open', id: 'rs-open', onclick: go() as EventListener },
-        h('span', { class: 'rc-big' }, h('b', {}, 'Open Remote')), h('span', { class: 'rc-small' }, 'Sync, Autopilot, agents'))));
+        h('span', { class: 'rc-big' }, h('b', {}, 'Open Remote')), h('span', { class: 'rc-small' }, 'Approvals, money, agents'))));
 }

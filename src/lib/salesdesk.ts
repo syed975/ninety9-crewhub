@@ -11,7 +11,7 @@ export interface SdLead {
   source: string | null; follow_up: string | null; url: string | null; deal_stage: string | null; owner_chat: string | null;
   next_move: string | null; move_due: string | null; deal_date: string | null; agent_id: string | null; warming: boolean; finalize: boolean;
 }
-export type CmdKind = 'command' | 'outreach' | 'finalize';
+export type CmdKind = 'command' | 'outreach' | 'finalize' | 'remote';
 export interface SdCommand {
   id: string; agent: string; agent_id: string; kind: CmdKind; body: string; lead: string | null; lead_id: string | null; urgent: boolean;
   status: 'queued' | 'exported' | 'done'; created_at: string; exported_at: string | null; done_at: string | null; path: string | null;

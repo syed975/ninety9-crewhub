@@ -291,7 +291,7 @@ function logTab(env: Env): HTMLElement {
   const rows = env.d.commands;
   if (!rows.length) return h('p', { class: 'empty' }, 'No commands sent yet.');
   return h('ul', { class: 'sd-rows sd-log-list' }, ...rows.map((c) => h('li', { class: 'sd-lead' },
-    h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, c.agent), h('span', { class: 'chip' }, c.kind === 'command' ? 'Command' : c.kind === 'outreach' ? 'Outreach' : 'Finalize'),
+    h('div', { class: 'sd-top' }, h('b', { class: 'sd-nm' }, c.agent), h('span', { class: 'chip' }, c.kind === 'command' ? 'Command' : c.kind === 'outreach' ? 'Outreach' : c.kind === 'remote' ? 'Remote' : 'Finalize'),
       c.urgent ? h('span', { class: 'chip dg' }, 'Urgent') : null, h('span', { class: 'chip ' + CMD_STATUS[c.status][1] }, CMD_STATUS[c.status][0])),
     h('p', { class: 'sd-body' }, c.body),
     h('p', { class: 'meta muted' }, [ago(c.created_at), c.lead, c.done_at ? 'done ' + ago(c.done_at).toLowerCase() : c.exported_at ? 'in the brain ' + ago(c.exported_at).toLowerCase() : null].filter(Boolean).join(' · ')))));

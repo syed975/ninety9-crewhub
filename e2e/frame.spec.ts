@@ -12,6 +12,10 @@ const frame = (page: Page) => page.evaluate(async () => {
 });
 
 test('crew smart button shows Check in within 15 minutes of call', async ({ as }) => {
+  // The shoot is today with call in 10 minutes and end in 3 hours (Central): that needs the
+  // same Central day, so skip from 9 PM (a run at 11:59 PM put the call at 12:09 AM "today").
+  const [hh] = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' }).format(new Date()).split(':').map(Number);
+  test.skip(hh >= 21, 'needs call + 3 hours inside the same Central day');
   const s = await resetTodayShoot();
   // Call in 10 minutes (Central), start 30 minutes after that.
   await sql(`update public.shoots set

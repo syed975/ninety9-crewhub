@@ -34,7 +34,9 @@ jobs:
     steps:
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned (F50): "latest" asks the GitHub API each run and can hit its rate limit. 3.6.0 is what
+          # staging ran on 2026-12-12. Bump by hand.
+          version: 3.6.0
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
 

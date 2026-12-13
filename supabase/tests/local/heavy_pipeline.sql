@@ -22,5 +22,17 @@ begin
     select ag, 'lead', 'Perf found ' || k, 'perf-lead-report-' || k || '-' || gen_random_uuid(), jsonb_build_object('niche', 'Dental'),
            now() - make_interval(hours => k % 200)
       from generate_series(1, 300) k;
+  -- F50: a year of Remote taps (remote_runs) and agent reports from every agent, so remote_panel's
+  -- log, agent_runs and per-agent last report show their cost locally.
+  insert into public.remote_runs (action, status, result, detail, started_at, done_at)
+    select (array['sync', 'leads', 'brain', 'autopilot', 'agent', 'tell', 'all'])[1 + k % 7], 'ok', 'Perf run ' || k,
+           case when k % 7 in (4, 5) then jsonb_build_object('agent_id', a.id, 'agent', a.name) end,
+           now() - make_interval(mins => k * 25), now() - make_interval(mins => k * 25)
+      from generate_series(1, 20000) k
+      join (select id, name, row_number() over (order by id) - 1 as n, count(*) over () as c from public.sales_agents) a on a.n = k % a.c;
+  insert into public.agent_reports (agent_id, kind, title, src_key, at)
+    select a.id, 'note', 'Perf note ' || k, 'perf-note-' || k || '-' || gen_random_uuid(), now() - make_interval(mins => k * 30)
+      from generate_series(1, 20000) k
+      join (select id, row_number() over (order by id) - 1 as n, count(*) over () as c from public.sales_agents) a on a.n = k % a.c;
 end $$;
 analyze;

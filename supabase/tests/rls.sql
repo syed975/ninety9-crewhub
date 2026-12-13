@@ -6169,6 +6169,8 @@ reset role;
 -- partner_money) and crew get none of these keys. home_dashboard_cards() is wrapper-only.
 -- nav_badges(): inbox for anyone signed in, crewhub for the owner only.
 reset role;
+-- 0064: stuck now comes from pipeline_stuck_cache; clear what earlier sections cached so it matches.
+delete from public.pipeline_stuck_cache;
 insert into public.crew_tasks (id, title, person_id, due, status) values
   ('00000000-0000-0000-0000-0000000f4901', 'RLS f49 task', '00000000-0000-0000-0000-0000000000c1', public.central_today() - 1, 'open')
 on conflict (id) do nothing;
@@ -6227,6 +6229,103 @@ do $$
 begin
   perform pg_temp.rls_expect($q$select public.nav_badges()$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.home_dashboard_cards()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- 64. Remote panel diet (0064, F50): pipeline_stuck_cache is owner-read only, written by the server.
+-- pipeline_stuck_cached(): a fresh row is returned as is (remote_panel and owner Home read it); a row
+-- over 5 minutes old is worked out again and stored; no row is worked out and stored. The cron
+-- refresh (pipeline_stuck_refresh, server only) stores pl_stuck. Partner (money on too) and crew:
+-- no rows, null from the function, no writes. Anon: denied.
+reset role;
+delete from public.pipeline_stuck_cache;
+do $$
+begin
+  if not exists (select 1 from cron.job where jobname = 'crewhub-pipeline-stuck' and command like '%pipeline_stuck_refresh%')
+    then raise exception 'FAIL: no crewhub-pipeline-stuck cron job'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb;
+begin
+  -- No row: worked out and stored.
+  j := public.pipeline_stuck_cached();
+  if j is distinct from public.pipeline_stuck() then raise exception 'FAIL: pipeline_stuck_cached <> pipeline_stuck() with no cache'; end if;
+  if not exists (select 1 from public.pipeline_stuck_cache where id = 1 and payload = j and at > clock_timestamp() - interval '1 minute')
+    then raise exception 'FAIL: pipeline_stuck_cached stored nothing (or owner cannot read the cache)'; end if;
+  perform pg_temp.rls_expect($q$update public.pipeline_stuck_cache set payload = '{}'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$insert into public.pipeline_stuck_cache (id, payload) values (1, '{}') on conflict do nothing$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pipeline_stuck_refresh()$q$, 'permission denied');
+end $$;
+reset role;
+-- Fresh row: returned as is, by the function, remote_panel and owner Home.
+update public.pipeline_stuck_cache set payload = '{"count": -64, "top": []}', at = clock_timestamp() - interval '4 minutes' where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.pipeline_stuck_cached() ->> 'count' <> '-64' then raise exception 'FAIL: pipeline_stuck_cached ignored a fresh cache'; end if;
+  if public.remote_panel() -> 'stuck' ->> 'count' <> '-64' then raise exception 'FAIL: remote_panel does not read the stuck cache'; end if;
+  if public.home_dashboard() -> 'stuck' ->> 'count' <> '-64' then raise exception 'FAIL: owner home_dashboard does not read the stuck cache'; end if;
+end $$;
+reset role;
+-- Stale row: worked out again and stored.
+update public.pipeline_stuck_cache set at = clock_timestamp() - interval '6 minutes' where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb;
+begin
+  j := public.pipeline_stuck_cached();
+  if j ->> 'count' = '-64' or j is distinct from public.pipeline_stuck() then raise exception 'FAIL: pipeline_stuck_cached returned a stale cache'; end if;
+  if not exists (select 1 from public.pipeline_stuck_cache where id = 1 and payload = j and at > clock_timestamp() - interval '1 minute')
+    then raise exception 'FAIL: stale cache not stored again'; end if;
+end $$;
+reset role;
+-- Server refresh (the cron job's call).
+update public.pipeline_stuck_cache set payload = '{"count": -64, "top": []}' where id = 1;
+set local role service_role;
+do $$
+declare j jsonb := public.pipeline_stuck_refresh();
+begin
+  if j is distinct from public.pl_stuck(null, true) then raise exception 'FAIL: pipeline_stuck_refresh payload <> pl_stuck'; end if;
+  if (select payload ->> 'count' from public.pipeline_stuck_cache where id = 1) = '-64' then raise exception 'FAIL: pipeline_stuck_refresh stored nothing'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.pipeline_stuck_cache) then raise exception 'FAIL: partner (partner_money on) reads pipeline_stuck_cache'; end if;
+  if public.pipeline_stuck_cached() is not null then raise exception 'FAIL: partner gets pipeline_stuck_cached'; end if;
+  perform pg_temp.rls_expect($q$update public.pipeline_stuck_cache set payload = '{}'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pipeline_stuck_refresh()$q$, 'permission denied');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if exists (select 1 from public.pipeline_stuck_cache) then raise exception 'FAIL: crew reads pipeline_stuck_cache'; end if;
+  if public.pipeline_stuck_cached() is not null then raise exception 'FAIL: crew gets pipeline_stuck_cached'; end if;
+  perform pg_temp.rls_expect($q$delete from public.pipeline_stuck_cache$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pipeline_stuck_refresh()$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select count(*) from public.pipeline_stuck_cache$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.pipeline_stuck_cached()$q$, 'permission denied');
 end $$;
 reset role;
 

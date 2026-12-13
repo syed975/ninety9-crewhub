@@ -50,8 +50,10 @@ jobs:
 
       # Every function folder (notify-send, claim-alerts, ...) to staging on every run: free, and
       # staging then always runs exactly what `next` holds, whichever PR changed it.
+      # Pinned: 'latest' asks the GitHub API for the newest release and can fail on its rate
+      # limit (12/12 run 49043430634). Bump by hand when a new CLI is needed.
       - uses: supabase/setup-cli@v1
-        with: { version: latest }
+        with: { version: 3.6.0 }
       - name: Deploy Edge Functions (staging only)
         run: for f in supabase/functions/*/; do case "$(basename "$f")" in _*) continue;; esac; supabase functions deploy "$(basename "$f")" --project-ref "$STAGING_REF" --use-api --yes; done
 

@@ -1,14 +1,16 @@
 // Remote, the cockpit (0065, F52). Zuhayr's phone-first mission control, top to bottom:
+//   Close it      hot leads (a client said yes / agreed), above everything while one is open: wake
+//                 the owner chat (once per deal per hour)
 //   01 Today      next shoot: time, client, address, crew, NAVIGATE
-//   02 Close it   hot leads (a client said yes / agreed): wake the owner chat (once per deal per hour)
+//   02 Agents     Run now per agent; long-press (or ⋯) for Pause / Resume / last result
 //   03 Approve    every client text an agent drafted, $2,000+ quotes and monthly plans, the audits
 //   04 Money      booked and collected this month against the $12K goal, who owes us
 //   05 Master     PAUSE ALL (everything) / PAUSE OUTREACH (flip cover + confirm), REFRESH
-//   06 Agents     Run now per agent; long-press (or ⋯) for Pause / Resume / last result
-//   07 Actions    Full Chat Scan … Usage Check (* reaches clients or crew: confirm first)
-//   08 Command    one line to the right agent (the server's router picks, Zuhayr can change it)
-//   09 Log        the last 50 presses with live state;  System  the old sync buttons, folded
-//   10 Decisions  every open question, its options as buttons (the asking agent gets the answer)
+//   06 Actions    Full Chat Scan … Usage Check (* reaches clients or crew: confirm first)
+//   07 Command    one line to the right agent (the server's router picks, Zuhayr can change it)
+//   08 Log        the last 50 presses with live state;  System  the old sync buttons, folded
+//   09 Decisions  every open question, its options as buttons (the asking agent gets the answer)
+// Order per Zuhayr 12/13 5:32 PM. Colors follow his Slate theme's accent; LEDs keep status colors.
 // Every button is a 64 px pad with an LED: grey idle, blue ready, amber pulsing in progress,
 // green done, red failed. A press only writes a remote_commands row; the server fires the Remote
 // runner and the agents. Live state comes from Realtime, plus a 10 s re-read only while a press is
@@ -391,7 +393,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   }
 
   function agents(): HTMLElement {
-    return panel('06', 'AGENTS', 'ck-agents', h('span', { class: 'ck-tag' }, 'hold for more'),
+    return panel('02', 'AGENTS', 'ck-agents', h('span', { class: 'ck-tag' }, 'hold for more'),
       h('div', { class: 'ck-grid2' }, ...st!.agents.map((a) => {
         const id = 'ck-a-' + a.key;
         const s = agentSub(a);
@@ -438,7 +440,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   // ------------------------------------------------------------ 07 actions
 
   function actions(): HTMLElement {
-    return panel('07', 'ACTIONS', 'ck-actions', h('span', { class: 'ck-tag' }, '* asks first'),
+    return panel('06', 'ACTIONS', 'ck-actions', h('span', { class: 'ck-tag' }, '* asks first'),
       h('div', { class: 'ck-grid2' }, ...st!.actions.map((x) => {
         const id = 'ck-x-' + x.key;
         const p = latest('action', x.key);
@@ -508,7 +510,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     };
     send.onclick = () => void doSend();
     box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); void doSend(); } });
-    return panel('08', 'COMMAND', 'ck-command', null,
+    return panel('07', 'COMMAND', 'ck-command', null,
       h('label', { for: 'ck-cmd', class: 'sr-only' }, 'Command'),
       h('div', { class: 'ck-cmdrow' }, box, send),
       h('div', { class: 'ck-cmdto' }, line, sel),
@@ -521,7 +523,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   const LED_OF: Record<Press['status'], Led> = { queued: 'run', picked: 'run', running: 'run', done: 'done', failed: 'fail' };
   function activity(): HTMLElement {
     const rows = logAll ? log() : log().slice(0, 8);
-    return panel('09', 'LOG', 'ck-log', h('span', { class: 'ck-tag' }, `${log().length} of 50`),
+    return panel('08', 'LOG', 'ck-log', h('span', { class: 'ck-tag' }, `${log().length} of 50`),
       rows.length ? h('ul', { class: 'ck-log' }, ...rows.map((p) => h('li', { class: 'ck-l ' + p.status },
         ledEl(LED_OF[p.status]),
         h('div', { class: 'ck-l-m' },
@@ -538,7 +540,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
 
   function decisions(): HTMLElement {
     const list = st!.decisions;
-    return panel('10', 'DECISIONS', 'ck-decisions', list.length ? h('span', { class: 'ck-tag warn' }, `${list.length} open`) : null,
+    return panel('09', 'DECISIONS', 'ck-decisions', list.length ? h('span', { class: 'ck-tag warn' }, `${list.length} open`) : null,
       list.length ? h('div', { class: 'ck-cards' }, ...list.map(decision)) : h('p', { class: 'empty' }, 'No open questions.'));
   }
 
@@ -607,7 +609,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     if (!loaded) body = [h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel tall' })];
     else if (!st) body = [h('div', { class: 'ck-panel' }, h('p', { class: 'empty' }, "Remote didn't load."),
       h('button', { type: 'button', class: 'btn', onclick: (() => { loaded = false; draw(); void load(); }) as EventListener }, 'Try again'))];
-    else body = [today(), hot(), approve(), gauge(), master(), agents(), actions(), command(), activity(), decisions()];
+    else body = [hot(), today(), agents(), approve(), gauge(), master(), actions(), command(), activity(), decisions()];
     host.replaceChildren(h('div', { class: 'ck', id: 'sec-remote', 'aria-busy': loaded ? 'false' : 'true' }, head(), h('div', { class: 'ck-body' }, ...body), resultCard()));
     if (typing) { const b = host.querySelector<HTMLInputElement>('#ck-cmd'); b?.focus(); if (b && pos != null) b.setSelectionRange(pos, pos); }
   }

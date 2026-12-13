@@ -141,7 +141,8 @@ test('F36/F47: owner gets the Remote screen (status strip, Sync everything, grou
   const remote = owner.getByRole('region', { name: 'Remote control' });
   await expect(remote).toBeVisible();
   for (const g of ['Data', 'Crew', 'Sales', 'Agents', 'Autopilot']) {
-    await expect(remote.locator('details.rc-group > summary').filter({ hasText: new RegExp(`^${g}$`) }), `group ${g}`).toHaveCount(1);
+    // Match the label span only: the summary also holds a chip ('1 failed', 'Running', '3 on') that depends on staging state.
+    await expect(remote.locator('details.rc-group > summary > .klbl').filter({ hasText: new RegExp(`^${g}$`) }), `group ${g}`).toHaveCount(1);
   }
   await expect(remote.locator('#rc-data')).toHaveAttribute('open', ''); // Data starts open
   await expect(remote.locator('#rc-data #rc-row-health').getByRole('button', { name: 'Health check', exact: true })).toBeVisible();

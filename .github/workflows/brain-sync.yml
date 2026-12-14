@@ -42,10 +42,12 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'Which database: staging, prod or both'
+        # F60: the default is the repository variable (BRAIN_SYNC_TARGET, "both"). It used to be
+        # "staging", so a plain "Run workflow" only refreshed staging and prod's Office/Decisions went stale.
+        description: 'Which database: repo variable (default), staging, prod or both'
         type: choice
-        options: [staging, prod, both]
-        default: staging
+        options: [repo, staging, prod, both]
+        default: repo
 concurrency: brain-sync
 jobs:
   sync:
@@ -85,7 +87,7 @@ jobs:
         if: steps.gate.outputs.run == 'yes'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          TARGET: ${{ inputs.target || vars.BRAIN_SYNC_TARGET || 'staging' }}
+          TARGET: ${{ (inputs.target != '' && inputs.target != 'repo') && inputs.target || vars.BRAIN_SYNC_TARGET || 'staging' }}
         run: |
           set -euo pipefail
           node --version

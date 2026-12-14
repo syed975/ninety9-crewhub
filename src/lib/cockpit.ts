@@ -29,13 +29,15 @@ export interface Cockpit {
   now: string; runner: number; scan_new: number; grey: number;
   mac: { seen_at: string | null; note: string | null; state: 'online' | 'offline' | 'unknown' | 'none' };
   next: Shoot | null; hot: Hot[]; approve: Card[]; decisions: Decision[];
-  money: { goal: number; month: string; booked: number; collected: number; owes: Owe[] };
+  // booked = retainers + confirmed one-offs this month (0071 money_booked, same as Stats)
+  money: { goal: number; month: string; booked: number; booked_retainers?: number; booked_one_offs?: number; collected: number; owes: Owe[] };
   agents: AgentCard[]; actions: { key: string; label: string; risky: boolean; agents: string[] }[]; log: Press[];
 }
 
-/** Everything the screen draws. null = didn't load (or not Zuhayr). */
+/** Everything the screen draws. null = didn't load (or not Zuhayr).
+ *  cockpit_view (0071) = cockpit_panel with Booked from money_booked() and the Today strip rolling on at a shoot's end. */
 export async function cockpitPanel(): Promise<Cockpit | null> {
-  const { data, error } = await supabase.rpc('cockpit_panel');
+  const { data, error } = await supabase.rpc('cockpit_view');
   return error || !data || typeof data !== 'object' || !('log' in data) ? null : (data as Cockpit);
 }
 

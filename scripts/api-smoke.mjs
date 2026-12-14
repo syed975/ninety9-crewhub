@@ -94,6 +94,7 @@ const READ_ONLY_RPCS = {
   remote_panel: {},
   // 0065 cockpit: stable; owner only, null without a signed-in person
   cockpit_panel: {},
+  cockpit_view: {}, // 0071: cockpit_panel + money_booked + Today strip; null without the owner
   leads_fresh: {},
   // 0057 pipeline: owner / partner only; null without a signed-in person
   pipeline_board: { filter: '{}' },

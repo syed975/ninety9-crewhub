@@ -6569,8 +6569,10 @@ begin
   perform pg_temp.rls_expect(format($q$update public.remote_commands set status = 'done' where id = %L$q$, rid), 'permission denied');
   perform pg_temp.rls_expect($q$insert into public.agent_status (agent_id, state) select id, 'idle' from public.sales_agents limit 1$q$, 'permission denied');
   -- A plain insert works for the owner and is filled in by the server (status forced to queued).
-  insert into public.remote_commands (kind, target, payload, status, result) values ('refresh', 'all', '{}', 'done', 'fake');
-  if not exists (select 1 from public.remote_commands where kind = 'refresh' and status = 'queued' and result is null) then raise exception 'FAIL: direct insert not normalized'; end if;
+  -- (0070: Refresh is answered at once, so this uses a helper press.)
+  insert into public.remote_commands (kind, target, payload, status, result, link) values ('resume', 'research', '{}', 'done', 'fake', 'https://evil.test/x');
+  if not exists (select 1 from public.remote_commands where kind = 'resume' and target = 'research' and status = 'queued' and result is null and link is null)
+    then raise exception 'FAIL: direct insert not normalized'; end if;
 end $$;
 reset role;
 
@@ -6619,6 +6621,11 @@ begin
   -- remote-fire's answer: picked with the run link, or failed with why. Only a queued press.
   perform public.remote_fired(rid2, true, 'https://claude.ai/code/session_x');
   select c.id into rid2 from public.remote_commands c where c.kind = 'command' and c.target = 'LinkedIn' order by c.created_at desc limit 1;
+  -- 0070: a helper press stays queued (never "Runner started"); only a drop goes to the runner.
+  perform public.remote_fired(rid2, true, 'https://claude.ai/code/session_rls65');
+  if (select status from public.remote_commands where id = rid2) <> 'queued' or (select session_url from public.remote_commands where id = rid2) is not null
+     or (select steps ->> 0 from public.remote_commands where id = rid2) not like 'Queued · helper runs at %' then raise exception 'FAIL: remote_fired picked a helper press'; end if;
+  insert into public.remote_commands (kind, target, payload) values ('drop', 'runner', '{"text": "rls65 drop"}') returning id into rid2;
   perform public.remote_fired(rid2, true, 'https://claude.ai/code/session_rls65');
   if (select status || '|' || session_url from public.remote_commands where id = rid2) <> 'picked|https://claude.ai/code/session_rls65'
      or (select steps ->> 0 from public.remote_commands where id = rid2) <> 'Runner started' then raise exception 'FAIL: remote_fired ok'; end if;
@@ -6634,7 +6641,7 @@ begin
   if not exists (select 1 from jsonb_array_elements(public.remote_decisions_export()) e where e ->> 'key' = 'rep:00000000-0000-0000-0000-0000006500a3' and e ->> 'choice' = 'Hadi')
     then raise exception 'FAIL: decisions export'; end if;
   -- Expire: a 7-hour-old press fails.
-  update public.remote_commands set created_at = now() - interval '7 hours' where kind = 'pause' and target = 'all' and status = 'queued';
+  update public.remote_commands set created_at = now() - interval '7 hours', helper_at = now() - interval '2 hours' where kind = 'pause' and target = 'all' and status = 'queued';
   perform public.remote_commands_expire();
   if (select status from public.remote_commands where kind = 'pause' and target = 'all' order by created_at desc limit 1) <> 'failed' then raise exception 'FAIL: old press not expired'; end if;
 end $$;
@@ -6701,8 +6708,9 @@ declare r uuid := '00000000-0000-0000-0000-0000000066a1';
 begin
   insert into public.remote_commands (id, kind, target, status) values (r, 'run', 'Deal Desk', 'queued') on conflict (id) do nothing;
   perform public.remote_fired(r, true, null, null);
-  if (select status from public.remote_commands where id = r) <> 'picked'
-     or (select steps ->> (jsonb_array_length(steps) - 1) from public.remote_commands where id = r) not like 'Queued for the Remote helper%' then
+  -- 0070: it stays queued with the helper's next run time.
+  if (select status from public.remote_commands where id = r) <> 'queued'
+     or (select steps ->> (jsonb_array_length(steps) - 1) from public.remote_commands where id = r) not like 'Queued · helper runs at %' then
     raise exception 'FAIL: helper press not queued'; end if;
 end $$;
 
@@ -7234,6 +7242,162 @@ reset role;
 update public.settings set partner_money = false where id = 1;
 do $$ begin
   if (select revenue_goal from public.owner_money_settings where id = 1) <> 15000 then raise exception 'FAIL: partner or crew changed the goal'; end if;
+end $$;
+
+
+-- 70. Every Remote press finishes (0070, F59). Refresh, Who Owes Us, Schedule PDF, Morning Brief and
+-- Usage Check are answered at once (done in the same call, result, push; the PDF link opens a
+-- printable page through schedule_print, no money, anon with the token only). Agent presses wait for
+-- the helper with "Queued · helper runs at <next :07 Central>" (after 11:05 PM: 8:07 AM), the helper's
+-- envelopes move them to running → done with a push, the sweep fails stuck ones, the Mac line reads
+-- online / offline / not seen yet. Owner only. Test rows: shoot ...7000c1, people from section 1.
+reset role;
+insert into public.shoots (id, title, day, start_time, status) values
+  ('00000000-0000-0000-0000-0000007000c1', 'Rlsseventy print shoot', public.central_today() + 3, '2 PM', 'scheduled')
+on conflict (id) do nothing;
+do $$
+declare ct text := 'America/Chicago';
+begin
+  if has_function_privilege('authenticated', 'public.remote_instant(uuid)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_instant_answer(text, text, uuid, uuid)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_sweep(boolean)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_mac(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_queue_export()', 'execute')
+     or has_table_privilege('anon', 'public.remote_print_links', 'select') then
+    raise exception 'FAIL: the app can run a server-only F59 function'; end if;
+  -- The helper's next run: :07, at least 2 minutes away, 8:07 AM to 11:07 PM Central.
+  if public.remote_helper_next(('2026-12-13 21:58'::timestamp at time zone ct)) <> ('2026-12-13 22:07'::timestamp at time zone ct)
+     or public.remote_helper_next(('2026-12-13 22:06'::timestamp at time zone ct)) <> ('2026-12-13 23:07'::timestamp at time zone ct)
+     or public.remote_helper_next(('2026-12-13 23:04'::timestamp at time zone ct)) <> ('2026-12-13 23:07'::timestamp at time zone ct)
+     or public.remote_helper_next(('2026-12-13 23:10'::timestamp at time zone ct)) <> ('2026-12-14 08:07'::timestamp at time zone ct)
+     or public.remote_helper_next(('2026-12-14 03:00'::timestamp at time zone ct)) <> ('2026-12-14 08:07'::timestamp at time zone ct)
+     or public.remote_helper_next(('2026-12-14 08:06'::timestamp at time zone ct)) <> ('2026-12-14 09:07'::timestamp at time zone ct) then
+    raise exception 'FAIL: remote_helper_next'; end if;
+  if public.remote_helper_line(('2026-12-13 21:58'::timestamp at time zone ct)) <> 'Queued · helper runs at 10:07 PM'
+     or public.remote_helper_line(('2026-12-13 23:30'::timestamp at time zone ct)) <> 'Queued · helper runs at 8:07 AM' then
+    raise exception 'FAIL: helper line %', public.remote_helper_line(('2026-12-13 23:30'::timestamp at time zone ct)); end if;
+  if public.remote_ago(now() - interval '12 minutes') <> '12m ago' or public.remote_ago(now() - interval '65 minutes') <> '1h 5m ago'
+     or public.remote_ago(now()) <> 'just now' then raise exception 'FAIL: remote_ago'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-remote-expire' and schedule = '*/10 * * * *') then raise exception 'FAIL: sweep not every 10 minutes'; end if;
+  -- Mac: none → online (seen 12m ago) → stale (offline with the time) → asleep (offline).
+  delete from public.remote_runner;
+  if public.remote_mac() ->> 'text' <> 'Mac: not seen yet' or public.remote_mac() ->> 'state' <> 'none' then raise exception 'FAIL: mac none %', public.remote_mac(); end if;
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Slate Remote helper', 'kind', 'status', 'title', 'Status',
+    'data', jsonb_build_object('mac', 'online', 'mac_seen_at', to_char((now() - interval '12 minutes') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'agents', '[]'::jsonb))));
+  if public.remote_mac() ->> 'text' <> 'Mac: online · seen 12m ago' then raise exception 'FAIL: mac online %', public.remote_mac(); end if;
+  if public.remote_mac(now() + interval '3 hours') ->> 'state' <> 'offline'
+     or public.remote_mac(now() + interval '3 hours') ->> 'text' not like 'Mac: offline · last seen %' then raise exception 'FAIL: mac stale %', public.remote_mac(now() + interval '3 hours'); end if;
+  if exists (select 1 from public.sales_agents where lower(name) = 'slate remote helper') then raise exception 'FAIL: the helper became an agent'; end if;
+  perform public.remote_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Slate Remote helper', 'kind', 'status', 'title', 'Status',
+    'data', jsonb_build_object('mac', 'asleep', 'mac_seen_at', to_char((now() - interval '40 minutes') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))));
+  if public.remote_mac() ->> 'state' <> 'offline' or public.remote_mac() ->> 'text' not like 'Mac: offline · last seen %' then raise exception 'FAIL: mac asleep %', public.remote_mac(); end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  j jsonb;
+  k text;
+  tok text;
+  pr jsonb;
+begin
+  -- Answered at once: done in this one call, with a result.
+  foreach k in array array['pdf', 'brief', 'usage'] loop
+    j := public.remote_press('action', k);
+    if j ->> 'status' <> 'done' or nullif(j ->> 'result', '') is null or j ->> 'done_at' is null then raise exception 'FAIL: % not answered at once %', k, j; end if;
+    if exists (select 1 from public.agent_commands a where a.remote_id = (j ->> 'id')::uuid) then raise exception 'FAIL: % handed off to an agent', k; end if;
+  end loop;
+  j := public.remote_press('refresh', 'all');
+  if j ->> 'status' <> 'done' or j ->> 'result' not like 'Agents: %' or j ->> 'result' not like '%Mac: %' then raise exception 'FAIL: refresh %', j; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('refresh', 'all')$q$, 'TOO_SOON');
+  j := (select to_jsonb(c) from public.remote_commands c where c.kind = 'action' and c.target = 'brief' order by c.created_at desc limit 1);
+  if j ->> 'result' not like 'Brief for %' or j ->> 'result' not like '%Today: %' then raise exception 'FAIL: brief %', j ->> 'result'; end if;
+  j := (select to_jsonb(c) from public.remote_commands c where c.kind = 'action' and c.target = 'usage' order by c.created_at desc limit 1);
+  if j ->> 'result' not like '%Remote presses today: %' or j ->> 'result' not like '%Agents that ran today: %' then raise exception 'FAIL: usage %', j ->> 'result'; end if;
+  -- Schedule PDF: a print link for 24 h with the shoots, no money.
+  j := (select to_jsonb(c) from public.remote_commands c where c.kind = 'action' and c.target = 'pdf' order by c.created_at desc limit 1);
+  if j ->> 'link' !~ '^/print/schedule\?t=[0-9a-f]{48}$' or j ->> 'result' not like 'Schedule, next 14 days: %' then raise exception 'FAIL: pdf link %', j; end if;
+  tok := substr(j ->> 'link', length('/print/schedule?t=') + 1);
+  pr := public.schedule_print(tok);
+  if pr is null or not exists (select 1 from jsonb_array_elements(pr -> 'events') e where e ->> 'title' like '%Rlsseventy%' or e ->> 'key' = 'n9:00000000-0000-0000-0000-0000007000c1')
+    then raise exception 'FAIL: print page misses the shoot %', pr; end if;
+  if pr::text ~* '"(price|deposit|pay|rate|amount|owed)"' then raise exception 'FAIL: print page carries money'; end if;
+  if public.schedule_print(repeat('0', 48)) is not null then raise exception 'FAIL: wrong token opens the page'; end if;
+  if public.schedule_print('nope') is not null then raise exception 'FAIL: bad token opens the page'; end if;
+  perform set_config('rls70.tok', tok, true);
+  -- A push for each instant answer.
+  if (select count(*) from public.remote_commands c where public.remote_is_instant(c.kind, c.target) and c.status = 'done'
+        and exists (select 1 from public.notifications n where n.ref = 'remote:' || c.id and n.title like 'Done: %')) < 4 then
+    raise exception 'FAIL: instant answers without a push'; end if;
+  -- An agent press waits for the helper: queued, its next run as the step, never "Runner started".
+  j := public.remote_press('run', 'closer');
+  if j ->> 'status' <> 'queued' or j -> 'steps' ->> 0 <> public.remote_helper_line(now())
+     or (j ->> 'helper_at')::timestamptz <> public.remote_helper_next(now()) then raise exception 'FAIL: run press not queued for the helper %', j; end if;
+  j := public.remote_press('command', 'auto', '{"text": "Rls70 check the inbox for bounces"}');
+  if j ->> 'status' <> 'queued' or j -> 'steps' ->> 0 not like 'Queued · helper runs at %' then raise exception 'FAIL: command press %', j; end if;
+  j := public.remote_press('pause', 'closer', '{"confirm": "yes"}');
+  if j ->> 'status' <> 'queued' or j -> 'steps' ->> 0 not like 'Queued · helper runs at %' then raise exception 'FAIL: pause press %', j; end if;
+  -- Owner reads the print links; can't write them.
+  if not exists (select 1 from public.remote_print_links where token = tok) then raise exception 'FAIL: owner cannot read print links'; end if;
+  perform pg_temp.rls_expect($q$delete from public.remote_print_links$q$, 'permission denied');
+end $$;
+reset role;
+
+-- The helper's queue, its envelopes, the sweep.
+do $$
+declare
+  rid uuid := (select c.id from public.remote_commands c where c.kind = 'run' and c.target = 'closer' order by c.created_at desc limit 1);
+  cmd uuid := (select c.id from public.remote_commands c where c.kind = 'command' and c.payload ->> 'text' like 'Rls70%' order by c.created_at desc limit 1);
+  pz uuid := (select c.id from public.remote_commands c where c.kind = 'pause' and c.target = 'closer' order by c.created_at desc limit 1);
+  q jsonb := public.remote_queue_export();
+begin
+  if not exists (select 1 from jsonb_array_elements(q) e where e ->> 'id' = rid::text and e ->> 'label' = 'Run closer' and e ->> 'helper_at' is not null)
+     or exists (select 1 from jsonb_array_elements(q) e where e ->> 'kind' in ('refresh', 'drop') or e ->> 'target' in ('owes', 'pdf', 'brief', 'usage')) then
+    raise exception 'FAIL: helper queue %', q; end if;
+  -- running (its steps) → done (result + push).
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Slate Remote helper', 'kind', 'status', 'title', 'Firing Closer',
+    'data', jsonb_build_object('command_id', rid, 'status', 'running', 'steps', jsonb_build_array('Fired Marketplace Closer')))));
+  if (select status || '|' || (steps ->> 0) from public.remote_commands where id = rid) <> 'running|Fired Marketplace Closer' then raise exception 'FAIL: helper running'; end if;
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Slate Remote helper', 'kind', 'status', 'title', 'Closer ran',
+    'data', jsonb_build_object('command_id', rid, 'status', 'done', 'result', 'Closer ran: 2 replies'))));
+  if (select status || '|' || result from public.remote_commands where id = rid) <> 'done|Closer ran: 2 replies'
+     or not exists (select 1 from public.notifications where ref = 'remote:' || rid and title like 'Done: Run closer%') then raise exception 'FAIL: helper done'; end if;
+  -- Sweep: running 2 h → failed; queued 2 h past its helper run → failed; a fresh one stays; pushes.
+  update public.remote_commands set status = 'running', picked_at = now() - interval '2 hours' where id = cmd;
+  update public.remote_commands set helper_at = now() - interval '2 hours' where id = pz;
+  perform public.remote_sweep();
+  if (select status || '|' || error from public.remote_commands where id = cmd) <> 'failed|Didn''t finish. Press again.'
+     or (select status || '|' || error from public.remote_commands where id = pz) <> 'failed|The helper didn''t pick it up. Press again.'
+     or not exists (select 1 from public.notifications where ref = 'remote:' || cmd and title like 'Failed: %') then raise exception 'FAIL: sweep'; end if;
+end $$;
+
+-- Partner and crew: no print links, no presses; anon: the print page with the token only.
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.remote_print_links) then raise exception 'FAIL: partner reads print links'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('action', 'pdf')$q$, 'OWNER_ONLY');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.remote_print_links) then raise exception 'FAIL: crew reads print links'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('refresh', 'all')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select count(*) from public.remote_print_links$q$, 'permission denied');
+  if public.schedule_print(current_setting('rls70.tok', true)) is null then raise exception 'FAIL: the print link does not open without sign-in'; end if;
+end $$;
+reset role;
+update public.remote_print_links set expires_at = now() - interval '1 minute';
+do $$ begin
+  if public.schedule_print(current_setting('rls70.tok', true)) is not null then raise exception 'FAIL: an expired print link still opens'; end if;
 end $$;
 
 reset role;

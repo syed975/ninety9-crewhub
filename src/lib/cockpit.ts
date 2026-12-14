@@ -9,6 +9,8 @@ export type CmdStatus = 'queued' | 'picked' | 'running' | 'done' | 'failed';
 export interface Press {
   id: string; kind: CmdKind; target: string; label: string; agents: string[] | null; status: CmdStatus; steps: string[];
   result: string | null; error: string | null; session_url: string | null; created_at: string; picked_at: string | null; done_at: string | null;
+  /** F59: Schedule PDF's print page (/print/schedule?t=…), and when the helper is due to pick a press up. */
+  link?: string | null; helper_at?: string | null;
 }
 export interface Shoot { id: string; title: string; day: string; time: string | null; start: string | null; place: string | null; client: string | null; crew: string | null; open: number }
 export interface Hot { key: string; client: string; why: string; agent: string | null; at: string; woke_at: string | null }
@@ -25,7 +27,7 @@ export interface AgentCard {
 }
 export interface Cockpit {
   now: string; runner: number; scan_new: number; grey: number;
-  mac: { seen_at: string | null; note: string | null; state: 'online' | 'offline' | 'unknown' };
+  mac: { seen_at: string | null; note: string | null; state: 'online' | 'offline' | 'unknown' | 'none' };
   next: Shoot | null; hot: Hot[]; approve: Card[]; decisions: Decision[];
   money: { goal: number; month: string; booked: number; collected: number; owes: Owe[] };
   agents: AgentCard[]; actions: { key: string; label: string; risky: boolean; agents: string[] }[]; log: Press[];
@@ -80,7 +82,7 @@ export async function hotSeen(key: string): Promise<string | null> {
 export async function openPresses(ids: string[]): Promise<Partial<Press>[] | null> {
   if (!ids.length) return [];
   const { data, error } = await supabase.from('remote_commands')
-    .select('id, status, steps, result, error, session_url, picked_at, done_at').in('id', ids);
+    .select('id, status, steps, result, error, session_url, picked_at, done_at, link, helper_at').in('id', ids);
   return error ? null : ((data as Partial<Press>[]) ?? []);
 }
 
@@ -107,3 +109,28 @@ export function mapsLink(place: string, ua = navigator.userAgent, touch = naviga
 /** $1,250 (no cents unless there are some). */
 export const money = (n: number | null | undefined) =>
   '$' + Number(n ?? 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: Number(n ?? 0) % 1 ? 2 : 0 });
+
+const CT = 'America/Chicago';
+/** F59: the Mac line, same rule as remote_mac() in 0070. Online only when the helper said so and the
+ *  Mac was seen in the last 2 hours; otherwise offline with the time; never "unknown". */
+export function macLine(mac: Cockpit['mac'] | null | undefined, now = Date.now()): { state: 'online' | 'offline' | 'none'; text: string } {
+  if (!mac || !mac.seen_at) return { state: 'none', text: 'Mac: not seen yet' };
+  const at = Date.parse(mac.seen_at);
+  const m = Math.max(0, Math.floor((now - at) / 60000));
+  if (mac.state === 'online' && m < 120) {
+    const ago = m < 1 ? 'just now' : m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''} ago`;
+    return { state: 'online', text: `Mac: online · seen ${ago}` };
+  }
+  const day = (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: CT });
+  const time = new Date(at).toLocaleTimeString('en-US', { timeZone: CT, hour: 'numeric', minute: '2-digit' });
+  const when = day(at) === day(now) ? time : `${new Date(at).toLocaleDateString('en-US', { timeZone: CT, month: 'short', day: 'numeric' })}, ${time}`;
+  return { state: 'offline', text: `Mac: offline · last seen ${when}` };
+}
+
+/** F59: the Schedule PDF page's data for a print link (anon is fine: the token is the key). null = bad or expired link. */
+export interface PrintEvent { key: string; kind: 'shoot' | 'meeting'; title: string; all_day: boolean; start: string; end: string; location: string | null; description: string | null }
+export async function schedulePrint(tok: string): Promise<{ from: string; to: string; made_at: string; expires_at: string; events: PrintEvent[] } | null | 'error'> {
+  const { data, error } = await supabase.rpc('schedule_print', { tok });
+  if (error) return 'error';
+  return (data as { from: string; to: string; made_at: string; expires_at: string; events: PrintEvent[] } | null) ?? null;
+}

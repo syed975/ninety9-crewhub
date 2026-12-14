@@ -108,3 +108,27 @@ export const KEEP_FILTER = {
       .map((t) => ({ property: LEAD_PROPS.notes, rich_text: { contains: t } })),
   ],
 };
+
+/**
+ * F61 (0072): a researched lead nobody has messaged yet (Status New or empty, no deal, not warm,
+ * Stage under 4, no agent tag). These stay out of leads_mirror (everything that reads the mirror
+ * treats a row as contacted) and go to lead_research, which only the Pipeline's Research count reads.
+ */
+export function researchLead(r: LeadRow): boolean {
+  return !keepLead(r) && (r.status ?? 'New') === 'New';
+}
+
+/** lead_research row (no contact details, no notes). */
+export function researchRow(r: LeadRow) {
+  return { notion_id: r.notion_id, business: r.business, industry: r.industry, source: r.source, owner_chat: r.owner_chat,
+           url: r.url, notion_created_at: r.notion_created_at };
+}
+
+/** The Notion filter for a full read of research leads (researchLead() still decides). */
+export const RESEARCH_FILTER = {
+  and: [
+    { property: LEAD_PROPS.status, select: { equals: 'New' } },
+    { property: LEAD_PROPS.dealStage, select: { is_empty: true } },
+    { property: LEAD_PROPS.warm, checkbox: { equals: false } },
+  ],
+};

@@ -126,6 +126,14 @@ Deno.test('matchCrew: no duplicates, inactive aliases ignored, unknown tags skip
   assertEquals(matchCrew(['Ghost', 'Nobody', ''], crew), []);
 });
 
+// 0071 (12/13): Julian off the crew, Siraj on it. A Juvsionz tag left on an old Notion shoot matches nobody.
+Deno.test('matchCrew: Siraj tag maps; an inactive Julian never does', () => {
+  const now = [...crew.map((p) => (p.id === 'p-julian' ? { ...p, active: false } : p)),
+    { id: 'p-siraj', name: 'Siraj', notion_user: null, active: true, notion_aliases: ['Siraj'] }];
+  assertEquals(ids(matchCrew(['Siraj'], now)), ['p-siraj']);
+  assertEquals(ids(matchCrew(['siraj', 'Juvsionz', 'Julian'], now)), ['p-siraj']);
+});
+
 Deno.test('matchCrew falls back to CREW_ALIASES when a row has no aliases', () => {
   const bare = crew.map((p) => ({ ...p, notion_aliases: [] }));
   assertEquals(ids(matchCrew(['Juvsionz', 'Syed'], bare)), ['p-julian', 'p-zuhayr']);

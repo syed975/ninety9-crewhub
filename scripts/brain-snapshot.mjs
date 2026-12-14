@@ -4,7 +4,8 @@
 // Used by scripts/brain-sync.mjs; tested by tests/brain/snapshot_test.ts (deno).
 //
 // Where each part comes from (brain paths):
-//   decisions     .tools/dash_inputs.json → decisions  (the Command Center ADM rows; options split on " · ")
+//   decisions     .tools/dash_inputs.json → decisions  (the Command Center ADM rows; options split on " · "),
+//                 only those still open in Today.md "## Decisions waiting" when it has that section (0071)
 //   tasks         .tools/dash_inputs.json → tasks, if Chief of Staff adds them (owner "Syed"/"Zuhayr" or "Claude").
 //                 Always also: open Handoffs/ to Syed/Zuhayr and unticked "Needs Zuhayr" items (Zuhayr's);
 //                 open handoffs to chats due today or earlier (Claude's, read-only).
@@ -97,7 +98,65 @@ export function splitOptions(text) {
   }).filter((o) => o.label);
 }
 
-export function decisionsFrom(inputs) {
+/**
+ * Today.md "## Decisions waiting ..." → the open items as plain text: numbered or bulleted lines,
+ * not struck through (~~...~~) or ticked. null when Today.md has no such section.
+ * @param {string | null | undefined} text
+ * @returns {string[] | null}
+ */
+export function todayDecisions(text) {
+  if (!text) return null;
+  const lines = String(text).split(/\r?\n/);
+  const at = lines.findIndex((l) => /^##\s+Decisions\b/i.test(l));
+  if (at < 0) return null;
+  const out = [];
+  for (let j = at + 1; j < lines.length && !/^#{1,2}\s/.test(lines[j]); j++) {
+    const m = /^\s*(?:\d+[.)]|[-*])\s+(.+)$/.exec(lines[j]);
+    if (!m) continue;
+    const raw = m[1].trim();
+    if (/^~~/.test(raw) || /^\[x\]/i.test(raw)) continue; // closed
+    const t = plainMd(raw.replace(/~~[^~]*~~/g, '').replace(/^\[ \]\s*/, ''));
+    if (t) out.push(t);
+  }
+  return out;
+}
+
+const STOP = new Set(['with', 'that', 'this', 'from', 'what', 'they', 'them', 'then', 'their', 'there', 'should', 'still',
+  'need', 'needs', 'have', 'will', 'were', 'been', 'into', 'about', 'each', 'only', 'also', 'confirm']);
+/** The words two lines are compared on: 4+ letters or anything with a digit, lowercased. */
+function words(s) {
+  return new Set((plainMd(s).toLowerCase().match(/[a-z0-9$][a-z0-9$,/.'-]*/g) ?? [])
+    .map((w) => w.replace(/[.,'-]+$/, ''))
+    .filter((w) => (w.length >= 4 || (/\d/.test(w) && w.length >= 2)) && !STOP.has(w)));
+}
+/** Same decision? At least 2 shared words, and 40% of the shorter one's words. */
+export function sameDecision(a, b) {
+  const A = words(a); const B = words(b);
+  let n = 0;
+  for (const w of A) if (B.has(w)) n++;
+  return n >= 2 && n / Math.max(1, Math.min(A.size, B.size)) >= 0.4;
+}
+
+/**
+ * The Command Center decisions (dash_inputs.json), kept in step with Today.md (F60, 0071): when
+ * Today.md has a Decisions section it is the list of what's still open. A dash_inputs row that no
+ * open Today item matches is closed and left out; an open Today item no row matches comes in as
+ * its own decision (answer in chat). Without the section, every dash_inputs row as before.
+ * @param {any} inputs
+ * @param {string | null} [todayText]
+ */
+export function decisionsFrom(inputs, todayText = null) {
+  const all = dashDecisions(inputs);
+  const live = todayDecisions(todayText);
+  if (live === null) return all;
+  const kept = all.filter((d) => live.some((t) => sameDecision(d.text, t)));
+  const extra = live
+    .filter((t) => !kept.some((d) => sameDecision(d.text, t)))
+    .map((t, i) => ({ key: 't-' + hash(t), rank: 100 + i, text: cut(t, 400), dollars: 0, options: [], answer_in_chat: true }));
+  return [...kept, ...extra].sort((a, b) => a.rank - b.rank);
+}
+
+function dashDecisions(inputs) {
   const rows = Array.isArray(inputs?.decisions) ? inputs.decisions : [];
   return rows
     .filter((d) => d && typeof d.decision === 'string' && (!d.owner || ZUHAYR.test(String(d.owner))))
@@ -260,7 +319,7 @@ export async function buildSnapshot(brain, now = new Date()) {
     today,
     dash_as_of: typeof inputs.as_of === 'string' ? inputs.as_of : null,
     tasks: { zuhayr: uniq(zuhayr), claude: uniq(claude) },
-    decisions: decisionsFrom(inputs),
+    decisions: decisionsFrom(inputs, await readText(join(brain, 'Today.md'))),
     handoffs,
     chats,
     needs,

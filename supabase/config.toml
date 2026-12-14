@@ -55,3 +55,8 @@ verify_jwt = false
 # cockpit) through pg_net with x-cron-secret.
 [functions.remote-fire]
 verify_jwt = false
+
+# lead-cleanup (F61, 0072) is started by lead_cleanup_start() / lead_cleanup_nightly() through pg_net with
+# x-cron-secret, or by hand with Zuhayr's login JWT or the service role key (checked inside).
+[functions.lead-cleanup]
+verify_jwt = false

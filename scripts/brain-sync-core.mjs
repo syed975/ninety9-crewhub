@@ -37,8 +37,7 @@
 //      queued Slate commands, due follow-ups and pipeline cards where it has the next move.
 //   8. F52 (0065), prod only: .tools/state/crewhub-decisions.json, Zuhayr's answers from Remote →
 //      Decisions (remote_decisions_export). And cockpit presses reach agents as 'remote' handoffs (from: Zuhayr (via Remote),
-//      with remote_id). The Remote runner's answers (Inbox/Slate/remote-*.json) come in through
-//      step 5: agent_feed_import() routes them to remote_commands.
+//      with remote_id). The Remote helper's answers come in through remoteOnce() (step 11).
 //   9. F55 (0067), prod only, when o.git is given: Inbox/Slate/*.json at every claude/* branch tip (the
 //      runner can only push there; brain-branches.mjs) → feed_branch_import(), once per git blob sha.
 //      Read only: nothing is moved, written or pushed on those branches. Their shas are in the hash,
@@ -46,13 +45,17 @@
 //  10. F57 (0068), prod only: .tools/state/calendar-sync.json (brain-calendar.mjs) = cal_events(60), confirmed
 //      shoots + Zuhayr's meetings for the hourly Remote helper's Google Calendar step. In the hash, so a
 //      schedule change starts a run.
+//  11. F59 (0070): the Remote helper's files (Inbox/Slate/remote-*.json) and .tools/state/remote-queue.json
+//      are NOT handled here any more: remoteOnce() (below, the light run in remote-sync.yml) does both,
+//      every 15 minutes and on each press. (The queue query here asked for a `label` column that doesn't
+//      exist, which failed every prod run since F54.)
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { buildSnapshot, centralDay, frontMatter, lastLogs, validateSnapshot, TZ } from './brain-snapshot.mjs';
 import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
 import { brainBookings } from './brain-bookings.mjs';
-import { moveOut, readInbox } from './brain-feed.mjs';
+import { isRemoteFile, moveOut, readInbox } from './brain-feed.mjs';
 import { queuesFile } from './brain-queues.mjs';
 import { listBranchFiles, readBranchFiles } from './brain-branches.mjs';
 import { calendarFile } from './brain-calendar.mjs';
@@ -150,7 +153,6 @@ export async function syncOnce(o) {
   let f38 = null; // 0056: { fuOn, logOn, followups } from prod, null before 0056
   let queues = null; // 0059: agent_queues_export() from prod, null before 0059
   let decided = null; // 0065: remote_decisions_export() from prod, null before 0065
-  let remoteQ = null; // F54: open cockpit presses the hourly Remote helper must act on
   let calendar = null; // F57: cal_events(60) from prod, null before 0068
 
   if (writeBackFrom) {
@@ -208,14 +210,7 @@ export async function syncOnce(o) {
       const [r] = await query(writeBackFrom, `select public.remote_decisions_export() as d`);
       decided = Array.isArray(r?.d) ? r.d : [];
     }
-    // F54: presses that need a scheduled chat (run / pause / resume / wake / scan). Claude Code
-    // tasks can't start or stop other tasks, so the "Slate Remote helper" chat reads this file.
-    const [hasR] = await query(writeBackFrom, `select to_regclass('public.remote_commands') is not null as ok`);
-    if (hasR?.ok) {
-      remoteQ = await query(writeBackFrom, `select id, kind, target, label, payload, created_at
-        from public.remote_commands where status in ('queued', 'picked', 'running')
-         and created_at > now() - interval '2 days' order by created_at`);
-    }
+    // F54's remote-queue.json is written by the light Remote sync now (remoteOnce, F59).
     // F57: confirmed shoots and meetings for Zuhayr's Google Calendar (no money).
     const [hasC] = await query(writeBackFrom, `select to_regproc('public.cal_events') is not null as ok`);
     if (hasC?.ok) {
@@ -226,7 +221,7 @@ export async function syncOnce(o) {
   // F55: runner files on claude/* branches (prod runs only).
   const branchFiles = writeBackFrom && o.git ? listBranchFiles(o.git) : [];
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, remoteQ: (remoteQ ?? []).map((r) => r.id), calendar,
+    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, calendar,
     ...(branchFiles.length ? { branch: branchFiles.map((f) => f.sha) } : {}) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
@@ -357,17 +352,6 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       decisions: decided.slice(-200).map((d) => ({ id: d.id, key: oneLine(d.key), question: oneLine(d.question), choice: oneLine(d.choice), agent: oneLine(d.agent), status: d.status, at: d.at })),
     });
 
-    // F54: the Remote helper's to-do list (one press per row, newest last). No money in payloads.
-    // Only written once there has been a press (or to empty an existing list), so quiet runs add no file.
-    let hadQueue = false;
-    try { await readFile(join(brain, '.tools/state/remote-queue.json')); hadQueue = true; } catch { /* none yet */ }
-    if (remoteQ && (remoteQ.length || hadQueue)) await writeIfChanged('.tools/state/remote-queue.json', {
-      as_of: now.toISOString(),
-      source: 'CrewHub prod',
-      note: 'Open Remote presses for the Slate Remote helper (hourly chat). Do each once, then write Inbox/Slate/remote-<id>.json (status done|failed).',
-      presses: remoteQ.map((r) => ({ id: r.id, kind: r.kind, target: r.target, label: oneLine(r.label), payload: r.payload ?? {}, created_at: r.created_at })),
-    });
-
     // F57: the Remote helper's Google Calendar list.
     if (calendar) await writeIfChanged('.tools/state/calendar-sync.json', calendarFile(calendar, now));
 
@@ -405,7 +389,7 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
   // ------------------------------------------------------------ 5. agent feed (prod only)
   if (writeBackFrom) {
     try {
-      const inbox = await readInbox(brain);
+      const inbox = await readInbox(brain, (n) => !isRemoteFile(n)); // remote-*.json: remoteOnce (F59)
       if (inbox.good.length || inbox.bad.length) {
         const [has] = await query(writeBackFrom, `select to_regproc('public.agent_feed_import') is not null as ok`);
         if (!has?.ok) log('agent feed: agent_feed_import not on this database yet, files left in place');
@@ -457,4 +441,56 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
 
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
   return { skipped: false, changed, snapshotTo: targets, writeBack: !!writeBackFrom };
+}
+
+// ------------------------------------------------------------ F59: the light Remote sync
+
+/**
+ * The light run (remote-sync.yml, every 15 minutes and on each Remote press). Prod only (target
+ * "prod" or "both"); a staging target does nothing. Touches only:
+ *   Inbox/Slate/remote-*.json  the Remote helper's answers and status → agent_feed_import (routes them
+ *                              to remote_import), then moved to Inbox/Slate/done|failed/<day>/
+ *   .tools/state/remote-queue.json  the open helper presses (remote_queue_export, no money)
+ * The full sync never touches either, so the two can run at the same time.
+ * @param {{ brain: string, target: string, query: (project: string, sql: string) => Promise<any[]>, now?: Date, log?: (s: string) => void }} o
+ * @returns {Promise<{ changed: string[] }>}
+ */
+export async function remoteOnce(o) {
+  const { brain, query } = o;
+  const now = o.now ?? new Date();
+  const log = o.log ?? console.log;
+  const { writeBackFrom } = plan(o.target);
+  const changed = [];
+  if (!writeBackFrom) { log('remote: target is staging, nothing to do'); return { changed }; }
+  const [has] = await query(writeBackFrom, `select to_regproc('public.remote_queue_export') is not null as ok`);
+  if (!has?.ok) { log('remote: remote_queue_export not on this database yet'); return { changed }; }
+
+  // 1. The helper's answers first, so finished presses drop out of the queue below.
+  const inbox = await readInbox(brain, isRemoteFile);
+  if (inbox.rows.length) {
+    const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
+    log(`remote feed: ${JSON.stringify(r?.r ?? {})}`);
+  }
+  changed.push(...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now));
+  if (inbox.bad.length) log(`remote feed: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+
+  // 2. The helper's to-do list. Written once there has been a press (or to empty an existing list).
+  const [q] = await query(writeBackFrom, `select public.remote_queue_export() as q`);
+  const presses = Array.isArray(q?.q) ? q.q : [];
+  const rel = '.tools/state/remote-queue.json';
+  const old = await readJson(join(brain, rel));
+  const file = {
+    as_of: now.toISOString(),
+    source: 'CrewHub prod',
+    note: 'Open Remote presses for the Slate Remote helper (hourly chat, :07 past, 8 AM-11 PM Central). Do each once, then write Inbox/Slate/remote-<id>.json (status running, then done|failed, with steps and result). helper_at = the run Slate told Zuhayr.',
+    presses: presses.map((r) => ({ id: r.id, kind: r.kind, target: r.target, label: oneLine(r.label), payload: r.payload ?? {}, status: r.status,
+      helper_at: r.helper_at ?? null, created_at: r.created_at })),
+  };
+  if ((presses.length || old) && !(old && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...file, as_of: null }))) {
+    await mkdir(join(brain, '.tools', 'state'), { recursive: true });
+    await writeFile(join(brain, rel), JSON.stringify(file, null, 2) + '\n');
+    changed.push(rel);
+  }
+  log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
+  return { changed };
 }

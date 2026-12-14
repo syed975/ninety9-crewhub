@@ -43,6 +43,9 @@
 //      runner can only push there; brain-branches.mjs) → feed_branch_import(), once per git blob sha.
 //      Read only: nothing is moved, written or pushed on those branches. Their shas are in the hash,
 //      so a new runner file starts a run even when main didn't change.
+//  10. F57 (0068), prod only: .tools/state/calendar-sync.json (brain-calendar.mjs) = cal_events(60), confirmed
+//      shoots + Zuhayr's meetings for the hourly Remote helper's Google Calendar step. In the hash, so a
+//      schedule change starts a run.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -52,6 +55,7 @@ import { brainBookings } from './brain-bookings.mjs';
 import { moveOut, readInbox } from './brain-feed.mjs';
 import { queuesFile } from './brain-queues.mjs';
 import { listBranchFiles, readBranchFiles } from './brain-branches.mjs';
+import { calendarFile } from './brain-calendar.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -147,6 +151,7 @@ export async function syncOnce(o) {
   let queues = null; // 0059: agent_queues_export() from prod, null before 0059
   let decided = null; // 0065: remote_decisions_export() from prod, null before 0065
   let remoteQ = null; // F54: open cockpit presses the hourly Remote helper must act on
+  let calendar = null; // F57: cal_events(60) from prod, null before 0068
 
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
@@ -211,11 +216,17 @@ export async function syncOnce(o) {
         from public.remote_commands where status in ('queued', 'picked', 'running')
          and created_at > now() - interval '2 days' order by created_at`);
     }
+    // F57: confirmed shoots and meetings for Zuhayr's Google Calendar (no money).
+    const [hasC] = await query(writeBackFrom, `select to_regproc('public.cal_events') is not null as ok`);
+    if (hasC?.ok) {
+      const [r] = await query(writeBackFrom, `select public.cal_events(60) as e`);
+      calendar = Array.isArray(r?.e) ? r.e : [];
+    }
   }
   // F55: runner files on claude/* branches (prod runs only).
   const branchFiles = writeBackFrom && o.git ? listBranchFiles(o.git) : [];
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, remoteQ: (remoteQ ?? []).map((r) => r.id),
+    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, remoteQ: (remoteQ ?? []).map((r) => r.id), calendar,
     ...(branchFiles.length ? { branch: branchFiles.map((f) => f.sha) } : {}) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
@@ -356,6 +367,9 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       note: 'Open Remote presses for the Slate Remote helper (hourly chat). Do each once, then write Inbox/Slate/remote-<id>.json (status done|failed).',
       presses: remoteQ.map((r) => ({ id: r.id, kind: r.kind, target: r.target, label: oneLine(r.label), payload: r.payload ?? {}, created_at: r.created_at })),
     });
+
+    // F57: the Remote helper's Google Calendar list.
+    if (calendar) await writeIfChanged('.tools/state/calendar-sync.json', calendarFile(calendar, now));
 
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),

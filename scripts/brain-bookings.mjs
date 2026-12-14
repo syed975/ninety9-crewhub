@@ -7,9 +7,10 @@
 //   Handoffs/*.md              open notes to Deal Desk (type deal-update) whose Stage line says
 //                              yes / asked to book / asked to pay / booked, with a date on the
 //                              "Date / time / place" line                      → "Deal Desk"
-//   .tools/state/booking-proposals.json   an outside scanner's rows (WhatsApp, texts):
-//                              { "rows": [ { source: "Messages", who, said, date, time, place,
-//                              type, seen_at, confidence } ] } (a bare array works too) → "Messages"
+//   .tools/state/booking-proposals.json   an outside scanner's rows: { "rows": [ { source, who, said,
+//                              date, time, place, type, kind_of, seen_at, confidence } ] } (a bare array
+//                              works too). source: Messages (default), WhatsApp, Gmail, Thumbtack,
+//                              Instagram or Slack (F57); kind_of: shoot | edit | retainer | meeting.
 //                              confidence CONFIRMED / REQUEST (0054): CONFIRMED can be auto-booked.
 //
 // Anything without a clear date is skipped (never guessed). The database checks every row again
@@ -107,14 +108,21 @@ export function confidenceOf(r) {
   return v === 'CONFIRMED' || v === 'REQUEST' ? v : null;
 }
 
-/** The outside scanner's file: rows with source Messages only, each field trimmed and capped. */
+/** The scanner's sources (F57: it also reads Gmail, Thumbtack, Instagram and Slack). A row without one is Messages. */
+export const SCANNER_SOURCES = ['Messages', 'WhatsApp', 'Gmail', 'Thumbtack', 'Instagram', 'Slack'];
+const KINDS_OF = ['shoot', 'edit', 'retainer', 'meeting'];
+
+/** The outside scanner's file: rows from its sources only, each field trimmed and capped. kind_of only when one of the four. */
 export function messageRows(json) {
   const rows = Array.isArray(json) ? json : Array.isArray(json?.rows) ? json.rows : [];
-  return rows.filter((r) => r && typeof r === 'object' && (r.source ?? 'Messages') === 'Messages').slice(0, 200).map((r) => ({
-    source: 'Messages', id: r.id ? cap(r.id, 200) : undefined, who: cap(r.who, 120), said: cap(r.said, 300), date: cap(r.date, 10),
-    time: cap(r.time, 20) || null, place: cap(r.place, 300) || null, type: cap(r.type, 60) || null, seen_at: cap(r.seen_at, 40) || null,
-    confidence: confidenceOf(r),
-  })).filter((r) => r.who && /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+  return rows.filter((r) => r && typeof r === 'object' && SCANNER_SOURCES.includes(r.source ?? 'Messages')).slice(0, 200).map((r) => {
+    const kindOf = String(r.kind_of ?? '').trim().toLowerCase();
+    return {
+      source: r.source ?? 'Messages', id: r.id ? cap(r.id, 200) : undefined, who: cap(r.who, 120), said: cap(r.said, 300), date: cap(r.date, 10),
+      time: cap(r.time, 20) || null, place: cap(r.place, 300) || null, type: cap(r.type, 60) || null, seen_at: cap(r.seen_at, 40) || null,
+      confidence: confidenceOf(r), ...(KINDS_OF.includes(kindOf) ? { kind_of: kindOf } : {}),
+    };
+  }).filter((r) => r.who && /^\d{4}-\d{2}-\d{2}$/.test(r.date));
 }
 
 /** Everything the brain proposes. `messages` is kept apart: real people's words, prod only. */

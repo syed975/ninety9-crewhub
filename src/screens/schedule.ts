@@ -12,6 +12,7 @@
 // with partner_money, crew never). One extra call per range (schedule_extras).
 // 0067: grey tickets carry a type (shoot / edit / retainer / meeting); Zuhayr also sees his meetings
 // and light "planned" placeholders for retainer cycles in the next 4 weeks, and a Drop button.
+// 0068: reminder links open the list at the grey tickets or one shoot's Needs crew row.
 import { dot, h } from '../lib/dom';
 import { addDays, centralToday, hourRuns, isoDay, longDay, scheduleShoots, whoIsFree, type SchedShoot } from '../lib/shoots';
 import { openShoot, shootParam } from '../lib/shootlink';
@@ -58,7 +59,9 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
   if (!anchor) anchor = today;
   if (!picked) picked = today;
   const views = lead ? LEAD_VIEWS : CREW_VIEWS;
-  if (seg === 'list') setView('list', lead);
+  // F57 reminder links: section=grey (grey ticket nudge) and section=nc-<shoot> (no crew alarm) open the
+  // list, where both blocks live; the shell then scrolls to #sec-grey / #sec-nc-<shoot>.
+  if (seg === 'list' || (lead && (seg === 'grey' || seg?.startsWith('nc-')))) setView('list', lead);
   const view = savedView(views, lead);
   const reload = () => ctx.refresh();
   // The title, with Drop for Zuhayr (0067).
@@ -227,7 +230,7 @@ function extrasBlock(ctx: Ctx, x: Extras | null, today: string, reload: () => vo
     planned.length ? h('h3', {}, 'Retainers · next 4 weeks') : null,
     planned.length ? h('div', { class: 'gt-list' }, ...planned.map((p) => h('div', { class: 'mt-wrap' }, h('span', { class: 'meta' }, longDay(p.day)), plannedCard(p)))) : null,
     x.crew.length && ctx.me.role === 'owner' ? h('h3', {}, `Needs crew (${x.crew.length})`) : null,
-    ...(ctx.me.role === 'owner' ? x.crew.map((c) => h('div', { class: 'nc-wrap' }, h('div', { class: 'nc-shoot' }, h('b', {}, c.title), h('span', { class: 'meta' }, ` ${longDay(c.day)}${c.time ? ' · ' + c.time : ''}`)),
+    ...(ctx.me.role === 'owner' ? x.crew.map((c) => h('div', { class: 'nc-wrap', id: 'sec-nc-' + c.shoot_id }, h('div', { class: 'nc-shoot' }, h('b', {}, c.title), h('span', { class: 'meta' }, ` ${longDay(c.day)}${c.time ? ' · ' + c.time : ''}`)),
       needsCrewRow(ctx, c, reload))) : []),
     x.asks.length && ctx.me.role === 'owner' ? h('div', { class: 'nc-asks' }, h('h3', {}, 'Crew questions'),
       ...x.asks.map((a) => h('p', { class: 'meta' }, `${a.agent}: ${a.title}`))) : null);

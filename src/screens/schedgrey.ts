@@ -93,7 +93,9 @@ function editSheet(g: Grey, done: () => void): void {
 const TYPE_NAME: Record<string, string> = { shoot: 'Shoot', edit: 'Edit', retainer: 'Retainer', meeting: 'Meeting' };
 /** "From texts" / "From a drop" / "Won deal" … for the card's top line. */
 export function fromLine(source: string): string {
-  return source === 'Drop' ? 'From a drop' : source === 'Deal Desk' ? 'Won deal' : source === 'Lead' ? 'From Leads' : source === 'Intake' ? 'From intake' : 'From texts';
+  if (['WhatsApp', 'Gmail', 'Thumbtack', 'Instagram', 'Slack'].includes(source)) return 'From ' + source; // scanner sources (0068)
+  return source === 'Drop' ? 'From a drop' : source === 'Deal Desk' ? 'Won deal' : source === 'Lead' ? 'From Leads' : source === 'Intake' ? 'From intake'
+    : source === 'Agent' ? 'From an agent' : 'From texts';
 }
 const money = (n: number) => '$' + n.toLocaleString('en-US', { maximumFractionDigits: 0 });
 

@@ -16,6 +16,9 @@ verify_jwt = false
 [functions.calendar]
 verify_jwt = false
 
+[functions.calendar-feed]
+verify_jwt = false # Zuhayr's private .ics feed; checks the 48-hex owner token in the URL (F57)
+
 # Called only by CrewHub's own server jobs with the service role key (checked again inside).
 [functions.push-send]
 verify_jwt = true

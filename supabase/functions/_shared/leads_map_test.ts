@@ -1,6 +1,6 @@
 // deno test: Notion Leads page → leads_mirror row (0034), and which leads the mirror keeps.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { keepLead, KEEP_FILTER, leadRow, LEAD_PROPS } from './leads_map.ts';
+import { keepLead, KEEP_FILTER, leadRow, LEAD_PROPS, researchLead, researchRow } from './leads_map.ts';
 import type { NotionPage } from './notion.ts';
 
 const text = (t: string) => ({ type: 'rich_text', rich_text: [{ plain_text: t }] });
@@ -59,4 +59,17 @@ Deno.test('leads: which rows the mirror keeps', () => {
   // The Notion filter names the same properties.
   const props = [...new Set(KEEP_FILTER.or.map((f) => f.property))];
   assertEquals(props, [LEAD_PROPS.dealStage, LEAD_PROPS.warm, LEAD_PROPS.stage, LEAD_PROPS.status, LEAD_PROPS.notes]);
+});
+
+Deno.test('F61: research leads (New, never messaged) go to lead_research, not the mirror', () => {
+  const base = { ...leadRow(page), deal_stage: null, warm: false, job_value: null, note_tags: null };
+  const research = { ...base, status: 'New', stage: 2 };
+  assert(researchLead(research) && !keepLead(research));
+  assert(!researchLead({ ...base, status: 'New', stage: 4 }), 'stage 4 = messaged: mirror');
+  assert(!researchLead({ ...base, status: 'Contacted', stage: 1 }));
+  assert(!researchLead({ ...base, status: 'Lost', stage: 0 }));
+  assert(!researchLead({ ...base, status: 'New', stage: 1, note_tags: '[NO REPLY]' }));
+  assert(researchLead({ ...base, status: null, stage: null }));
+  const row = researchRow(research);
+  assert(!('notes' in row) && !JSON.stringify(row).includes('example.test'));
 });

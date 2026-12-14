@@ -11,7 +11,7 @@
 // Until it does, this step logs "Leads not shared" and the rest of the sync goes on.
 import { admin } from './db.ts';
 import { DS, queryAll } from './notion.ts';
-import { keepLead, KEEP_FILTER, leadRow } from './leads_map.ts';
+import { keepLead, KEEP_FILTER, leadRow, RESEARCH_FILTER, researchLead, researchRow } from './leads_map.ts';
 import { TZ } from './mapping.ts';
 import { contactKeys } from './lead_keys.ts';
 
@@ -58,7 +58,27 @@ export async function syncLeads(): Promise<string> {
     if (error) throw new Error(`leads_mirror cleanup: ${error.message}`);
     await db.from('app_config').upsert({ key: 'leads_full_day', value: today, updated_at: now });
   }
+  // F61 (0072): researched, never messaged → lead_research (the Pipeline's Research count). Same
+  // pattern: changed pages every run, a full read once a day. A failure here never stops the mirror.
+  try { await syncResearch(db, full, rows, pages.filter((p) => p.archived || p.in_trash).map((p) => p.id), now); }
+  catch (e) { console.error('lead_research:', (e as Error).message); }
   // "Got it" marks whose lead Deal Desk has since marked paid (Pay status moved on) are done.
   const { data: tidied } = await db.rpc('tidy_paid_marks');
   return `${full ? 'full' : 'changed'}: ${keep.length} lead(s), ${drop.length} dropped, ${tidied ?? 0} paid mark(s) cleared`;
+}
+
+async function syncResearch(db: ReturnType<typeof admin>, full: boolean, changed: ReturnType<typeof leadRow>[], gone: string[], now: string) {
+  let rows = changed;
+  if (full) {
+    const pages = await queryAll(DS.leads, RESEARCH_FILTER);
+    rows = pages.filter((p) => !p.archived && !p.in_trash).map((p) => leadRow(p));
+  }
+  const keep = rows.filter(researchLead);
+  const drop = [...changed.filter((r) => !researchLead(r)).map((r) => r.notion_id), ...gone];
+  if (keep.length) {
+    const { error } = await db.from('lead_research').upsert(keep.map((r) => ({ ...researchRow(r), synced_at: now })), { onConflict: 'notion_id' });
+    if (error) throw new Error(error.message);
+  }
+  if (drop.length) await db.from('lead_research').delete().in('notion_id', drop);
+  if (full) await db.from('lead_research').delete().lt('synced_at', now);
 }

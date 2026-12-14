@@ -322,7 +322,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     rect('0', 4, w(m.collected), 6, 'g-coll');
     rect(String(Math.min(99.4, Number(w(m.goal)))), 0, '0.6', 14, 'g-goal');
     const owes = m.owes;
-    return panel('04', 'MONEY', 'ck-money', h('span', { class: 'ck-tag' }, m.month),
+    // Stats (F58): one tap to every number behind this panel.
+    return panel('04', 'MONEY', 'ck-money', h('span', { class: 'ck-tag' }, m.month, ' · ', h('button', { type: 'button', class: 'linkbtn', onclick: (() => ctx.go('stats')) as EventListener }, 'Stats')),
       h('div', { class: 'ck-nums' },
         h('div', {}, h('span', { class: 'ck-k' }, 'BOOKED'), h('b', { class: 'ck-num booked' }, money(m.booked))),
         h('div', {}, h('span', { class: 'ck-k' }, 'COLLECTED'), h('b', { class: 'ck-num coll' }, money(m.collected))),

@@ -7107,6 +7107,125 @@ begin
 end $$;
 update public.settings set auto_book = false where id = 1;
 
+
+-- 69. Stats (0069, F58). stats_board(p): crew get null; the partner gets counts but no money unless
+-- partner_money; the owner gets every key. Numbers checked on fixed fixtures in March 2001 (a custom
+-- range nothing real falls in), incl. Central-time edges: a lead at 23:30 on Mar 31 counts in March,
+-- one at 00:30 on Apr 1 does not. Period math: week / month / quarter windows for a known day.
+reset role;
+insert into public.leads_mirror (notion_id, business, status, warm, job_value, source, deal_stage, deal_type, collected, paid_on,
+                                 lead_cost, notion_created_at, notes, edited_at) values
+  ('rls69-alpha', 'Rls69 Alpha', 'Won', false, 2000, 'Thumbtack', 'Booked', 'Video', 2000, '2001-03-10', 50,
+   '2001-03-02 10:00 America/Chicago', null, '2001-03-10 10:00 America/Chicago'),
+  ('rls69-beta', 'Rls69 Beta', 'Lost', false, 1000, 'LinkedIn', 'Lost', 'Photo', null, null, null,
+   '2001-03-04 10:00 America/Chicago', '[REPLIED] then [LOST] went with a cheaper studio', '2001-03-20 10:00 America/Chicago'),
+  ('rls69-alpha-old', 'Rls69 Alpha', 'Won', false, 500, 'Referral', 'Closed-out', 'Photo', 500, '2001-01-20', null,
+   '2001-01-02 10:00 America/Chicago', null, '2001-01-20 10:00 America/Chicago'),
+  ('rls69-edge-in', 'Rls69 Edge In', 'Contacted', false, null, 'Cold email', null, null, null, null, null,
+   '2001-03-31 23:30 America/Chicago', null, '2001-03-31 23:30 America/Chicago'),
+  ('rls69-edge-out', 'Rls69 Edge Out', 'Contacted', false, null, 'Cold email', null, null, null, null, null,
+   '2001-04-01 00:30 America/Chicago', null, '2001-04-01 00:30 America/Chicago')
+on conflict (notion_id) do nothing;
+insert into public.deal_stage_log (lead_id, stage, at) values
+  ('rls69-alpha', 'Quoted', '2001-03-03 12:00 America/Chicago'), ('rls69-alpha', 'Booked', '2001-03-05 12:00 America/Chicago'),
+  ('rls69-beta', 'Quoted', '2001-03-06 12:00 America/Chicago'), ('rls69-beta', 'Lost', '2001-03-20 12:00 America/Chicago'),
+  ('rls69-alpha-old', 'Booked', '2001-01-15 12:00 America/Chicago');
+insert into public.shoots (id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-0000006900a1', 'Rls69 Alpha shoot', 'Video', '2001-03-12', 'done') on conflict (id) do nothing;
+insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000006900a1', 'rls69-alpha') on conflict do nothing;
+insert into public.tickets (id, group_id, shoot_id, part, title, day, due, status, person_id, delivered_at) values
+  ('00000000-0000-0000-0000-0000006900f1', '00000000-0000-0000-0000-0000006900aa', '00000000-0000-0000-0000-0000006900a1', 'shoot', 'Rls69 shoot', '2001-03-12', null, 'done', '00000000-0000-0000-0000-0000000000c1', null),
+  ('00000000-0000-0000-0000-0000006900f2', '00000000-0000-0000-0000-0000006900aa', null, 'edit', 'Rls69 edit', null, '2001-03-15', 'done', '00000000-0000-0000-0000-0000000000c1', '2001-03-14 15:00 America/Chicago')
+on conflict (id) do nothing;
+insert into public.hours (id, person_id, shoot_id, date, hours) values
+  ('00000000-0000-0000-0000-0000006900e1', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000006900a1', '2001-03-12', 4)
+on conflict (id) do nothing;
+insert into public.hours (id, person_id, ticket_id, date, hours) values
+  ('00000000-0000-0000-0000-0000006900e2', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000006900f2', '2001-03-13', 2)
+on conflict (id) do nothing;
+insert into public.hours_pay (hours_id, status, rate_at_time) values
+  ('00000000-0000-0000-0000-0000006900e1', 'paid', 30), ('00000000-0000-0000-0000-0000006900e2', 'approved', 30)
+on conflict (hours_id) do update set status = excluded.status, rate_at_time = excluded.rate_at_time;
+do $$
+begin
+  if has_function_privilege('authenticated', 'public.st_deals()', 'execute') or has_function_privilege('authenticated', 'public.st_hours()', 'execute')
+     or has_function_privilege('anon', 'public.stats_board(jsonb)', 'execute') or has_function_privilege('anon', 'public.stats_goal_set(numeric)', 'execute') then
+    raise exception 'FAIL: the app (or anon) can run a server-only stats function'; end if;
+  -- Period math (Central dates): Sun 2026-12-13.
+  if (select row(d0, d1)::text from public.st_period('{"period":"week"}', '2026-12-13')) <> '(2026-12-07,2026-12-13)'
+     or (select row(d0, d1)::text from public.st_period('{"period":"month"}', '2026-12-13')) <> '(2026-12-01,2026-12-31)'
+     or (select row(d0, d1)::text from public.st_period('{"period":"quarter"}', '2026-12-13')) <> '(2026-10-01,2026-12-31)'
+     or (select row(d0, d1)::text from public.st_period('{"period":"year"}', '2026-12-13')) <> '(2026-01-01,2026-12-31)' then
+    raise exception 'FAIL: stats period math'; end if;
+  if (select row(w0, w1)::text from public.st_windows('week', '2026-12-07', '2026-12-13') where i = 0) <> '(2026-10-19,2026-10-25)'
+     or (select row(w0, w1)::text from public.st_windows('month', '2026-12-01', '2026-12-31') where i = 6) <> '(2026-11-01,2026-11-30)'
+     or (select row(w0, w1)::text from public.st_windows('custom', '2001-03-01', '2001-03-31') where i = 6) <> '(2001-01-29,2001-02-28)' then
+    raise exception 'FAIL: stats windows'; end if;
+  perform pg_temp.rls_expect($q$select public.st_period('{"period":"custom","from":"2001-03-05","to":"2001-03-01"}', current_date)$q$, 'BAD_PERIOD');
+  perform pg_temp.rls_expect($q$select public.st_period('{"period":"decade"}', current_date)$q$, 'BAD_PERIOD');
+  if public.st_source('thumbtack lead') <> 'Thumbtack' or public.st_source('IG DM') <> 'Instagram' or public.st_service('Photo + video') <> 'Photo + video'
+     or public.st_lost_reason('x [LOST] went cheaper.') <> 'went cheaper' then raise exception 'FAIL: stats helpers'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  r jsonb := public.stats_board('{"period":"custom","from":"2001-03-01","to":"2001-03-31"}');
+  c jsonb := r -> 'w' -> 7;
+begin
+  if r is null or not (r ? 'w' and r ? 'lists' and r ? 'now') or jsonb_array_length(r -> 'w') <> 8 or not (r ->> 'money')::boolean
+     or r ->> 'from' <> '2001-03-01' or (r -> 'w' -> 6 ->> 'to') <> '2001-02-28' then raise exception 'FAIL: owner stats shape %', r - 'lists' - 'now'; end if;
+  if not (c ? 'booked' and c ? 'profit' and c ? 'mrr' and r -> 'lists' ? 'top_clients' and r -> 'now' ? 'outstanding' and r -> 'now' ? 'projected') then
+    raise exception 'FAIL: owner missing money keys'; end if;
+  if (c ->> 'booked')::numeric <> 2000 or (c ->> 'won')::int <> 1 or (c ->> 'lost')::int <> 1 or (c ->> 'win_rate')::int <> 50
+     or (c ->> 'lost_value')::numeric <> 1000 or (c ->> 'quoted')::int <> 2 or (c ->> 'avg_quote')::numeric <> 1500 or (c ->> 'close_days')::numeric <> 2.0
+     or (c ->> 'collected')::numeric <> 2000 or (c ->> 'lead_cost')::numeric <> 50 or (c ->> 'avg_job')::numeric <> 2000 then
+    raise exception 'FAIL: stats deal numbers %', c; end if;
+  if (c ->> 'researched')::int <> 3 or (c ->> 'contacted')::int <> 3 or (c ->> 'replied')::int <> 2 or (c ->> 'q_cohort')::int <> 2
+     or (c ->> 'won_cohort')::int <> 1 or (c ->> 'repeat_pct')::int <> 100 then raise exception 'FAIL: stats funnel / Central edges %', c; end if;
+  if (c ->> 'hours')::numeric <> 6 or (c ->> 'crew_cost')::numeric <> 180 or (c ->> 'crew_paid')::numeric <> 120 or (c ->> 'crew_owed')::numeric <> 60
+     or (c ->> 'profit')::numeric <> 1770 or (c ->> 'margin')::int <> 89 or (c ->> 'rate')::int <> 333 or (c ->> 'shoots')::int <> 1
+     or (c ->> 'job_cost')::numeric <> 180 then raise exception 'FAIL: stats crew / profit numbers %', c; end if;
+  if (c ->> 'delivered')::int <> 1 or (c ->> 'on_time')::int <> 100 or (c ->> 's2d')::numeric <> 2.0 then raise exception 'FAIL: stats delivery %', c; end if;
+  if (r -> 'w' -> 6 ->> 'booked')::numeric <> 0 or (r -> 'w' -> 5 ->> 'booked')::numeric <> 500 then raise exception 'FAIL: stats earlier windows %', r -> 'w'; end if;
+  if not exists (select 1 from jsonb_array_elements(r -> 'lists' -> 'by_source') e where e ->> 'name' = 'Repeat' and (e ->> 'value')::numeric = 2000)
+     or not exists (select 1 from jsonb_array_elements(r -> 'lists' -> 'rate_service') e where e ->> 'name' = 'Video' and (e ->> 'rate')::int = 333)
+     or not exists (select 1 from jsonb_array_elements(r -> 'lists' -> 'lost_reasons') e where e ->> 'reason' = 'went with a cheaper studio')
+     or (r -> 'lists' -> 'top_clients' -> 0 ->> 'name') <> 'Rls69 Alpha' then raise exception 'FAIL: stats lists %', r -> 'lists'; end if;
+  perform pg_temp.rls_expect($q$select public.stats_goal_set(5)$q$, 'BAD_GOAL');
+  if public.stats_goal_set(15000) <> 15000 then raise exception 'FAIL: goal answer'; end if;
+  if public.remote_goal() <> 15000 then raise exception 'FAIL: goal not saved'; end if;
+end $$;
+
+-- Partner without money: counts, no money keys. With partner_money: money too.
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare r jsonb := public.stats_board('{"period":"custom","from":"2001-03-01","to":"2001-03-31"}');
+begin
+  if r is null or (r ->> 'money')::boolean or (r -> 'w' -> 7 ->> 'won')::int <> 1 then raise exception 'FAIL: partner stats counts'; end if;
+  if exists (select 1 from jsonb_array_elements(r -> 'w') e where e ?| array['booked', 'collected', 'profit', 'crew_cost', 'mrr', 'avg_quote', 'won_value', 'rate'])
+     or r -> 'lists' ?| array['top_clients', 'by_source', 'by_service', 'rate_service'] or r -> 'now' ?| array['outstanding', 'projected', 'goal']
+     or r -> 'now' -> 'open_quotes' ? 'value' or r -> 'goal_month' <> 'null'::jsonb then raise exception 'FAIL: partner sees stats money'; end if;
+  perform pg_temp.rls_expect($q$select public.stats_goal_set(20000)$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+do $$
+begin
+  if not (public.stats_board('{"period":"custom","from":"2001-03-01","to":"2001-03-31"}') -> 'w' -> 7 ? 'booked') then
+    raise exception 'FAIL: partner with partner_money gets no stats money'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.stats_board('{"period":"month"}') is not null then raise exception 'FAIL: crew gets stats'; end if;
+  perform pg_temp.rls_expect($q$select public.stats_goal_set(20000)$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+
 reset role;
 
 select 'RLS OK' as result;

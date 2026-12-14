@@ -24,12 +24,13 @@ import { setStageTags, setSwitch } from '../lib/stagetags';
 import { askAgentFeed } from '../lib/agentslink';
 import { pipelineStuck } from '../lib/pipeline';
 import { ask } from '../lib/ask';
+import { cleanState, dryText, startClean, waitRun, type CleanState } from '../lib/leadcleanup';
 import { toast } from '../lib/undo';
 import { ago } from '../lib/when';
 import type { Ctx } from '../modules/types';
 
 type Group = 'data' | 'crew' | 'sales' | 'autopilot' | 'agents';
-type Key = RemoteAction | 'fill';
+type Key = RemoteAction | 'fill' | 'cleanleads';
 interface Btn { key: Key; label: string; hint: string; confirm?: 'remind' | 'nudge' }
 const BUTTONS: Record<'data' | 'crew' | 'sales', Btn[]> = {
   data: [
@@ -48,6 +49,8 @@ const BUTTONS: Record<'data' | 'crew' | 'sales', Btn[]> = {
     { key: 'scan', label: 'Scan for bookings', hint: 'Leads, intake, Deal Desk, messages' },
     { key: 'dealclock', label: 'Re-check deal clock', hint: 'Deposits, balances, follow-through' },
     { key: 'brief', label: 'Send 7:30 brief now', hint: 'To you only' },
+    // F61 (0072): dry run, then asks with the counts.
+    { key: 'cleanleads', label: 'Clean leads', hint: 'No reply in 30+ days → Lost, duplicates folded' },
   ],
 };
 const GROUPS: { key: Group; label: string }[] = [
@@ -58,7 +61,7 @@ const GROUPS: { key: Group; label: string }[] = [
 // rest in autopilot_jobs; auto_book is settings.auto_book. Any job not listed goes in Reports.
 const AP: { label: string; keys: string[] }[] = [
   { label: 'Money', keys: ['deal_clock', 'paid_to_notion', 'pay_status'] },
-  { label: 'Leads', keys: ['intake_match', 'stalled_writes', 'followup_list', 'stage_from_tags', 'auto_book'] },
+  { label: 'Leads', keys: ['intake_match', 'stalled_writes', 'followup_list', 'stage_from_tags', 'auto_book', 'lead_cleanup'] },
   { label: 'Crew', keys: ['ticket_escalation', 'recurring_shoots'] },
   // F57 (0068): reminders to Zuhayr's phone, autopilot_switches rows.
   { label: 'Reminders', keys: ['night_before', 'unassigned_alarm', 'grey_nudge', 'call_time'] },
@@ -66,10 +69,12 @@ const AP: { label: string; keys: string[] }[] = [
 ];
 const SWITCH_NAMES: Record<string, string> = {
   stage_from_tags: 'Stage from tags', auto_book: 'Auto-book confirmed texts',
+  lead_cleanup: 'Lead cleanup (nightly)',
   night_before: 'Night-before list', unassigned_alarm: 'No crew alarm', grey_nudge: 'Grey ticket nudge', call_time: 'Call time reminder',
 };
 // What each reminder does, shown until it has run once.
 const SWITCH_WHAT: Record<string, string> = {
+  lead_cleanup: '3:20 AM: no reply in 30+ days → Lost, duplicates folded',
   night_before: "8 PM: tomorrow's shoots and meetings, and what's missing",
   unassigned_alarm: 'Shoot within 48 h with an open spot. Once a day, again at 24 h',
   grey_nudge: 'Bookings waiting over 12 h. 10 AM and 6 PM',
@@ -98,6 +103,7 @@ const WORD: Record<Tone, string> = { ok: 'Done', wn: 'Running', dg: 'Failed', no
 export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   if (ctx.me.role !== 'owner') return;
   let st: Panel | null = null;
+  let clean: CleanState | null = null; // F61 lead cleanup: last runs
   let loaded = false;
   let timer: number | undefined;
   let quick = false; // a tap just happened: look again in 5 s, not 30
@@ -108,10 +114,10 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   let pick = ''; // the agent picked for Run agent
 
   const runs = () => st?.runs ?? {};
-  const running = () => Object.values(runs()).some((r) => r?.status === 'running');
+  const running = () => Object.values(runs()).some((r) => r?.status === 'running') || clean?.real?.status === 'running';
 
   async function load(): Promise<void> {
-    st = await remotePanel();
+    [st, clean] = await Promise.all([remotePanel(), cleanState()]);
     if (st && st.stuck === undefined) st.stuck = await pipelineStuck(); // server before 0062
     loaded = true;
     if (!host.isConnected) return;
@@ -134,6 +140,7 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
 
   async function tap(b: Btn): Promise<void> {
     if (b.key === 'fill') { void import('./whosfree').then((m) => { m.askUnfilled(); ctx.go('free'); }); return; }
+    if (b.key === 'cleanleads') { await cleanLeads(); return; }
     if (b.confirm) {
       const who = await remotePreview(b.confirm);
       if (!who) { toast("Couldn't load who gets it. Try again."); return; }
@@ -144,6 +151,24 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
         `Send to ${n}`, names))) return;
     }
     await go(b.key, () => remoteRun(b.key as RemoteAction));
+  }
+
+  /** Clean leads: a dry run, then ask with its counts, then the real run. */
+  async function cleanLeads(): Promise<void> {
+    busy.add('cleanleads');
+    draw();
+    const s = await startClean(true);
+    const r = 'error' in s ? null : await waitRun(s.id);
+    busy.delete('cleanleads');
+    draw();
+    if ('error' in s) { toast(s.error); return; }
+    if (!r) { toast('Still counting. Try again in a minute.'); return; }
+    if (r.status === 'error') { toast(r.result ?? "Didn't work."); return; }
+    const t = dryText(r);
+    if (t.nothing) { toast(t.question); return; }
+    if (!(await ask(t.question, 'Clean them', t.detail))) return;
+    await go('cleanleads', async () => { const x = await startClean(false); return 'error' in x ? x.error : null; },
+      'Cleaning. About 2 leads a second.');
   }
 
   // ------------------------------------------------------------ pieces
@@ -160,7 +185,8 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   }
 
   function row(b: Btn): HTMLElement {
-    const r = b.key === 'fill' ? undefined : runs()[b.key as RemoteAction];
+    const r = b.key === 'fill' ? undefined
+      : b.key === 'cleanleads' ? (clean?.real ?? undefined) as RemoteRun | undefined : runs()[b.key as RemoteAction];
     const t = tone(r);
     const off = busy.has(b.key) || r?.status === 'running';
     const when = !loaded || r?.status === 'running' ? '' : r ? ago(r.done_at ?? r.started_at) : ''; // the Run button says Running

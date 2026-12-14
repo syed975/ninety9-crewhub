@@ -339,7 +339,10 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
     });
 
     // F54: the Remote helper's to-do list (one press per row, newest last). No money in payloads.
-    if (remoteQ) await writeIfChanged('.tools/state/remote-queue.json', {
+    // Only written once there has been a press (or to empty an existing list), so quiet runs add no file.
+    let hadQueue = false;
+    try { await readFile(join(brain, '.tools/state/remote-queue.json')); hadQueue = true; } catch { /* none yet */ }
+    if (remoteQ && (remoteQ.length || hadQueue)) await writeIfChanged('.tools/state/remote-queue.json', {
       as_of: now.toISOString(),
       source: 'CrewHub prod',
       note: 'Open Remote presses for the Slate Remote helper (hourly chat). Do each once, then write Inbox/Slate/remote-<id>.json (status done|failed).',

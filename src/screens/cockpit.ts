@@ -17,12 +17,13 @@
 // runner and the agents. Live state comes from Realtime, plus a 10 s re-read only while a press is
 // open. One call loads the screen (cockpit_panel).
 import '../styles/cockpit.css';
+import '../styles/remotefinish.css'; // F59
 import { h } from '../lib/dom';
 import { ask } from '../lib/ask';
 import { toast } from '../lib/undo';
 import { ago, clock, day } from '../lib/when';
 import {
-  cockpitPanel, hotSeen, isOpen, mapsLink, money, onPress, openPresses, press, route,
+  cockpitPanel, hotSeen, isOpen, macLine, mapsLink, money, onPress, openPresses, press, route,
   type AgentCard, type Card, type CmdKind, type Cockpit, type Decision, type Press,
 } from '../lib/cockpit';
 import type { Ctx } from '../modules/types';
@@ -37,9 +38,12 @@ const OUTREACH = ['closer', 'email', 'linkedin'];
 // Mac-bound agents (scheduled tasks on Zuhayr's Mac): "Mac offline" shows on these.
 const MAC_BOUND = ['closer', 'deal', 'email', 'linkedin', 'research', 'systems'];
 const ACTION_SUB: Record<string, string> = {
-  scan: 'Booking Scanner · all chats, 7 days', pdf: 'Today + addresses', leads: 'Runs the Researcher', follow: 'Emails + Thumbtack',
-  deposits: 'Polite reminders', audits: '5 per run', owes: 'Money check', callsheet: 'Posts to #shoots', brief: 'To your phone', usage: 'Limits + spend',
+  scan: 'Booking Scanner · all chats, 7 days', pdf: 'Printable · next 14 days', leads: 'Runs the Researcher', follow: 'Emails + Thumbtack',
+  deposits: 'Polite reminders', audits: '5 per run', owes: 'Money check', callsheet: 'Posts to #shoots', brief: 'Today, from Slate', usage: 'What Slate knows',
 };
+// F59 (0070): answered by Slate in the same tap (no agent). Their pad shows the answer's first line.
+const INSTANT = ['owes', 'pdf', 'brief', 'usage'];
+const firstLine = (t: string | null | undefined) => (t ?? '').split('\n')[0];
 const CARD_NAME: Record<Card['type'], string> = { client_text: 'Client text', quote: 'Quote', plan: 'Monthly plan', audit: 'Audit', task: 'Task' };
 
 function muted(): boolean { try { return localStorage.getItem(MUTE_KEY) === '1'; } catch { return false; } }
@@ -180,6 +184,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     watched.add(r.row.id);
     const row = { steps: [], label: target, ...r.row } as Partial<Press> & { id: string };
     if (!isOpen(row.status as Press['status'])) { result = row as Press; buzz([30, 60, 30]); }
+    // F59: a helper press says when the helper runs (Queued · helper runs at 10:07 PM).
+    else if (row.status === 'queued' && row.steps?.[0]?.startsWith('Queued')) toast(row.steps[0]);
     apply(row);
     soon(1200); // the row's label and agents from the server
     return true;
@@ -189,6 +195,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   function ledFor(p: Press | undefined, idle: string, paused = false): { led: Led; sub: string; cls: string } {
     if (p && isOpen(p.status)) {
       const step = p.steps?.length ? p.steps[p.steps.length - 1] : p.status === 'queued' ? 'Sending…' : 'Started';
+      // F59: a press waiting for the helper says when it runs, not IN PROGRESS.
+      if (p.status === 'queued') return { led: 'run', sub: step.startsWith('Queued') ? step : 'Sending…', cls: 'run queued' };
       return { led: 'run', sub: 'IN PROGRESS · ' + step, cls: 'run' };
     }
     if (p && p.status === 'failed' && Date.now() - Date.parse(p.done_at ?? p.created_at) < DONE_FOR_MS) return { led: 'fail', sub: 'FAILED · ' + (p.error ?? 'Tap to retry'), cls: 'fail' };
@@ -373,17 +381,19 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
       return b;
     };
     const r = latest('refresh', 'all');
+    const rl = ledFor(r, 'Agents + Mac, now');
+    if (r && r.status === 'done' && rl.led === 'done') rl.sub = firstLine(r.result);
     return panel('05', 'MASTER', 'ck-master', h('span', { class: 'ck-tag danger' }, 'GUARDED'),
       h('div', { class: 'ck-grid3' },
         coverPad('all', allPaused, 'ALL', 'everything', 'Pause everything?', 'Every agent and the scanner stop until you resume.'),
         coverPad('outreach', outPaused, 'OUTREACH', 'Closer, Email, LinkedIn', 'Pause outreach?', 'The Closer, Email and LinkedIn stop messaging anyone.'),
-        pad({ id: 'ck-m-refresh', name: 'REFRESH', led: ledFor(r, 'agent status'), onTap: () => { void go('ck-m-refresh', 'refresh', 'all'); soon(300); } })));
+        pad({ id: 'ck-m-refresh', name: 'REFRESH', led: rl, onTap: () => { void go('ck-m-refresh', 'refresh', 'all'); soon(300); } })));
   }
 
   // ------------------------------------------------------------ 06 agents
 
   function agentSub(a: AgentCard): { text: string; tone: string } {
-    const mac = st!.mac.state === 'offline' && MAC_BOUND.includes(a.key);
+    const mac = macLine(st!.mac).state === 'offline' && MAC_BOUND.includes(a.key); // stale (2 h+) counts as offline
     const bits: string[] = [];
     if (a.last_run) bits.push('Last ' + clock(a.last_run));
     if (a.next_run) bits.push('Next ' + (Date.parse(a.next_run) - Date.now() > 20 * 3600e3 ? day(a.next_run.slice(0, 10)) : clock(a.next_run)));
@@ -448,7 +458,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         const id = 'ck-x-' + x.key;
         const p = latest('action', x.key);
         const l = ledFor(p, ACTION_SUB[x.key] ?? '');
-        if (p && p.status === 'done' && x.key === 'owes' && p.result) l.sub = p.result;
+        if (p && p.status === 'done' && INSTANT.includes(x.key) && p.result && l.led === 'done') l.sub = firstLine(p.result);
         if (x.key === 'scan' && p && p.status === 'done') l.sub = `${st!.scan_new} new on Schedule`;
         return pad({ id, name: x.label + (x.risky ? ' *' : ''), led: l, risky: x.risky,
           onTap: () => void go(id, 'action', x.key, {}, x.risky ? { q: x.label + '?', yes: 'Do it', detail: riskyText(x.key) } : undefined) });
@@ -517,12 +527,12 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
       h('label', { for: 'ck-cmd', class: 'sr-only' }, 'Command'),
       h('div', { class: 'ck-cmdrow' }, box, send),
       h('div', { class: 'ck-cmdto' }, line, sel),
-      status && p ? h('p', { class: 'ck-status ' + status.cls }, ledEl(status.led), `${p.label}: ${p.status === 'done' ? 'DONE · ' + (p.result ?? '') : status.sub}`) : null);
+      status && p ? h('p', { class: 'ck-status ' + status.cls }, ledEl(status.led), `${p.label}: ${p.status === 'done' ? 'DONE · ' + firstLine(p.result) : status.sub}`) : null);
   }
 
   // ------------------------------------------------------------ 09 log
 
-  const WORD: Record<Press['status'], string> = { queued: 'Sending', picked: 'Started', running: 'In progress', done: 'Done', failed: 'Failed' };
+  const WORD: Record<Press['status'], string> = { queued: 'Queued', picked: 'Started', running: 'In progress', done: 'Done', failed: 'Failed' };
   const LED_OF: Record<Press['status'], Led> = { queued: 'run', picked: 'run', running: 'run', done: 'done', failed: 'fail' };
   function activity(): HTMLElement {
     const rows = logAll ? log() : log().slice(0, 8);
@@ -531,7 +541,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         ledEl(LED_OF[p.status]),
         h('div', { class: 'ck-l-m' },
           h('div', { class: 'ck-l-t' }, h('b', {}, p.label), h('span', { class: 'ck-when' }, ago(p.created_at))),
-          h('span', { class: 'ck-sub' }, `${WORD[p.status]}${p.status === 'failed' && p.error ? ' · ' + p.error : p.status === 'done' && p.result ? ' · ' + p.result
+          h('span', { class: 'ck-sub' }, `${WORD[p.status]}${p.status === 'failed' && p.error ? ' · ' + p.error : p.status === 'done' && p.result ? ' · ' + firstLine(p.result)
             : p.steps?.length ? ' · ' + p.steps[p.steps.length - 1] : ''}`),
           p.session_url ? h('a', { class: 'linkbtn ck-run', href: p.session_url, target: '_blank', rel: 'noopener' }, 'Open run') : null))))
         : h('p', { class: 'empty' }, 'No presses yet.'),
@@ -587,9 +597,12 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     return h('div', { class: 'ck-result ' + (ok ? 'ok' : 'bad'), role: 'status' },
       h('div', { class: 'ck-result-h' }, h('span', {}, `${ok ? 'DONE' : 'FAILED'} · ${r.label.toUpperCase()}`),
         h('button', { type: 'button', class: 'ck-x', 'aria-label': 'Close result', onclick: (() => { result = null; draw(); }) as EventListener }, '×')),
-      h('p', {}, ok ? r.result ?? 'Done.' : r.error ?? 'It did not work.'),
-      ...(r.steps ?? []).slice(-3).map((s) => h('p', { class: 'ck-sub' }, s)),
+      // F59: an answer is one line per item; the first is the summary.
+      ...(ok ? (r.result ?? 'Done.').split('\n') : [r.error ?? 'It did not work.']).slice(0, 12)
+        .map((line, i) => h('p', { class: i === 0 ? 'ck-res1' : 'ck-resl' }, line)),
+      ...(r.steps ?? []).filter((s) => s !== 'Answered from Slate').slice(-3).map((s) => h('p', { class: 'ck-sub' }, s)),
       h('div', { class: 'ck-row2' },
+        ok && r.link ? h('a', { class: 'btn small primary', href: r.link, target: '_blank', rel: 'noopener' }, 'Open schedule') : null,
         r.session_url ? h('a', { class: 'btn small', href: r.session_url, target: '_blank', rel: 'noopener' }, 'Open run') : null,
         !ok && again ? h('button', { type: 'button', class: 'btn small primary', onclick: (() => {
           result = null; const [k, t, pl] = again; void go('ck-retry', k, t, pl);
@@ -602,7 +615,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     const ag = st?.agents ?? [];
     const on = ag.filter((a) => a.state !== 'paused').length;
     const running = log().filter((p) => isOpen(p.status)).length;
-    const mac = st?.mac.state ?? 'unknown';
+    const mac = macLine(st?.mac); // F59: online / offline with the time / not seen yet
     const tile = (k: string, v: string, tone: string, label: string) =>
       h('div', { class: 'ck-tile ' + tone, role: 'group', 'aria-label': label }, h('span', { class: 'ck-k' }, k), h('b', { class: 'ck-num' }, v));
     const mute = h('button', { type: 'button', class: 'ck-mute', 'aria-pressed': String(muted()), 'aria-label': muted() ? 'Click sound off. Turn on.' : 'Click sound on. Turn off.' },
@@ -614,8 +627,9 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         mute),
       h('div', { class: 'ck-tiles' },
         tile('AGENTS', loaded && st ? `${on}/${ag.length} ON` : '–', on === ag.length ? 'ok' : 'warn', `${on} of ${ag.length} agents on`),
-        tile('MAC', mac === 'online' ? 'ONLINE' : mac === 'offline' ? 'OFFLINE' : 'UNKNOWN', mac === 'online' ? 'ok' : mac === 'offline' ? 'bad' : '', `Mac ${mac}`),
-        tile('RUNNING', String(running), running ? 'warn' : '', `${running} running`)));
+        tile('MAC', !loaded || !st ? '–' : mac.state === 'online' ? 'ONLINE' : mac.state === 'offline' ? 'OFFLINE' : 'NOT SEEN', mac.state === 'online' ? 'ok' : mac.state === 'offline' ? 'bad' : '', mac.text),
+        tile('RUNNING', String(running), running ? 'warn' : '', `${running} running`)),
+      loaded && st ? h('p', { class: 'ck-sub ck-macline ' + mac.state }, mac.text) : null);
   }
 
   function draw(): void {

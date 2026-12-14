@@ -76,6 +76,8 @@ async function render(): Promise<void> {
   // Public page, no sign-in needed (linked from Google's sign-in screen).
   if (window.location.pathname === '/privacy') return show(privacyScreen());
   if (!configured) return show(setupMissingScreen());
+  // F59: Remote → Schedule PDF's print page (a 24-hour link, no sign-in needed).
+  if (window.location.pathname === '/print/schedule') return show(await (await import('./screens/printschedule')).printSchedule());
   // "Link my Slack" from Slack: keep the code (it survives sign-in) and stay on this page.
   catchSlackCode();
   const session = await getSession();

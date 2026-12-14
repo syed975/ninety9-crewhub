@@ -7,9 +7,10 @@
 //
 //   SUPABASE_ACCESS_TOKEN=... node scripts/brain-sync.mjs --brain brain --sha <commit> --target staging --changed changed.txt
 //   node scripts/brain-sync.mjs --brain ../ninety9-brain --dry-run       (build + check + print, send and write nothing)
+//   ... --target both --remote-only --changed changed.txt   (F59: the light Remote sync only, remote-sync.yml)
 import { writeFile } from 'node:fs/promises';
 import { buildSnapshot, validateSnapshot } from './brain-snapshot.mjs';
-import { plan, syncOnce } from './brain-sync-core.mjs';
+import { plan, remoteOnce, syncOnce } from './brain-sync-core.mjs';
 import { nodeGit } from './brain-branches.mjs';
 
 const PROJECTS = { staging: 'jvwzybnmdsnmrefdjaaj', prod: 'oghbznqrrsslqutkgsaz' };
@@ -45,6 +46,8 @@ async function query(project, sql) {
 
 try {
   // git: read the claude/* branch tips the workflow fetched (runner files, 0067). Read only.
-  const r = await syncOnce({ brain, sha: arg('sha', ''), target, query, git: nodeGit(brain) });
+  const r = args.includes('--remote-only')
+    ? await remoteOnce({ brain, target, query })
+    : await syncOnce({ brain, sha: arg('sha', ''), target, query, git: nodeGit(brain) });
   if (changedOut) await writeFile(changedOut, r.changed.join('\n') + (r.changed.length ? '\n' : ''));
 } catch (e) { die(e.message); }

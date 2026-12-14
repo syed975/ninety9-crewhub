@@ -29,12 +29,16 @@ export function envelopes(text, file) {
   return list.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 50).map((x) => ({ ...x, _file: file }));
 }
 
-/** Read Inbox/Slate/*.json. Returns { rows, good: [file names], bad: [file names] }. */
-export async function readInbox(brain) {
+/** The Remote helper's files (F59): remote-<press id>.json and remote-status.json. Only the light
+ *  Remote sync (remoteOnce) reads these; the full sync leaves them, so the two never move the same file. */
+export const isRemoteFile = (name) => /^remote-/i.test(name);
+
+/** Read Inbox/Slate/*.json (only names that pass `keep`). Returns { rows, good: [file names], bad: [file names] }. */
+export async function readInbox(brain, keep = () => true) {
   let names = [];
   try {
     names = (await readdir(join(brain, INBOX), { withFileTypes: true }))
-      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json')).map((d) => d.name).sort().slice(0, MAX_FILES);
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json') && keep(d.name)).map((d) => d.name).sort().slice(0, MAX_FILES);
   } catch { return { rows: [], good: [], bad: [] }; }
   const rows = [];
   const good = [];

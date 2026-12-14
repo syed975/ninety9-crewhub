@@ -27,6 +27,9 @@
 # per 2 minutes, so its result lands without waiting for the 3-hourly run. A DROP press (0067) kicks it
 # every 2 minutes while open, and the runner's files on claude/* branches are imported too.
 #
+# F59 (0070): the Remote helper's files (Inbox/Slate/remote-*.json) and .tools/state/remote-queue.json
+# moved to the light run, remote-sync.yml (every 15 min + on each press). This run leaves them alone.
+#
 # Sales desk (0039): the sales-desk Edge Function sends repository_dispatch "brain-sync" when
 # Zuhayr queues an agent command, so it lands in the brain in about a minute instead of at the
 # next :17. Same job and target as the hourly run; the 8 AM–11 PM gate doesn't apply to it.

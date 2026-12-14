@@ -5,7 +5,7 @@
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { COMMAND_PATH, commandNote, commandPath, syncOnce } from '../../scripts/brain-sync-core.mjs';
+import { COMMAND_PATH, commandNote, commandPath, remoteOnce, syncOnce } from '../../scripts/brain-sync-core.mjs';
 
 const fixture = new URL('./fixture', import.meta.url).pathname;
 const now = new Date('2026-12-13T22:00:00Z');
@@ -28,10 +28,11 @@ Deno.test('remote handoff: from Zuhayr (via Remote), remote_id, the command_id l
   assert(old.includes('from: Zuhayr (via Slate)') && !old.includes('remote_id'));
 });
 
-function fakeDb(decided: unknown[] = []) {
+function fakeDb(decided: unknown[] = [], queue: unknown[] = []) {
   const calls: { project: string; sql: string }[] = [];
   const query = (project: string, sql: string) => {
     calls.push({ project, sql });
+    if (sql.includes('remote_queue_export()')) return Promise.resolve([{ q: queue }]);
     if (sql.includes('to_regproc')) return Promise.resolve([{ ok: true }]);
     if (sql.includes('to_regclass')) return Promise.resolve([{ ok: false }]);
     if (sql.includes('remote_decisions_export')) return Promise.resolve([{ d: decided }]);
@@ -53,13 +54,14 @@ async function brain(files: Record<string, string>): Promise<string> {
 const ANSWER = { v: 1, agent: 'Remote runner', kind: 'status', title: 'Deal Desk ran', ref: `remote-${RID}`,
   data: { command_id: RID, status: 'done', steps: ['Firing Deal Desk', 'Done'], result: '43 deals checked' } };
 
-Deno.test('prod: the runner answer goes to agent_feed_import (routed in SQL) and moves to done', async () => {
+Deno.test('F59 full sync: leaves the helper files and the queue to the light run, still writes decisions', async () => {
   const b = await brain({ [`remote-${RID}.json`]: JSON.stringify(ANSWER) });
   const db = fakeDb([{ id: RID, key: 'rep:1', question: 'Diana: who shoots?', choice: 'Hadi', agent: 'Deal Desk', status: 'queued', at: '2026-12-13T21:00:00Z' }]);
   const r = await syncOnce({ brain: b, sha: 'abc1234', target: 'prod', query: db.query, now, log: quiet });
-  const imp = db.calls.find((c) => c.sql.includes('public.agent_feed_import('));
-  assert(imp && imp.project === 'prod' && imp.sql.includes(`"command_id":"${RID}"`) && imp.sql.includes('"steps":["Firing Deal Desk","Done"]'));
-  assert(r.changed.includes(`Inbox/Slate/done/2026-12-13/remote-${RID}.json`));
+  assert(!db.calls.some((c) => c.sql.includes(`"command_id":"${RID}"`)));
+  assert(!r.changed.some((p) => p.includes(`remote-${RID}`) || p.includes('remote-queue.json')), r.changed.join(','));
+  // The query that failed every prod run (a `label` column on remote_commands) is gone.
+  assert(!db.calls.some((c) => /select id, kind, target, label/.test(c.sql)));
   const f = JSON.parse(await readFile(join(b, '.tools/state/crewhub-decisions.json'), 'utf8'));
   assertEquals(f.decisions, [{ id: RID, key: 'rep:1', question: 'Diana: who shoots?', choice: 'Hadi', agent: 'Deal Desk', status: 'queued', at: '2026-12-13T21:00:00Z' }]);
   assert(r.changed.includes('.tools/state/crewhub-decisions.json'));
@@ -72,5 +74,28 @@ Deno.test('staging: no runner import, no decisions file', async () => {
   const r = await syncOnce({ brain: b, sha: 'abc1234', target: 'staging', query: db.query, now, log: quiet });
   assert(!db.calls.some((c) => c.sql.includes('agent_feed_import') || c.sql.includes('remote_decisions_export')));
   assertEquals(r.changed, []);
+  await Deno.remove(b, { recursive: true });
+});
+
+Deno.test('F59 light run: helper answers to agent_feed_import, moved to done, queue file with helper_at', async () => {
+  const b = await brain({ [`remote-${RID}.json`]: JSON.stringify(ANSWER), 'remote-status.json': JSON.stringify({ v: 1, agent: 'Slate Remote helper', kind: 'status', title: 'Status', data: { mac: 'online', mac_seen_at: '2026-12-13T21:50:00Z', agents: [] } }),
+    'lead-x.json': JSON.stringify({ v: 1, agent: 'Researcher', kind: 'lead', title: 'x' }) });
+  const queue = [{ id: CMD.id, kind: 'run', target: 'closer', label: 'Run closer', payload: { agents: ['Marketplace Closer'] }, status: 'queued', steps: ['Queued · helper runs at 4:07 PM'], helper_at: '2026-12-13T22:07:00Z', created_at: '2026-12-13T21:59:00Z' }];
+  const db = fakeDb([], queue);
+  const r = await remoteOnce({ brain: b, target: 'both', query: db.query, now, log: quiet });
+  const imp = db.calls.find((c) => c.sql.includes('public.agent_feed_import('));
+  assert(imp && imp.project === 'prod' && imp.sql.includes(`"command_id":"${RID}"`) && imp.sql.includes('"mac_seen_at":"2026-12-13T21:50:00Z"'));
+  assert(!imp.sql.includes('Researcher'), 'only remote-*.json');
+  assert(r.changed.includes(`Inbox/Slate/done/2026-12-13/remote-${RID}.json`) && r.changed.includes('Inbox/Slate/done/2026-12-13/remote-status.json'));
+  assert(!r.changed.some((p) => p.includes('lead-x')));
+  const f = JSON.parse(await readFile(join(b, '.tools/state/remote-queue.json'), 'utf8'));
+  assertEquals(f.presses, [{ id: CMD.id, kind: 'run', target: 'closer', label: 'Run closer', payload: { agents: ['Marketplace Closer'] }, status: 'queued', helper_at: '2026-12-13T22:07:00Z', created_at: '2026-12-13T21:59:00Z' }]);
+  // Same queue again: no write.
+  const r2 = await remoteOnce({ brain: b, target: 'prod', query: fakeDb([], queue).query, now: new Date('2026-12-13T22:15:00Z'), log: quiet });
+  assertEquals(r2.changed, []);
+  // Staging: nothing at all.
+  const db3 = fakeDb([], queue);
+  assertEquals((await remoteOnce({ brain: b, target: 'staging', query: db3.query, now, log: quiet })).changed, []);
+  assertEquals(db3.calls.length, 0);
   await Deno.remove(b, { recursive: true });
 });

@@ -5787,7 +5787,11 @@ begin
   select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 's:00000000-0000-0000-0000-0000000057e0';
   if c is null or (c ->> 'stage')::int <> 7 or c ->> 'stuck' <> 'Edit late 2 days' or c ->> 'act_ticket' <> '00000000-0000-0000-0000-0000000057e2' then
     raise exception 'FAIL: edit late card %', c; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'client' = 'Rls57 Lead Found';
+  -- The board shows the top 400 cards; on prod (hundreds of real leads) a fresh researched lead can fall
+  -- below that cut, so look it up with the stage + who filters instead of the full board.
+  select e into c from jsonb_array_elements(public.pipeline_board(jsonb_build_object('stage', '1',
+           'who', (select a.id::text from public.sales_agents a where a.name = 'Rls57 Agent' limit 1))) -> 'cards') e
+   where e ->> 'client' = 'Rls57 Lead Found';
   if c is null or (c ->> 'stage')::int <> 1 or c ->> 'niche' <> 'Dental' or c ->> 'agent' <> 'Rls57 Agent' then raise exception 'FAIL: researched card %', c; end if;
   -- Stuck float to the top.
   if exists (select 1 from jsonb_array_elements(j -> 'cards') with ordinality a(e, i), jsonb_array_elements(j -> 'cards') with ordinality b(f, n)

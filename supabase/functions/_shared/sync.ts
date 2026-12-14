@@ -27,6 +27,7 @@ import { overdueGear } from './gear.ts';
 import { fieldNudges } from './field.ts';
 import { megaFolders } from './mega_step.ts';
 import { runAutopilot } from './autopilot.ts';
+import { type Lease, sendOnce, withLease } from './slack_once.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -187,8 +188,13 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     const crew = people.filter((p) => (held ?? []).some((t) => t.person_id === p.id));
     if (!crew.length) return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
     const { data: cl } = client_id ? await db.from('clients').select('private').eq('id', client_id).maybeSingle() : { data: null };
-    await post(CHANNELS.shoots, `Booked: ${publicTitle(f.title, Boolean(cl?.private), f.kind)} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''} · ${crew.map((p) => first(p.name)).join(', ')}`);
-    await db.from('shoots').update({ slack_posted_at: new Date().toISOString() }).eq('id', shoot.id);
+    // Claimed first (0073): the webhook and the 5-minute job can sync the same page at once.
+    await sendOnce({
+      claim: async () => Boolean((await db.from('shoots').update({ slack_posted_at: new Date().toISOString() })
+        .eq('id', shoot.id).is('slack_posted_at', null).select('id')).data?.length),
+      send: () => post(CHANNELS.shoots, `Booked: ${publicTitle(f.title, Boolean(cl?.private), f.kind)} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''} · ${crew.map((p) => first(p.name)).join(', ')}`),
+      release: async () => { await db.from('shoots').update({ slack_posted_at: null }).eq('id', shoot.id); },
+    });
   }
   return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
 }
@@ -290,13 +296,41 @@ async function ticketLites(ids: string[]): Promise<(TicketLite & { status: strin
   });
 }
 
+/**
+ * One slackSweep at a time (0073). Sweeps start from the 5-minute job, every Notion webhook event
+ * and Remote → Sync, often at the same moment. A run that can't get the lease skips: the one
+ * holding it does the work. If the lease functions aren't deployed yet, run anyway (the claims
+ * below still stop duplicate posts).
+ */
+function sweepLease(): Lease {
+  const holder = crypto.randomUUID();
+  return {
+    take: async () => {
+      const { data, error } = await admin().rpc('slack_lock_take', { p_name: 'slack_sweep', p_holder: holder, p_ttl_seconds: 240 });
+      if (error) { console.error(`slack_lock_take: ${error.message}`); return { ok: false, missing: true }; }
+      return { ok: data === true };
+    },
+    drop: async () => { await admin().rpc('slack_lock_drop', { p_name: 'slack_sweep', p_holder: holder }); },
+  };
+}
+
 export async function slackSweep(people: Person[]): Promise<string> {
+  const out = await withLease(sweepLease(), () => slackSweepLocked(people));
+  return out ?? 'slack skipped: another sweep is running';
+}
+
+/** Rows a conditional update changed. Only the run that changed them sends anything. */
+// deno-lint-ignore no-explicit-any
+const changed = async (q: PromiseLike<{ data: any[] | null }>): Promise<string[]> => ((await q).data ?? []).map((r) => r.id);
+
+async function slackSweepLocked(people: Person[]): Promise<string> {
   const db = admin();
   let posted = 0, announced = 0, reminded = 0;
 
   // 1. New open tickets → one #tickets post per job, with Grab buttons, if the posting rule
   //    allows it (shouldPost). A job is posted once (posted_at); a recurring series at most
-  //    once per week (seriesKey).
+  //    once per week (seriesKey). The group is claimed (posted_at set where still null) BEFORE
+  //    posting, so two sweeps can never both post it; if Slack says no, the claim is undone.
   const today = centralToday();
   const { data: fresh } = await db.from('tickets').select('id, group_id').eq('status', 'open').eq('is_test', false).is('posted_at', null).limit(200);
   const groups = [...new Set((fresh ?? []).map((t) => t.group_id))];
@@ -311,9 +345,15 @@ export async function slackSweep(people: Person[]): Promise<string> {
     const key = all?.[0] ? seriesKey(all[0].title, all[0].day) : null;
     if (key && postedSeries.has(key)) continue;
     const msg = ticketBlocks(open);
-    const res = await post(CHANNELS.tickets, msg.text, msg.blocks);
-    if (!res.ok) continue;
-    await db.from('tickets').update({ slack_channel: res.channel, slack_ts: res.ts, posted_at: new Date().toISOString() }).eq('group_id', g);
+    let mine: string[] = [];
+    const r = await sendOnce({
+      claim: async () => (mine = await changed(db.from('tickets').update({ posted_at: new Date().toISOString() })
+        .eq('group_id', g).is('posted_at', null).select('id'))).length > 0,
+      send: () => post(CHANNELS.tickets, msg.text, msg.blocks),
+      release: async () => { await db.from('tickets').update({ posted_at: null }).in('id', mine); },
+      save: async (res) => { await db.from('tickets').update({ slack_channel: res.channel, slack_ts: res.ts }).eq('group_id', g); },
+    });
+    if (r !== 'sent') continue;
     if (key) postedSeries.add(key);
     posted++;
   }
@@ -323,6 +363,10 @@ export async function slackSweep(people: Person[]): Promise<string> {
     .in('status', ['grabbed', 'in_progress']).is('grab_announced_at', null).limit(50);
   const seenGroups = new Set<string>();
   for (const t of grabbed ?? []) {
+    // Claimed first: only the sweep that sets grab_announced_at sends the DM and the #edits line.
+    const won = await changed(db.from('tickets').update({ grab_announced_at: new Date().toISOString() })
+      .eq('id', t.id).is('grab_announced_at', null).select('id'));
+    if (!won.length) continue;
     if (t.slack_ts && !seenGroups.has(t.group_id)) {
       seenGroups.add(t.group_id);
       const { data: all } = await db.from('tickets').select('id').eq('group_id', t.group_id).neq('status', 'cancelled');
@@ -335,7 +379,6 @@ export async function slackSweep(people: Person[]): Promise<string> {
       await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your Slate page`, 'grab');
       if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${publicTitle(t.title, false)}`);
     }
-    await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('id', t.id);
     announced++;
   }
 
@@ -349,11 +392,14 @@ export async function slackSweep(people: Person[]): Promise<string> {
       .in('status', ['grabbed', 'in_progress']).is('reminded_at', null).not('person_id', 'is', null)
       .or(`and(part.eq.shoot,day.eq.${tm}),and(part.neq.shoot,due.eq.${tm})`);
     for (const t of due ?? []) {
+      // Claimed first, like the grab notices: one "Due tomorrow" DM per ticket.
+      const won = await changed(db.from('tickets').update({ reminded_at: new Date().toISOString() })
+        .eq('id', t.id).is('reminded_at', null).select('id'));
+      if (!won.length) continue;
       const text = t.part === 'shoot'
         ? `Tomorrow: ${t.title}${t.start_time ? ' at ' + t.start_time : ''}${t.place ? ' · ' + t.place : ''}`
         : `Due tomorrow: ${t.title}`;
       await dmPerson(people, t.person_id, text);
-      await db.from('tickets').update({ reminded_at: new Date().toISOString() }).eq('id', t.id);
       reminded++;
     }
   }

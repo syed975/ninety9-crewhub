@@ -7713,13 +7713,6 @@ begin
      or public.st_lost_reason('[LOST] went with someone cheaper') <> 'went with someone cheaper' then raise exception 'FAIL: st_lost_reason'; end if;
 end $$;
 
--- The board caps cards at 400 per stage; prod has ~700 contacted leads, so read the rule results
--- straight from pipeline_rows for the fixtures (captured before switching to the owner role).
-reset role;
-create temp table rls72_rows as select r.key, to_jsonb(r) as j from public.pipeline_rows(null) r where r.key like 'l:72000000%' or r.key like 'q:72000000%';
-grant select on rls72_rows to authenticated;
-create or replace function pg_temp.r72(k text) returns jsonb language sql as $f$ select j from rls72_rows where key = k $f$;
-
 -- Zuhayr: reads the log and runs; the board follows the new rules; start / state work.
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
@@ -7732,20 +7725,20 @@ begin
   perform pg_temp.rls_expect($q$insert into public.lead_cleanup_log (notion_id, kind) values ('rls72-x', 'stale')$q$, 'permission denied');
   perform pg_temp.rls_expect($q$delete from public.lead_cleanup_log where id = '00000000-0000-0000-0000-0000007200d1'$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.lead_cleanup_done('00000000-0000-0000-0000-0000007200c1', true, 'x')$q$, 'permission denied');
-  c := pg_temp.r72('l:720000000000000000000000000000a1');
+  c := pg_temp.pl_card('l:720000000000000000000000000000a1');
   if c is null or (c ->> 'stage')::int <> 2 or c ->> 'sub' <> 'contacted' or c ->> 'stuck' is not null then raise exception 'FAIL: cold contacted lead is stuck %', c; end if;
-  c := pg_temp.r72('l:720000000000000000000000000000a2');
+  c := pg_temp.pl_card('l:720000000000000000000000000000a2');
   if c is null or c ->> 'stuck' is not null then raise exception 'FAIL: cold lead with a passed follow-up is stuck %', c; end if;
-  c := pg_temp.r72('l:720000000000000000000000000000a3');
+  c := pg_temp.pl_card('l:720000000000000000000000000000a3');
   if c is null or c ->> 'sub' <> 'replied' or c ->> 'stuck' <> 'Follow-up was due yesterday' then raise exception 'FAIL: replied lead, follow-up passed %', c; end if;
-  c := pg_temp.r72('l:720000000000000000000000000000a4');
+  c := pg_temp.pl_card('l:720000000000000000000000000000a4');
   if c is null or (c ->> 'stage')::int <> 3 or c ->> 'stuck' is not null then raise exception 'FAIL: fresh quote is stuck %', c; end if;
-  c := pg_temp.r72('l:720000000000000000000000000000a5');
+  c := pg_temp.pl_card('l:720000000000000000000000000000a5');
   if c is null or c ->> 'stuck' <> 'Quote sent, quiet 8 days' then raise exception 'FAIL: quiet quote %', c; end if;
-  if pg_temp.r72('l:720000000000000000000000000000a6') is not null then raise exception 'FAIL: a Lost lead is on the board'; end if;
-  c := pg_temp.r72('l:720000000000000000000000000000a7');
+  if pg_temp.pl_card('l:720000000000000000000000000000a6') is not null then raise exception 'FAIL: a Lost lead is on the board'; end if;
+  c := pg_temp.pl_card('l:720000000000000000000000000000a7');
   if c is null or (c ->> 'stage')::int <> 1 or c ->> 'stuck' is not null then raise exception 'FAIL: Status New at Stage 4 is not Research %', c; end if;
-  c := pg_temp.r72('q:720000000000000000000000000000b1');
+  c := pg_temp.pl_card('q:720000000000000000000000000000b1');
   if c is null or (c ->> 'stage')::int <> 1 or c ->> 'niche' <> 'Dental' or c ->> 'stuck' is not null or c ->> 'act' <> 'notion' then raise exception 'FAIL: research card %', c; end if;
   b := public.pipeline_board('{}');
   if (b -> 'stages' -> 0 ->> 'count')::int < 1 or (b -> 'stages' -> 0 ->> 'stuck')::int <> 0 then raise exception 'FAIL: research count %', b -> 'stages' -> 0; end if;
@@ -7817,6 +7810,52 @@ do $$ begin
 end $$;
 reset role;
 
+reset role;
+
+-- ================================================================ 73 Slack posts once (lease)
+-- slack_lock_take / slack_lock_drop: service role only. One holder at a time until it drops the lease
+-- or it expires. slack_locks: Zuhayr reads, nobody writes from the app. Test lease names start rls73.
+reset role;
+set local role service_role;
+do $$ begin
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a1', 60) then raise exception 'FAIL: free lease not taken'; end if;
+  if public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a2', 60) then raise exception 'FAIL: second sweep got a held lease'; end if;
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a1', 60) then raise exception 'FAIL: holder could not renew'; end if;
+  if public.slack_lock_drop('rls73_sweep', '00000000-0000-0000-0000-0000007300a2') then raise exception 'FAIL: other holder dropped the lease'; end if;
+  if not public.slack_lock_drop('rls73_sweep', '00000000-0000-0000-0000-0000007300a1') then raise exception 'FAIL: holder could not drop'; end if;
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a2', 60) then raise exception 'FAIL: dropped lease not free'; end if;
+  update public.slack_locks set expires_at = now() - interval '1 second' where name = 'rls73_sweep';
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a1', 60) then raise exception 'FAIL: expired lease not taken'; end if;
+end $$;
+reset role;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.slack_lock_take(text, uuid, int)', 'execute')
+     or has_function_privilege('anon', 'public.slack_lock_take(text, uuid, int)', 'execute')
+     or has_function_privilege('authenticated', 'public.slack_lock_drop(text, uuid)', 'execute') then
+    raise exception 'FAIL: app users can take the Slack lease'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.slack_locks where name = 'rls73_sweep') then raise exception 'FAIL: owner cannot read slack_locks'; end if;
+  perform pg_temp.rls_expect($q$insert into public.slack_locks (name, holder, expires_at) values ('rls73_x', gen_random_uuid(), now())$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.slack_locks where name = 'rls73_sweep') then raise exception 'FAIL: partner reads slack_locks'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.slack_locks where name = 'rls73_sweep') then raise exception 'FAIL: crew reads slack_locks'; end if;
+  perform pg_temp.rls_expect($q$select public.slack_lock_take('rls73_sweep', gen_random_uuid(), 60)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$delete from public.slack_locks$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.slack_locks$q$, 'permission denied');
+end $$;
 reset role;
 
 select 'RLS OK' as result;

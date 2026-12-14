@@ -15,7 +15,7 @@
 // Every button is a 64 px pad with an LED: grey idle, blue ready, amber pulsing in progress,
 // green done, red failed. A press only writes a remote_commands row; the server fires the Remote
 // runner and the agents. Live state comes from Realtime, plus a 10 s re-read only while a press is
-// open. One call loads the screen (cockpit_panel).
+// open. One call loads the screen (cockpit_view, 0071: cockpit_panel with Booked and Today fixed).
 import '../styles/cockpit.css';
 import '../styles/remotefinish.css'; // F59
 import { h } from '../lib/dom';
@@ -337,6 +337,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         h('div', {}, h('span', { class: 'ck-k' }, 'COLLECTED'), h('b', { class: 'ck-num coll' }, money(m.collected))),
         h('div', {}, h('span', { class: 'ck-k' }, 'GOAL'), h('b', { class: 'ck-num' }, `${money(m.goal / 1000)}K`))),
       h('p', { class: 'ck-sub ck-togo' }, m.collected >= m.goal ? 'Goal hit this month.' : `${money(m.goal - m.collected)} to go this month`),
+      // 0071: what Booked is made of (retainers this month + confirmed one-off jobs this month).
+      m.booked_retainers != null ? h('p', { class: 'ck-sub' }, `Retainers ${money(m.booked_retainers)} · one-off jobs ${money(m.booked_one_offs ?? 0)}`) : null,
       svg as unknown as HTMLElement,
       h('p', { class: 'ck-k ck-owes-h' }, owes.length ? `WHO OWES US · ${money(owes.reduce((a, o) => a + Number(o.owed), 0))}` : 'WHO OWES US'),
       owes.length ? h('div', { class: 'ck-owes' }, ...owes.map((o) => {

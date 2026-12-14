@@ -705,3 +705,54 @@ language sql immutable as $$
               else nullif(trim(both ' .-:–—' from regexp_replace(x, '\s*\(Slate cleanup[^)]*\)?', '', 'i')), '') end
     from (select nullif(trim(both ' .-:–—' from (regexp_match(coalesce(notes, ''), '\[\s*lost\s*\]\s*[:\-–—]?\s*([^\[\n]{2,80})', 'i'))[1]), '') as x) s
 $$;
+
+-- ---------------------------------------------------------------- 4. Onboarding list (coordinator 12/13)
+
+-- Team → Onboarding showed Abdullah, Afan, Ebrahim, Hayyan, Huzaifa and Julian at 0%: people who
+-- have worked shoots for weeks. 0043's checklist with three changes:
+--   * active crew only: Zuhayr and Huzaifa are not onboarding; Julian is inactive since 0071,
+--   * anyone already working (setup_done, any hours logged, or a shoot part / crew spot on a day
+--     before today, Central) counts as onboarded: every step done (100%), so they leave the
+--     "not done" counts and the Hub's own checklist card, and sort to the bottom of the list,
+--   * everyone else (e.g. Siraj) shows the steps they really did.
+create or replace function public.onboarding_progress()
+returns table (person_id uuid, name text, color text, step text, ord int, done boolean, done_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  with steps(step, ord) as (
+    values ('installed', 1), ('notifications', 2), ('slack', 3), ('profile', 4), ('mega', 5),
+           ('rules_read', 6), ('contract', 7), ('w9', 8), ('shadowed', 9)
+  ),
+  who as (
+    select p.id, p.name, p.color, p.slack_id, p.setup_done, p.role,
+           (p.setup_done
+            or exists (select 1 from hours x where x.person_id = p.id)
+            or exists (select 1 from tickets k where k.person_id = p.id and not k.is_test and k.status <> 'cancelled'
+                         and coalesce(k.day, (k.created_at at time zone 'America/Chicago')::date) < public.central_today())
+            or exists (select 1 from shoots s where p.id = any (coalesce(s.crew_ids, '{}')) and s.status <> 'cancelled'
+                         and s.day < public.central_today())) as working
+      from people p
+     where p.active and p.role = 'crew'
+       and (p.id = public.my_person_id() or public.is_owner() or public.partner_sees_person(p.id))
+  )
+  select w.id, w.name, w.color, s.step, s.ord,
+         w.working or case s.step
+           when 'notifications' then exists (select 1 from push_subscriptions ps where ps.person_id = w.id)
+           when 'slack'         then w.slack_id is not null
+           when 'profile'       then w.setup_done
+           when 'mega'          then exists (select 1 from mega_access m where m.person_id = w.id and m.status = 'accepted')
+           else o.person_id is not null
+         end,
+         case s.step
+           when 'notifications' then (select min(ps.created_at) from push_subscriptions ps where ps.person_id = w.id)
+           when 'slack'   then null
+           when 'profile' then null
+           when 'mega'    then (select m.accepted_at from mega_access m where m.person_id = w.id and m.status = 'accepted')
+           else o.done_at
+         end
+    from who w
+   cross join steps s
+    left join onboarding_steps o on o.person_id = w.id and o.step = s.step
+   order by w.name, s.ord;
+$$;
+revoke execute on function public.onboarding_progress() from public, anon;
+grant execute on function public.onboarding_progress() to authenticated, service_role;

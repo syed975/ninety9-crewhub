@@ -4254,8 +4254,9 @@ begin
   perform pg_temp.rls_expect($q$select public.mega_set_email('00000000-0000-0000-0000-0000000000c2', 'x@y.co')$q$, 'OWNER_ONLY');
   perform pg_temp.rls_expect($q$select public.mega_nudge(true)$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select * from public.take_mega_ops()$q$, 'permission denied');
-  if not exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'mega' and not done) then
-    raise exception 'FAIL: crew onboarding has no open MEGA step'; end if;
+  -- Test Crew A has logged hours, so since F61 (0072) every step reads done; the step is still there.
+  if not exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'mega') then
+    raise exception 'FAIL: crew onboarding has no MEGA step'; end if;
 end $$;
 reset role;
 do $$
@@ -7744,6 +7745,38 @@ begin
   perform pg_temp.rls_expect($q$select public.lead_cleanup_start(true)$q$, 'TOO_SOON');
   if public.lead_cleanup_state() -> 'dry' ->> 'id' <> rid::text or public.lead_cleanup_state() -> 'switch' ->> 'key' <> 'lead_cleanup'
      or (public.lead_cleanup_state() -> 'changed' ->> 'stale')::int < 1 then raise exception 'FAIL: cleanup state %', public.lead_cleanup_state(); end if;
+end $$;
+reset role;
+
+-- Onboarding: active crew only. Working crew (hours, a past shoot crew spot, setup_done) read 100%;
+-- Zuhayr, Huzaifa and inactive people never show; a new person shows the steps they really did.
+reset role;
+insert into public.people (id, name, role, active, setup_done) values
+  ('00000000-0000-0000-0000-0000007200f1', 'Rls72 Veteran Hours', 'crew', true, false),
+  ('00000000-0000-0000-0000-0000007200f2', 'Rls72 Veteran Shoot', 'crew', true, false),
+  ('00000000-0000-0000-0000-0000007200f3', 'Rls72 Setup Done', 'crew', true, true),
+  ('00000000-0000-0000-0000-0000007200f4', 'Rls72 Gone', 'crew', false, false),
+  ('00000000-0000-0000-0000-0000007200f5', 'Rls72 Newbie', 'crew', true, false)
+on conflict (id) do nothing;
+insert into public.hours (person_id, date, hours) values ('00000000-0000-0000-0000-0000007200f1', public.central_today() - 20, 3);
+insert into public.shoots (id, title, day, status, crew_ids) values
+  ('00000000-0000-0000-0000-0000007200f9', 'Rls72 old shoot', public.central_today() - 10, 'done', '{00000000-0000-0000-0000-0000007200f2}')
+on conflict (id) do nothing;
+insert into public.onboarding_steps (person_id, step) values ('00000000-0000-0000-0000-0000007200f5', 'rules_read') on conflict do nothing;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare n int; d int;
+begin
+  if exists (select 1 from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f4') then raise exception 'FAIL: inactive crew on the Onboarding list'; end if;
+  if (select count(*) filter (where o.done) from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3')) <> 27
+     or exists (select 1 from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3') and not o.done) then raise exception 'FAIL: working crew not at 100%%'; end if;
+  if exists (select 1 from public.onboarding_progress() o join public.people p on p.id = o.person_id where p.role <> 'crew') then
+    raise exception 'FAIL: owner or partner on the Onboarding list'; end if;
+  select count(*), count(*) filter (where o.done) into n, d from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f5';
+  if n <> 9 or d <> 1 then raise exception 'FAIL: new crew member steps % done of %', d, n; end if;
 end $$;
 reset role;
 

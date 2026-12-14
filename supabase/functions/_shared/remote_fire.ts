@@ -30,3 +30,8 @@ export function firedFrom(status: number, body: unknown): { ok: boolean; session
   const msg = typeof (b.error as Record<string, unknown> | undefined)?.message === 'string' ? String((b.error as Record<string, unknown>).message) : '';
   return { ok: false, session_url: null, error: `The runner said ${status}${msg ? ': ' + msg.slice(0, 200) : ''}. Press again to retry.` };
 }
+
+// F54: every kind that needs another task started, paused or resumed waits for the hourly Remote
+// helper chat. F55: 'drop' (a data drop) is NOT one: the API runner reads the files right away.
+export const HELPER_KINDS = new Set(['run', 'action', 'command', 'approve', 'edit', 'reject', 'wake', 'remind', 'decide', 'pause', 'resume', 'refresh']);
+export const isHelperKind = (kind: unknown): boolean => HELPER_KINDS.has(String(kind));

@@ -10,6 +10,7 @@
 import { writeFile } from 'node:fs/promises';
 import { buildSnapshot, validateSnapshot } from './brain-snapshot.mjs';
 import { plan, syncOnce } from './brain-sync-core.mjs';
+import { nodeGit } from './brain-branches.mjs';
 
 const PROJECTS = { staging: 'jvwzybnmdsnmrefdjaaj', prod: 'oghbznqrrsslqutkgsaz' };
 const args = process.argv.slice(2);
@@ -43,6 +44,7 @@ async function query(project, sql) {
 }
 
 try {
-  const r = await syncOnce({ brain, sha: arg('sha', ''), target, query });
+  // git: read the claude/* branch tips the workflow fetched (runner files, 0067). Read only.
+  const r = await syncOnce({ brain, sha: arg('sha', ''), target, query, git: nodeGit(brain) });
   if (changedOut) await writeFile(changedOut, r.changed.join('\n') + (r.changed.length ? '\n' : ''));
 } catch (e) { die(e.message); }

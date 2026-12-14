@@ -24,7 +24,8 @@
 # Cockpit (0065): Remote presses arrive as "Slate remote ... (<Agent>).md" handoffs, and the Remote
 # runner's answers (Inbox/Slate/remote-<id>.json) are imported like any report. While a press is
 # picked or running, remote_sync_kick() (pg_cron, every 5 min) dispatches this workflow, at most once
-# per 2 minutes, so its result lands without waiting for the 3-hourly run.
+# per 2 minutes, so its result lands without waiting for the 3-hourly run. A DROP press (0067) kicks it
+# every 2 minutes while open, and the runner's files on claude/* branches are imported too.
 #
 # Sales desk (0039): the sales-desk Edge Function sends repository_dispatch "brain-sync" when
 # Zuhayr queues an agent command, so it lands in the brain in about a minute instead of at the
@@ -70,6 +71,12 @@ jobs:
           token: ${{ secrets.BRAIN_TOKEN }}
           path: brain
           fetch-depth: 1
+      # F55 (0067): the Remote runner can only push to claude/* branches. Fetch each tip (depth 1) so
+      # brain-sync can import its Inbox/Slate/*.json once per file. Read only: nothing is pushed there
+      # (the commit step below pushes main only). No claude/* branches → nothing fetched.
+      - name: Fetch runner branches (read only)
+        if: steps.gate.outputs.run == 'yes'
+        run: git -C brain fetch -q --depth=1 --no-tags origin '+refs/heads/claude/*:refs/remotes/origin/claude/*' || echo "No runner branches fetched"
       # The runner's preinstalled Node; the scripts have no dependencies.
       - name: Sync
         if: steps.gate.outputs.run == 'yes'

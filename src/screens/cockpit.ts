@@ -543,7 +543,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         ledEl(LED_OF[p.status]),
         h('div', { class: 'ck-l-m' },
           h('div', { class: 'ck-l-t' }, h('b', {}, p.label), h('span', { class: 'ck-when' }, ago(p.created_at))),
-          h('span', { class: 'ck-sub' }, `${WORD[p.status]}${p.status === 'failed' && p.error ? ' · ' + p.error : p.status === 'done' && p.result ? ' · ' + firstLine(p.result)
+          h('span', { class: 'ck-sub' }, p.status === 'queued' && p.steps?.[0]?.startsWith('Queued') ? p.steps[0] : `${WORD[p.status]}${p.status === 'failed' && p.error ? ' · ' + p.error : p.status === 'done' && p.result ? ' · ' + firstLine(p.result)
             : p.steps?.length ? ' · ' + p.steps[p.steps.length - 1] : ''}`),
           p.session_url ? h('a', { class: 'linkbtn ck-run', href: p.session_url, target: '_blank', rel: 'noopener' }, 'Open run') : null))))
         : h('p', { class: 'empty' }, 'No presses yet.'),

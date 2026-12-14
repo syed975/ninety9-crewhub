@@ -295,8 +295,8 @@ language sql stable security definer set search_path = public as $$
               else 'Re-quote: ' || coalesce(j.client, trim(regexp_replace(j.title, '\$\s?[0-9][0-9,]*(\.[0-9]{1,2})?', '', 'g'))) end,
          j.client, j.to_who,
          case when j.ok or j.text is null then j.text
-              else 'Not a price-book price. ' || regexp_replace(j.text, '\$\s?[0-9][0-9,]*(\.[0-9]{1,2})?(\s*(/|per|a)\s*(mo|month|hr|hour))?',
-                                                                  '(price to re-quote)', 'gi') end,
+              -- Plain line instead of the old text with its prices cut out.
+              else 'That price isn''t in the price book. Run the quote engine and send a new quote.' end,
          case when j.ok then j.amount end,
          j.agent_id, j.agent, j.link, j.day, j.at
     from j

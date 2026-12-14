@@ -7868,5 +7868,161 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 74 Ticket manager (F62)
+-- tm_*: Zuhayr edits, assigns, removes (cancelled, never deleted; hours kept; Undo), makes tickets from
+-- the To-ticket inbox (source marked done) and every change queues a Notion write. Spots fill / trim open
+-- shoot parts and never take a held one. Partner: tm_list only (no writes, no inbox). Crew: nothing.
+-- Test rows by fixed id / Rls74 titles.
+reset role;
+insert into public.shoots (id, notion_id, title, kind, day, start_time, place, status, est_hours, notion_crew) values
+  ('00000000-0000-0000-0000-0000007400a1', 'rls74-notion-page', 'Rls74 Elevation', 'Video', public.central_today() + 3, '6 PM', 'Frisco', 'scheduled', 2, '{}')
+on conflict (id) do nothing;
+insert into public.tickets (id, group_id, shoot_id, part, kind, title, day, start_time, place, est_hours, status) values
+  ('00000000-0000-0000-0000-0000007400b1', '00000000-0000-0000-0000-0000007400ee', '00000000-0000-0000-0000-0000007400a1', 'shoot', 'Video', 'Rls74 Elevation', public.central_today() + 3, '6 PM', 'Frisco', 2, 'open'),
+  ('00000000-0000-0000-0000-0000007400b2', '00000000-0000-0000-0000-0000007400ee', '00000000-0000-0000-0000-0000007400a1', 'edit', 'Video editing', 'Rls74 Elevation – edit', public.central_today() + 3, '6 PM', 'Frisco', 0, 'open')
+on conflict (id) do nothing;
+insert into public.booking_proposals (id, source, source_id, client, day, start_time, place, kind, who, quote) values
+  ('00000000-0000-0000-0000-0000007400c1', 'Messages', 'rls74:1', 'Rls74 Texter', public.central_today() + 5, '2 PM', 'Plano', 'Video', 'Sam', 'yes book us'),
+  ('00000000-0000-0000-0000-0000007400c2', 'Gmail', 'rls74:2', 'Rls74 Far Away', public.central_today() + 360, null, null, null, null, null),
+  ('00000000-0000-0000-0000-0000007400c3', 'Slack', 'rls74:3', 'Rls74 Old Shoot', public.central_today() - 2, null, null, null, null, null)
+on conflict (source, source_id) do nothing;
+insert into public.sales_finalizations (id, lead_notion_id, business, service, day, hours, price, status, error) values
+  ('00000000-0000-0000-0000-0000007400d1', null, 'Rls74 Stuck Win', 'Photo', public.central_today() + 8, 2, 500, 'error', 'Notion said no')
+on conflict (id) do nothing;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.shoot_writes_claim()', 'execute')
+     or has_function_privilege('authenticated', 'public.tm_queue_write(uuid)', 'execute')
+     or has_function_privilege('authenticated', 'public.tm_fit_spots(uuid)', 'execute')
+     or has_function_privilege('anon', 'public.tm_list(date, date)', 'execute')
+     or has_function_privilege('anon', 'public.tm_save(jsonb)', 'execute') then raise exception 'FAIL: tm grants'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  l jsonb; ib jsonb; r jsonb; sid uuid; g uuid; rid uuid; n int; hid uuid;
+begin
+  -- List + inbox.
+  l := public.tm_list();
+  if not exists (select 1 from jsonb_array_elements(l) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400b1') then raise exception 'FAIL: owner tm_list misses the ticket'; end if;
+  ib := public.tm_inbox();
+  if not exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400c1' and not (e ->> 'check_year')::boolean) then raise exception 'FAIL: inbox misses the texted booking'; end if;
+  if not exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400c2' and (e ->> 'check_year')::boolean) then raise exception 'FAIL: far date without check_year'; end if;
+  if exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400c3') then raise exception 'FAIL: a past shoot is in the inbox'; end if;
+  if not exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400d1' and e ->> 'from' = 'win') then raise exception 'FAIL: stuck win not in the inbox'; end if;
+  if exists (select 1 from jsonb_array_elements(ib) e where e ? 'price') then raise exception 'FAIL: inbox carries a price'; end if;
+
+  -- Edit: spots 2 → two live shoot parts, facts on every part, Notion write queued.
+  r := public.tm_save(jsonb_build_object('group_id', '00000000-0000-0000-0000-0000007400ee', 'kind', 'Video', 'title', 'Rls74 Elevation Thu',
+         'client', 'Rls74 Elevation Church', 'day', public.central_today() + 4, 'start_time', '7 PM', 'place', 'Allen', 'hours', 3, 'spots', 2,
+         'due', public.central_today() + 9, 'note', 'Side door'));
+  if (select count(*) from public.tickets where shoot_id = '00000000-0000-0000-0000-0000007400a1' and part = 'shoot' and status <> 'cancelled') <> 2 then raise exception 'FAIL: spots 2 not filled'; end if;
+  if (select count(*) from public.tickets where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status <> 'cancelled'
+        and day = public.central_today() + 4 and place = 'Allen' and start_time = '7 PM') <> 3 then raise exception 'FAIL: edit not on every part'; end if;
+  if (select title from public.tickets where id = '00000000-0000-0000-0000-0000007400b2') <> 'Rls74 Elevation Thu – edit'
+     or (select due from public.tickets where id = '00000000-0000-0000-0000-0000007400b2') <> public.central_today() + 9 then raise exception 'FAIL: edit part title / due'; end if;
+  if not (select client_locked and spots = 2 and title = 'Rls74 Elevation Thu' from public.shoots where id = '00000000-0000-0000-0000-0000007400a1') then raise exception 'FAIL: shoot not saved'; end if;
+  if not exists (select 1 from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status = 'queued') then raise exception 'FAIL: no Notion write queued'; end if;
+
+  -- Assign: held + write queued once (one waiting write per shoot). Spots down to 1 never takes the held one.
+  perform public.tm_assign('00000000-0000-0000-0000-0000007400b1', '00000000-0000-0000-0000-0000000000c1');
+  if (select person_id from public.tickets where id = '00000000-0000-0000-0000-0000007400b1') <> '00000000-0000-0000-0000-0000000000c1' then raise exception 'FAIL: assign'; end if;
+  if (select count(*) from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status = 'queued') <> 1 then raise exception 'FAIL: writes not merged'; end if;
+  r := public.tm_save(jsonb_build_object('group_id', '00000000-0000-0000-0000-0000007400ee', 'kind', 'Video', 'title', 'Rls74 Elevation Thu',
+         'day', public.central_today() + 4, 'hours', 3, 'spots', 1));
+  if (select count(*) from public.tickets where shoot_id = '00000000-0000-0000-0000-0000007400a1' and part = 'shoot' and status <> 'cancelled') <> 1
+     or (select status from public.tickets where id = '00000000-0000-0000-0000-0000007400b1') <> 'grabbed' then raise exception 'FAIL: spots 1 trimmed the held spot'; end if;
+  perform public.tm_unassign('00000000-0000-0000-0000-0000007400b1');
+  if (select status from public.tickets where id = '00000000-0000-0000-0000-0000007400b1') <> 'open' then raise exception 'FAIL: unassign'; end if;
+
+  -- Make ticket from the texted booking: shoot + 2 spots + edit part, crew A on spot 1, proposal done.
+  r := public.tm_save(jsonb_build_object('kind', 'Video', 'title', 'Rls74 Texter – video', 'client', 'Rls74 Texter', 'day', public.central_today() + 5,
+         'start_time', '2 PM', 'place', 'Plano', 'hours', 2, 'spots', 2, 'crew', jsonb_build_array('00000000-0000-0000-0000-0000000000c1'),
+         'source', jsonb_build_object('from', 'proposal', 'id', '00000000-0000-0000-0000-0000007400c1')));
+  sid := (r ->> 'shoot_id')::uuid; g := (r ->> 'group_id')::uuid;
+  if (select status from public.booking_proposals where id = '00000000-0000-0000-0000-0000007400c1') <> 'added'
+     or (select shoot_id from public.booking_proposals where id = '00000000-0000-0000-0000-0000007400c1') <> sid then raise exception 'FAIL: source not marked done'; end if;
+  if (select count(*) from public.tickets where group_id = g and part = 'shoot') <> 2 or (select count(*) from public.tickets where group_id = g and part = 'edit') <> 1
+     or (select count(*) from public.tickets where group_id = g and person_id = '00000000-0000-0000-0000-0000000000c1') <> 1 then raise exception 'FAIL: made tickets'; end if;
+  if not exists (select 1 from public.shoot_writes where shoot_id = sid and status = 'queued') then raise exception 'FAIL: no Notion page queued'; end if;
+  perform pg_temp.rls_expect(format($q$select public.tm_save('{"kind":"Video","day":"%s","source":{"from":"proposal","id":"00000000-0000-0000-0000-0000007400c1"}}')$q$, public.central_today() + 5), 'NOT_FOUND');
+  perform pg_temp.rls_expect(format($q$select public.tm_save('{"kind":"Video","day":"%s"}')$q$, public.central_today() - 1), 'PAST_DATE');
+  perform pg_temp.rls_expect($q$select public.tm_save('{"kind":"Video","day":"2099-01-01","spots":9}')$q$, 'BAD_SPOTS');
+
+  -- Remove both spots (keep the edit): rows stay cancelled, hours stay, shoot Cancelled, edit taken off the shoot.
+  insert into public.hours (person_id, ticket_id, date, hours) values ('00000000-0000-0000-0000-0000000000a1', (select id from public.tickets where group_id = g and person_id is not null), public.central_today(), 1) returning id into hid;
+  rid := public.tm_remove(array(select id from public.tickets where group_id = g and part = 'shoot'), 'Client cancelled', false);
+  if (select count(*) from public.tickets where group_id = g and part = 'shoot' and status = 'cancelled') <> 2 then raise exception 'FAIL: remove did not cancel'; end if;
+  if not exists (select 1 from public.hours where id = hid) then raise exception 'FAIL: remove lost hours'; end if;
+  if (select status from public.shoots where id = sid) <> 'cancelled' then raise exception 'FAIL: shoot not cancelled'; end if;
+  if (select shoot_id from public.tickets where group_id = g and part = 'edit') is not null
+     or (select status from public.tickets where group_id = g and part = 'edit') <> 'open' then raise exception 'FAIL: kept edit should be open and off the shoot'; end if;
+  l := public.tm_list();
+  if not exists (select 1 from jsonb_array_elements(l) e where e -> 'removal' ->> 'id' = rid::text) then raise exception 'FAIL: removal not offered for Undo'; end if;
+  n := public.tm_undo(rid);
+  if n <> 2 or (select status from public.shoots where id = sid) <> 'scheduled'
+     or (select count(*) from public.tickets where group_id = g and status <> 'cancelled' and shoot_id = sid) <> 3
+     or (select person_id from public.tickets where group_id = g and part = 'shoot' and person_id is not null) <> '00000000-0000-0000-0000-0000000000c1' then raise exception 'FAIL: undo'; end if;
+  perform pg_temp.rls_expect(format('select public.tm_undo(%L)', rid), 'NOT_FOUND');
+  -- Remove with the edit too.
+  rid := public.tm_remove(array(select id from public.tickets where group_id = g and part = 'shoot'), null, true);
+  if exists (select 1 from public.tickets where group_id = g and status <> 'cancelled') then raise exception 'FAIL: also_edit left a part'; end if;
+
+  -- Repost and dismiss.
+  perform public.tm_repost('00000000-0000-0000-0000-0000007400b1');
+  perform public.tm_dismiss('win', '00000000-0000-0000-0000-0000007400d1', 'Already booked by hand');
+  if exists (select 1 from jsonb_array_elements(public.tm_inbox()) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400d1') then raise exception 'FAIL: dismissed win still in the inbox'; end if;
+  perform public.tm_dismiss('proposal', '00000000-0000-0000-0000-0000007400c2', 'Spam');
+  if (select status from public.booking_proposals where id = '00000000-0000-0000-0000-0000007400c2') <> 'not_shoot' then raise exception 'FAIL: dismiss proposal'; end if;
+  -- The owner reads the queue and the removals; nobody writes them from the app.
+  if not exists (select 1 from public.ticket_removals where id = rid) then raise exception 'FAIL: owner cannot read removals'; end if;
+  perform pg_temp.rls_expect($q$delete from public.ticket_removals$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.shoot_writes set status = 'done'$q$, 'permission denied');
+end $$;
+reset role;
+
+-- The server: claims each waiting write once.
+set local role service_role;
+do $$ declare n int; begin
+  select count(*) into n from public.shoot_writes_claim() w where w.shoot_id = '00000000-0000-0000-0000-0000007400a1';
+  if n <> 1 then raise exception 'FAIL: claim %', n; end if;
+  select count(*) into n from public.shoot_writes_claim() w where w.shoot_id = '00000000-0000-0000-0000-0000007400a1';
+  if n <> 0 then raise exception 'FAIL: claimed twice'; end if;
+end $$;
+reset role;
+
+-- Huzaifa: reads the list (no money in it), changes nothing, no inbox. Crew and anon: nothing.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from jsonb_array_elements(public.tm_list()) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400b1') then raise exception 'FAIL: partner tm_list'; end if;
+  if public.tm_inbox() <> '[]'::jsonb then raise exception 'FAIL: partner gets the inbox'; end if;
+  if exists (select 1 from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1')
+     or exists (select 1 from public.ticket_removals) then raise exception 'FAIL: partner reads tm tables'; end if;
+  perform pg_temp.rls_expect($q$select public.tm_save('{"group_id":"00000000-0000-0000-0000-0000007400ee","spots":3}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_remove(array['00000000-0000-0000-0000-0000007400b1']::uuid[])$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_assign('00000000-0000-0000-0000-0000007400b1', '00000000-0000-0000-0000-0000000000c1')$q$, 'OWNER_ONLY');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if public.tm_list() is not null then raise exception 'FAIL: crew gets tm_list'; end if;
+  if public.tm_inbox() <> '[]'::jsonb then raise exception 'FAIL: crew gets the inbox'; end if;
+  if exists (select 1 from public.shoot_writes) or exists (select 1 from public.ticket_removals) then raise exception 'FAIL: crew reads tm tables'; end if;
+  perform pg_temp.rls_expect($q$select public.tm_save('{"kind":"Video","day":"2099-01-01"}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_remove(array['00000000-0000-0000-0000-0000007400b1']::uuid[])$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_unassign('00000000-0000-0000-0000-0000007400b1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_dismiss('proposal', '00000000-0000-0000-0000-0000007400c1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_repost('00000000-0000-0000-0000-0000007400b1')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.shoot_writes$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.tm_list()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

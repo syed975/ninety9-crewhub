@@ -28,6 +28,7 @@ import { fieldNudges } from './field.ts';
 import { megaFolders } from './mega_step.ts';
 import { runAutopilot } from './autopilot.ts';
 import { type Lease, sendOnce, withLease } from './slack_once.ts';
+import { shootWrites, writePending } from './shoot_writes.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -111,11 +112,16 @@ async function dropTwins(shootId: string): Promise<void> {
 export async function syncShootPage(page: NotionPage, people: Person[], quiet = false): Promise<string> {
   const db = admin();
   const f = shootFacts(page);
+  // F62 (0074): Slate's own fields on the shoot (spot count, a client Zuhayr picked) and the
+  // write-back queue. A change made on the Tickets screen that hasn't reached Notion yet: leave the
+  // page alone this round, or this sync would undo it. Before 0074 the columns don't exist: old rules.
+  const { data: mine } = await db.from('shoots').select('id, spots, client_locked, client_id').eq('notion_id', f.notionId).maybeSingle();
+  if (mine && await writePending(mine.id)) return `${f.title}: waiting on a Slate change`;
   // "<title> · <day> <time> · <place>" for DMs and notifications.
   const facts = `${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`;
   const tell = (pid: string | null, title: string, detail: string, text: string) =>
     quiet ? Promise.resolve() : shootNews(people, pid, title, detail, text, 'shoot:' + f.notionId);
-  const client_id = await clientId(f.clientNotionIds, f.title);
+  const client_id = mine?.client_locked ? mine.client_id as string | null : await clientId(f.clientNotionIds, f.title);
   // Marketplace bookings (Thumbtack etc.) are private clients: crew see the job type only.
   if (client_id && PRIVATE_SOURCE.test(f.title)) await db.from('clients').update({ private: true }).eq('id', client_id);
 
@@ -140,7 +146,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     .eq('shoot_id', shoot.id);
   if (tErr) throw tErr;
 
-  const plan = planTickets(f, existing as ExistingTicket[], people, centralToday());
+  const plan = planTickets(f, existing as ExistingTicket[], people, centralToday(), mine?.spots ?? null);
   const group_id = existing?.[0]?.group_id ?? crypto.randomUUID();
 
   if (plan.create.length) {
@@ -355,6 +361,12 @@ async function slackSweepLocked(people: Person[]): Promise<string> {
     });
     if (r !== 'sent') continue;
     if (key) postedSeries.add(key);
+    // Repost (F62, 0074): the old post comes down once the new one is up.
+    const { data: old } = await db.from('tickets').select('slack_old_channel, slack_old_ts').eq('group_id', g).not('slack_old_ts', 'is', null).limit(1);
+    if (old?.[0]?.slack_old_ts) {
+      await slack('chat.delete', { channel: old[0].slack_old_channel, ts: old[0].slack_old_ts }).catch(() => undefined);
+      await db.from('tickets').update({ slack_old_channel: null, slack_old_ts: null }).eq('group_id', g);
+    }
     posted++;
   }
 
@@ -535,6 +547,9 @@ export async function runSync(): Promise<Record<string, string>> {
 
   // Shoot offers (0020): mark offers past the shoot start expired (alerts go through notify()).
   await step(out, 'offers', 'offers', () => expireOffers(), syncLog);
+
+  // Tickets-screen changes (F62, 0074) go to Notion first, so the Shoot pages read below already have them.
+  await step(out, 'shootWrites', 'shoot_writes', () => shootWrites(), syncLog);
 
   try { out.resync = await resyncOnce(); }
   catch (e) { out.resync = `error: ${(e as Error).message}`; await logSync('notion', false, out.resync); }

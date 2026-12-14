@@ -163,8 +163,12 @@ export function matchCrew(crewNames: string[], people: PersonLite[]): PersonLite
  *  - Type "Edit only" → an edit part, no shoot part.
  *  - With today (YYYY-MM-DD Central): no NEW open tickets for a shoot dated before today, so a
  *    full re-sync doesn't open old work. Tickets that exist are kept in step as always.
+ *  - spots (F62, 0074: shoots.spots, set on the Tickets screen): the shoot needs exactly this many
+ *    shoot parts. Crew named in Notion fill spots in order (names past the last spot are not given
+ *    one); a Notion name that isn't a CrewHub person still takes a spot; the spots left are OPEN;
+ *    open spots over the count are cancelled. A held spot is never taken away. null = the rules above.
  */
-export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: PersonLite[], today?: string): TicketPlan {
+export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: PersonLite[], today?: string, spots?: number | null): TicketPlan {
   const plan: TicketPlan = { create: [], update: [], cancel: [], assignedPeople: [] };
   const live = existing.filter((t) => t.status !== 'cancelled');
 
@@ -184,7 +188,9 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
   const crew = f.tentative || f.editOnly ? [] : matchCrew(f.crewNames, people);
   const shootParts = live.filter((t) => t.part === 'shoot');
   const openShoot = shootParts.filter((t) => t.status === 'open' && !t.person_id);
-  if (crew.length) {
+  if (spots && spots > 0 && !f.editOnly) {
+    planSpots(spots, crew, f, facts, shootParts, openShoot, plan);
+  } else if (crew.length) {
     for (const person of crew) {
       if (shootParts.some((t) => t.person_id === person.id)) continue; // already theirs
       const reuse = openShoot.shift();
@@ -236,6 +242,32 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
   }
   if (today && f.day && f.day < today) plan.create = plan.create.filter((d) => d.status !== 'open');
   return plan;
+}
+
+/** planTickets with a spot count (F62). Mutates plan; see the rules above planTickets. */
+function planSpots(spots: number, crew: PersonLite[], f: ShootFacts, facts: Record<string, unknown>, shootParts: ExistingTicket[],
+  openShoot: ExistingTicket[], plan: TicketPlan): void {
+  let held = shootParts.filter((t) => t.person_id).length;
+  for (const person of crew) {
+    if (shootParts.some((t) => t.person_id === person.id)) continue; // already theirs
+    if (held >= spots) break; // every spot is taken
+    const reuse = openShoot.shift();
+    if (reuse) {
+      const now = new Date().toISOString();
+      plan.update.push({ id: reuse.id, fields: { status: 'grabbed', person_id: person.id, grabbed_at: now, grab_announced_at: now } });
+    } else {
+      plan.create.push({ part: 'shoot', ...facts, due: null, est_hours: f.hours, status: 'grabbed', person_id: person.id } as TicketDraft);
+    }
+    plan.assignedPeople.push(person.id);
+    held++;
+  }
+  // Notion names that aren't CrewHub people yet still fill a spot.
+  const outside = Math.max(0, f.crewNames.length - matchCrew(f.crewNames, crew).length);
+  const wantOpen = Math.max(0, spots - held - outside);
+  if (openShoot.length > wantOpen) plan.cancel.push(...openShoot.slice(wantOpen).map((t) => t.id));
+  for (let i = openShoot.length; i < wantOpen; i++) {
+    plan.create.push({ part: 'shoot', ...facts, due: null, est_hours: f.hours, status: 'open', person_id: null } as TicketDraft);
+  }
 }
 
 /** The line written back to the Shoot page in Notion. Never contains dollars. */

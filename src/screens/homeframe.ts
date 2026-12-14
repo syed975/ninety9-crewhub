@@ -269,7 +269,8 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
         go('Change', () => ctx.go('hours'))] });
   }
   out.push(...crewBriefNeeds(d.briefs, ctx));
-  if (d.frame?.avail) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
+  // Editors (editing / design only) don't set Availability (F62: Afan hit a dead button).
+  if (d.frame?.avail && !d.editor) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
   for (const p of d.posts?.list ?? []) {
     if (p.mine || p.got_it) continue;
     out.push({ rank: 2.2, chip: ['Post', 'in'], title: p.body.split('\n')[0].slice(0, 70), detail: `From ${p.by}`, actions: [laterBtn('Got it', (b) => later(ctx, b, '.nrow', 'Got it.', () => boardGotIt(p.id)))] });
@@ -478,11 +479,11 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
   const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
   // Grey tickets live on Schedule since 0065 (Zuhayr 12/13): Home keeps a count with a way there.
   const nb = role === 'owner' ? (d.proposals ?? []).length : 0;
-  const bk: NeedRow[] = nb ? [{ rank: 0, wide: true, chip: ['From texts', 'wn'], title: `${nb} not confirmed on Schedule`,
-    detail: 'Confirm, edit, assign or dismiss them on their dates.',
-    actions: [h('button', { type: 'button', class: 'btn small primary', onclick: (() => {
-      void import('../lib/schedgrey').then((m) => { m.askGreyOnly(); ctx.go('schedule'); });
-    }) as EventListener }, 'Open Schedule')] }] : [];
+  // F62: they open in the Tickets screen's To-ticket inbox, which lists every one whatever its date
+  // (the Schedule only showed the next 60 days, so a later one opened an empty page).
+  const bk: NeedRow[] = nb ? [{ rank: 0, wide: true, chip: ['From texts', 'wn'], title: `${nb} not tickets yet`,
+    detail: 'Make a ticket, a retainer or a meeting, or dismiss.',
+    actions: [h('button', { type: 'button', class: 'btn small primary', onclick: (() => ctx.go('tickets', 'toticket')) as EventListener }, 'Open')] }] : [];
   const needs = needsBlock(rows, ob, bk);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
   const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));

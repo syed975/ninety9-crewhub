@@ -11,6 +11,9 @@ import { brainDispatchRequest } from '../_shared/sales_desk.ts';
 import { firedFrom, NOT_CONNECTED, runnerRequest } from '../_shared/remote_fire.ts';
 import { projectRef } from '../_shared/mega_dispatch.ts';
 
+// Every kind that needs another task started, paused or resumed (see F54 note below).
+const HELPER_KINDS = new Set(['run', 'action', 'command', 'approve', 'edit', 'reject', 'wake', 'remind', 'decide', 'pause', 'resume', 'refresh']);
+
 Deno.serve(async (req) => {
   if (!(await isTrustedCaller(req))) return json({ error: 'unauthorized' }, 401);
   const q = new URL(req.url).searchParams;
@@ -30,6 +33,13 @@ Deno.serve(async (req) => {
   if (!press) return json({ ok: false, error: 'not queued' }, 404); // already fired or answered
   // The runner treats a staging press as a test (it must not touch real agents or clients).
   const text = { ...(press as Record<string, unknown>), project: projectRef(Deno.env.get('SUPABASE_URL') ?? '') === 'oghbznqrrsslqutkgsaz' ? 'prod' : 'staging' };
+  // F54: Claude Code tasks (the only kind an API call can start) can't start, pause or resume
+  // other tasks, so these presses wait for the hourly "Slate Remote helper" chat, which reads
+  // .tools/state/remote-queue.json. Everything else still goes to the API runner when connected.
+  if (HELPER_KINDS.has(String((press as Record<string, unknown>).kind))) {
+    await admin().rpc('remote_fired', { cmd, ok: true, session_url: null, error: null });
+    return json({ ok: true, helper: true });
+  }
   const call = runnerRequest(Deno.env.get('REMOTE_RUNNER_URL'), Deno.env.get('REMOTE_RUNNER_TOKEN'), text);
   if (!call) {
     await admin().rpc('remote_fired', { cmd, ok: false, error: NOT_CONNECTED });

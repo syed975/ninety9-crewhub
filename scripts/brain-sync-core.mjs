@@ -141,6 +141,7 @@ export async function syncOnce(o) {
   let f38 = null; // 0056: { fuOn, logOn, followups } from prod, null before 0056
   let queues = null; // 0059: agent_queues_export() from prod, null before 0059
   let decided = null; // 0065: remote_decisions_export() from prod, null before 0065
+  let remoteQ = null; // F54: open cockpit presses the hourly Remote helper must act on
 
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
@@ -197,9 +198,17 @@ export async function syncOnce(o) {
       const [r] = await query(writeBackFrom, `select public.remote_decisions_export() as d`);
       decided = Array.isArray(r?.d) ? r.d : [];
     }
+    // F54: presses that need a scheduled chat (run / pause / resume / wake / scan). Claude Code
+    // tasks can't start or stop other tasks, so the "Slate Remote helper" chat reads this file.
+    const [hasR] = await query(writeBackFrom, `select to_regclass('public.remote_commands') is not null as ok`);
+    if (hasR?.ok) {
+      remoteQ = await query(writeBackFrom, `select id, kind, target, label, payload, created_at
+        from public.remote_commands where status in ('queued', 'picked', 'running')
+         and created_at > now() - interval '2 days' order by created_at`);
+    }
   }
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided })).digest('hex');
+    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, remoteQ: (remoteQ ?? []).map((r) => r.id) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -327,6 +336,14 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       source: 'CrewHub prod',
       note: 'Written by Slate (scripts/brain-sync.mjs) from Remote → Decisions, live app only. key: rep:<agent report id> (an agent task with options), adm:<dash_inputs decision id>, brain:<snapshot task key> (Needs Zuhayr item or handoff). choice = what Zuhayr tapped.',
       decisions: decided.slice(-200).map((d) => ({ id: d.id, key: oneLine(d.key), question: oneLine(d.question), choice: oneLine(d.choice), agent: oneLine(d.agent), status: d.status, at: d.at })),
+    });
+
+    // F54: the Remote helper's to-do list (one press per row, newest last). No money in payloads.
+    if (remoteQ) await writeIfChanged('.tools/state/remote-queue.json', {
+      as_of: now.toISOString(),
+      source: 'CrewHub prod',
+      note: 'Open Remote presses for the Slate Remote helper (hourly chat). Do each once, then write Inbox/Slate/remote-<id>.json (status done|failed).',
+      presses: remoteQ.map((r) => ({ id: r.id, kind: r.kind, target: r.target, label: oneLine(r.label), payload: r.payload ?? {}, created_at: r.created_at })),
     });
 
     await writeIfChanged(ANSWERS, {

@@ -92,7 +92,7 @@ jobs:
           # "<day> Slate <kind> ... (<Agent>).md" (0039). Agent feed (0054): a report may only leave
           # Inbox/Slate/ (top level) and arrive in Inbox/Slate/done|failed/<day>/. Anything else stops here.
           # -uall lists each new file, not just its new folder.
-          BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/(crewhub-(task-done|answers|paygot|todos|decisions)|followups-due|agent-queues)\.json$' \
+          BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/(crewhub-(task-done|answers|paygot|todos|decisions)|followups-due|agent-queues|remote-queue)\.json$' \
                                       | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' \
                                       | grep -vE '^\?\? "?Handoffs/[0-9]{4}-[0-9]{2}-[0-9]{2} Slate (command|outreach|finalize|remote) [^/]+\)\.md"?$' \
                                       | grep -vE '^ D "?Inbox/Slate/[^/]+\.json"?$' \

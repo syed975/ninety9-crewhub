@@ -6677,6 +6677,21 @@ begin
   perform pg_temp.rls_expect($q$select public.cockpit_panel()$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.remote_press('run', 'deal')$q$, 'permission denied');
 end $$;
+
+-- 66. A press with no run link is queued for the Remote helper (0066).
+reset role;
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare r uuid := '00000000-0000-0000-0000-0000000066a1';
+begin
+  insert into public.remote_commands (id, kind, target, status) values (r, 'run', 'Deal Desk', 'queued') on conflict (id) do nothing;
+  perform public.remote_fired(r, true, null, null);
+  if (select status from public.remote_commands where id = r) <> 'picked'
+     or (select steps ->> (jsonb_array_length(steps) - 1) from public.remote_commands where id = r) not like 'Queued for the Remote helper%' then
+    raise exception 'FAIL: helper press not queued'; end if;
+end $$;
+
 reset role;
 
 select 'RLS OK' as result;

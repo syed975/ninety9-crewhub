@@ -12,6 +12,7 @@ declare
     ['owner', 'select public.pipeline_board(''{}'')'], ['owner', 'select public.pipeline_stuck()'], ['owner', 'select public.pipeline_stuck_cached()'],
     ['owner', 'select public.pipeline_deal(null, (select shoot_id from public.shoot_leads limit 1))'],
     ['partner', 'select public.pipeline_board(''{}'')'],
+    ['owner', 'select public.stats_board(''{"period":"month"}'')'], ['owner', 'select public.stats_board(''{"period":"year"}'')'], ['partner', 'select public.stats_board(''{"period":"month"}'')'],
     ['crew', 'select public.home_dashboard()'], ['crew', 'select public.hub_counts()'],
     ['partner', 'select public.home_dashboard()'], ['partner', 'select public.hub_counts()']];
   i int;

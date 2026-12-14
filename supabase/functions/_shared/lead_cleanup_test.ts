@@ -52,7 +52,7 @@ Deno.test('lastTouch: latest of created, first seen contacted and dates in Notes
 
 Deno.test('stale: contacted, no reply, last touch over 30 days ago', () => {
   assertEquals(staleSkip(lead({ notes: 'IG @x · DM Batch 1 #4' }), none, TODAY), null);
-  assertEquals(staleSkip(lead({ status: 'New', heat: 4, notes: 'LinkedIn connect sent 11/2' }), none, TODAY), null);
+  assertEquals(staleSkip(lead({ status: 'New', heat: 4, notes: 'LinkedIn connect sent 11/2' }), none, TODAY), 'not contacted'); // New = research
   assertEquals(staleSkip(lead({ notes: 'DM 11/11, bump 11/14' }), none, TODAY), 'touched in 30 days'); // 29 days
   assertEquals(staleSkip(lead({ notes: 'DM 11/12' }), none, TODAY), null); // 31 days
 });

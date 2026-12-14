@@ -141,7 +141,8 @@ export function notesDates(notes: string, today: string): string[] {
 
 /**
  * The last time we know this lead was touched (YYYY-MM-DD, Central): the latest of the page's
- * created day, when Slate first saw it contacted, and every date in Notes. Notion's last edited
+ * created day, when Slate first saw it contacted (leads_mirror.contacted_at: on prod that is when the
+ * mirror first held the row, 11/30 or later, so nothing goes Lost before 12/31), and every date in Notes. Notion's last edited
  * time is not used: the Stage keeper, Warm box and other bulk writes move it without anyone
  * talking to the lead, so with it nothing would ever look 30 days quiet.
  */
@@ -184,10 +185,9 @@ export function staleSkip(l: CleanLead, f: Facts, today: string, touch = lastTou
   if (l.status === 'Lost') return 'already lost';
   if (alreadyDone(l)) return 'already cleaned';
   if (protectedHit(l)) return 'protected';
-  // Messaged: Status Contacted, or Status New with Stage 4-5 (a LinkedIn invite or DM logged
-  // before Status moved). Anything else is research (never messaged) or further along.
-  const messaged = l.status === 'Contacted' || (l.status === 'New' && (l.heat ?? 0) >= 4);
-  if (!messaged) return 'not contacted';
+  // Messaged = Status Contacted. Status New is research (never messaged), even at Stage 4, the
+  // same rule as the Pipeline's Research count; anything else is further along.
+  if (l.status !== 'Contacted') return 'not contacted';
   if (l.dealStage) return 'deal';
   if (l.warm || (l.heat ?? 0) >= 6) return 'replied';
   if (l.jobValue != null) return 'quoted';

@@ -325,6 +325,8 @@ begin
              when l.deal_stage = 'Delivered' then 8
              when l.deal_stage in ('Deposit', 'Booked') or l.status = 'Won' or bp.n > 0 or fz.pending or fz.failed then 4
              when l.deal_stage in ('Quoted', 'Yes', 'Approved', 'Signed') or l.status = 'Proposal sent' or coalesce(l.heat, 0) >= 10 then 3
+             -- F61: Status still New = researched, never messaged (34 New leads sit at Stage 4 on prod).
+             when l.status = 'New' and l.deal_stage is null and not l.warm and coalesce(l.heat, 0) < 6 then 1
              when l.deal_stage = 'Warm' or l.warm or coalesce(l.heat, 0) >= 4
                   or l.status in ('Contacted', 'Replied', 'Interested', 'Meeting booked') then 2
              else 1

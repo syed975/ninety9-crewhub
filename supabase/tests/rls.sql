@@ -7674,7 +7674,8 @@ insert into public.leads_mirror (notion_id, business, stage, status, warm, deal_
   ('72000000-0000-0000-0000-0000000000a3', 'Rls72 Replied Due', 6, 'Contacted', true, null, null, now() - interval '1 day', public.central_today() - 1),
   ('72000000-0000-0000-0000-0000000000a4', 'Rls72 Quote Fresh', 10, 'Proposal sent', true, 'Quoted', 900, now() - interval '3 days', null),
   ('72000000-0000-0000-0000-0000000000a5', 'Rls72 Quote Quiet', 10, 'Proposal sent', true, 'Quoted', 900, now() - interval '8 days', null),
-  ('72000000-0000-0000-0000-0000000000a6', 'Rls72 Lost', 0, 'Lost', true, 'Lost', null, now() - interval '1 day', null)
+  ('72000000-0000-0000-0000-0000000000a6', 'Rls72 Lost', 0, 'Lost', true, 'Lost', null, now() - interval '1 day', null),
+  ('72000000-0000-0000-0000-0000000000a7', 'Rls72 New Stage4', 4, 'New', false, null, null, now() - interval '1 day', null)
 on conflict (notion_id) do nothing;
 insert into public.lead_research (notion_id, business, industry, source, url, notion_created_at) values
   ('72000000-0000-0000-0000-0000000000b1', 'Rls72 Research', 'Dental', 'Other', 'https://www.notion.so/rls72b1', now() - interval '2 days')
@@ -7731,6 +7732,8 @@ begin
   c := pg_temp.pl_card('l:720000000000000000000000000000a5');
   if c is null or c ->> 'stuck' <> 'Quote sent, quiet 8 days' then raise exception 'FAIL: quiet quote %', c; end if;
   if pg_temp.pl_card('l:720000000000000000000000000000a6') is not null then raise exception 'FAIL: a Lost lead is on the board'; end if;
+  c := pg_temp.pl_card('l:720000000000000000000000000000a7');
+  if c is null or (c ->> 'stage')::int <> 1 or c ->> 'stuck' is not null then raise exception 'FAIL: Status New at Stage 4 is not Research %', c; end if;
   c := pg_temp.pl_card('q:720000000000000000000000000000b1');
   if c is null or (c ->> 'stage')::int <> 1 or c ->> 'niche' <> 'Dental' or c ->> 'stuck' is not null or c ->> 'act' <> 'notion' then raise exception 'FAIL: research card %', c; end if;
   b := public.pipeline_board('{}');

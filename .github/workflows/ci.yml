@@ -51,3 +51,7 @@ jobs:
         run: |
           ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1 || (sudo apt-get update -q && sudo apt-get install -y -q postgresql)
           PG_BIN=$(dirname $(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -1)) bash scripts/test-rls-local.sh
+      # F24: the same test on top of a busy live day (supabase/tests/local/prod_like.sql), so no
+      # check depends on "only test rows exist" (Home's 4-job list failed on prod, 12/11).
+      - name: RLS test with prod-like data (local Postgres)
+        run: PG_BIN=$(dirname $(ls /usr/lib/postgresql/*/bin/initdb | sort -V | tail -1)) bash scripts/test-rls-local.sh --prod-like

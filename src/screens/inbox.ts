@@ -1,10 +1,11 @@
 // Inbox: your notifications (0021), newest first, in Today / Earlier. Tapping one marks it
-// read and opens the screen it's about. The bell in the top bar shows the unread count and
+// read and opens the exact thing it's about (lib/notelink.ts). The bell in the top bar shows the unread count and
 // opens this tab. Rows come from the server (database triggers); RLS shows only your own.
 import { h } from '../lib/dom';
 import { emptyState } from './ui';
 import { undoable } from '../lib/undo';
-import { markAllRead, markRead, notes, parseLink, type Note } from '../lib/notify';
+import { markAllRead, markRead, notes, type Note } from '../lib/notify';
+import { openLink } from '../lib/deeplink';
 import type { Ctx } from '../modules/types';
 import '../styles/inbox.css';
 import { at, clock, todayCentral } from '../lib/when';
@@ -27,8 +28,8 @@ export async function inboxScreen(ctx: Ctx): Promise<HTMLElement> {
 
   const open = async (n: Note) => {
     if (!n.read_at) await markRead([n.id]);
-    const to = parseLink(n.link);
-    if (to) ctx.go(to.tab, to.section); else ctx.refresh();
+    // The exact shoot, ticket, edit, lead or reminder when the link names one (0051).
+    if (!openLink(ctx, n.link, 'inbox')) ctx.refresh();
   };
   const item = (n: Note, today: boolean) => h('button', {
     type: 'button', class: 'note' + (n.read_at ? '' : ' unread'), onclick: (() => { void open(n); }) as EventListener,

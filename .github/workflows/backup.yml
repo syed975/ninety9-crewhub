@@ -17,7 +17,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned (F50): "latest" asks the GitHub API each run and can hit its rate limit. 3.6.0 is what
+          # staging ran on 2026-12-12. Bump by hand.
+          version: 3.6.0
       - name: Link prod project
         run: supabase link --project-ref oghbznqrrsslqutkgsaz -p "$SUPABASE_DB_PASSWORD"
       - name: Dump schema + data
@@ -28,11 +30,16 @@ jobs:
           DAY=$(TZ=America/Chicago date +%F)
           cat schema.sql data.sql | gzip -9 > "dump-$DAY.sql.gz"
           echo "DAY=$DAY" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-        with:
-          repository: syed975/ninety9-crewhub-backups
-          token: ${{ secrets.BRAIN_TOKEN }}
-          path: backups
+      # Plain git clone, not actions/checkout: the backups repo started empty (no main branch), and
+      # checkout fails on that ("couldn't find remote ref refs/heads/main"), so no dump ever landed
+      # (12/11-12/13). Cloning an empty repo works; the first push below creates main.
+      - name: Clone backups repo
+        env:
+          BRAIN_TOKEN: ${{ secrets.BRAIN_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone -q --depth 5 "https://x-access-token:${BRAIN_TOKEN}@github.com/syed975/ninety9-crewhub-backups.git" backups
+          git -C backups checkout -q -B main
       - name: Commit dump, keep newest 30
         run: |
           set -euo pipefail
@@ -44,4 +51,4 @@ jobs:
           git config user.email "noreply@anthropic.com"
           git add dumps
           git commit -q -m "Backup $DAY" || echo "Nothing new"
-          git push
+          git push origin main

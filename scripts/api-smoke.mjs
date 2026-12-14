@@ -63,6 +63,11 @@ const READ_ONLY_RPCS = {
   // 0036: stable; nothing without a signed-in person
   task_folders: {},
   my_footage_folders: {},
+  // 0043 MEGA share: stable; nothing without a signed-in person
+  mega_me: {},
+  mega_share_todo: {},
+  // 0049 onboarding asks: stable; owner only, nothing without a signed-in person
+  onboarding_asks: {},
   // 0029 Schedule lanes: owner/partner only; nothing without a signed-in person
   schedule_lanes: { from_day: new Date().toISOString().slice(0, 10), to_day: new Date().toISOString().slice(0, 10) },
   // 0028 edit board + gear: stable; return nothing without a signed-in person
@@ -75,6 +80,30 @@ const READ_ONLY_RPCS = {
   hub_counts: {},
   // 0034 Command in Slate: owner only; null without a signed-in person
   command_center: {},
+  // 0048 job brief: stable; null / [] without a signed-in person
+  // Sent as a GET query string: null would arrive as the text "null" and [] as "", so leave
+  // grp out (it has a default) and write the empty uuid[] as a Postgres array literal.
+  job_brief: { shoot: '00000000-0000-0000-0000-000000000000' },
+  ticket_briefs: { ids: '{}' },
+  home_briefs: {},
+  // 0051 lead notes: owner only; null without a signed-in person
+  lead_notes: { shoot: '00000000-0000-0000-0000-000000000000' },
+  // 0054 agent feed + remote v2: owner only; null / [] without a signed-in person
+  agent_feed: {},
+  feed_needs: {},
+  remote_panel: {},
+  // 0065 cockpit: stable; owner only, null without a signed-in person
+  cockpit_panel: {},
+  leads_fresh: {},
+  // 0057 pipeline: owner / partner only; null without a signed-in person
+  pipeline_board: { filter: '{}' },
+  pipeline_deal: { lead: 'smoke' },
+  pipeline_stuck: {},
+  // 0059 research, channels, agent queue, stage from tags: owner (research: + partner); null without a signed-in person
+  research_stats: { days: 30 },
+  channel_rows: {},
+  agent_queues: {},
+  stage_tags_page: {},
 };
 
 // ---------- scanner ----------

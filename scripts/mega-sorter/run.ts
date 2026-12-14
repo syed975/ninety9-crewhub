@@ -101,6 +101,9 @@ function folders(db: Rest) {
     },
     sleep: (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)),
     gap: GAP_MS,
+    async saveTop(handle: string): Promise<void> {
+      await db.upsert('app_config', 'key', { key: 'mega_top_handle', value: handle, updated_at: new Date().toISOString() });
+    },
     async ops(): Promise<Op[]> { return ((await db.rpc('mega_sort_ops')) ?? []) as Op[]; },
     async saveOp(op: Op, folderName: string | null, err: string | null): Promise<void> {
       const row: Record<string, unknown> = { rename_to: null, move_to: null, error: err };

@@ -1,8 +1,9 @@
 // Notion "Leads" page → one leads_mirror row (0034). Pure, so it's unit-tested (leads_map_test.ts).
-// Only the fields Command's Sales cards use; contact details (email, phone, contact, notes) are
-// never read. LEAD_PROPS is the one place to fix if a Notion property is renamed.
+// Only the fields Command's Sales cards use, plus Notes (0051: the client's intake answers, for
+// the brief editor's lead panel; the table is owner only). Email and phone are never mapped here (0056: leads.ts keeps only SHA-256 match keys, lead_keys.ts). LEAD_PROPS is the one place to fix if a Notion property is renamed.
 import { centralParts } from './mapping.ts';
 import { dateRange, numberOf, plain, type NotionPage } from './notion.ts';
+import { lastTag, tagTrail } from './stage_tags_text.ts';
 
 export const LEAD_PROPS = {
   business: 'Business',        // title
@@ -24,6 +25,9 @@ export const LEAD_PROPS = {
   payDue: 'Pay due',           // date
   collected: 'Collected',      // number ($)
   paidOn: 'Paid on',           // date
+  notes: 'Notes',              // text: intake answers (0051); agents' [TAGS] (0059)
+  industry: 'Industry',        // text: the niche (0059, Research)
+  leadCost: 'Lead cost',       // number ($): what the lead cost (0059, owner only)
 } as const;
 
 export type LeadRow = {
@@ -31,7 +35,9 @@ export type LeadRow = {
   job_value: number | null; source: string | null; deal_type: string | null; next_follow_up: string | null; url: string;
   deal_stage: string | null; owner_chat: string | null; deal_date: string | null; crew: string | null;
   next_move: string | null; move_due: string | null; pay_status: string | null; deposit: number | null;
-  pay_due: string | null; collected: number | null; paid_on: string | null; edited_at: string;
+  pay_due: string | null; collected: number | null; paid_on: string | null; notes: string | null; edited_at: string;
+  // 0059: Research and Stage from tags
+  industry: string | null; lead_cost: number | null; note_tags: string | null; notion_created_at: string | null;
 };
 
 const txt = (s: string, n = 500) => (s.trim() ? s.trim().slice(0, n) : null);
@@ -63,20 +69,32 @@ export function leadRow(page: NotionPage, P = LEAD_PROPS): LeadRow {
     pay_due: dayOf(p[P.payDue]),
     collected: numberOf(p[P.collected]),
     paid_on: dayOf(p[P.paidOn]),
+    notes: unescape(txt(plain(p[P.notes]), 4000)),
     edited_at: page.last_edited_time,
+    industry: txt(plain(p[P.industry]), 100),
+    lead_cost: numberOf(p[P.leadCost]),
+    note_tags: tagTrail(plain(p[P.notes])), // from the full Notes, so a cut Notes keeps its last tag
+    notion_created_at: page.created_time ?? null,
   };
 }
 
 /**
  * Which leads the mirror keeps: everything Command shows and nothing else (the cold list
- * stays in Notion). A live deal, the warm pipeline, or stage 4+ (contacted and up).
- * Stage 0 / Lost and stages 1-3 (identified, not yet contacted) are left out.
+ * stays in Notion). A live deal, the warm pipeline, stage 4+ (contacted and up), and (0059)
+ * Status contacted or later or tagged Notes. Lost and untagged, uncontacted stages 0-3 stay out.
  */
 export function keepLead(r: LeadRow): boolean {
   if (r.deal_stage) return true;
   if (r.warm) return true;
-  return (r.stage ?? 0) >= 4 && r.status !== 'Lost';
+  if (r.status === 'Lost') return false;
+  // 0059: contacted by Status, or tagged by an agent, even while Stage is still below 4, so
+  // Stage from tags can move it (a lead whose last tag is LOST stays out unless stage 4+).
+  if (CONTACTED.includes(r.status ?? '')) return true;
+  if (r.note_tags && lastTag(r.note_tags) !== 'LOST') return true;
+  return (r.stage ?? 0) >= 4;
 }
+
+const CONTACTED = ['Contacted', 'Meeting booked', 'Proposal sent', 'Won'];
 
 /** The Notion query filter with the same rule, so a full read only pulls these rows. */
 export const KEEP_FILTER = {
@@ -84,5 +102,9 @@ export const KEEP_FILTER = {
     { property: LEAD_PROPS.dealStage, select: { is_not_empty: true } },
     { property: LEAD_PROPS.warm, checkbox: { equals: true } },
     { property: LEAD_PROPS.stage, number: { greater_than_or_equal_to: 4 } },
+    // 0059: contacted by Status, or tagged in Notes (keepLead drops a last tag of LOST).
+    ...CONTACTED.map((s) => ({ property: LEAD_PROPS.status, select: { equals: s } })),
+    ...['[REPLIED]', '[INTERESTED]', '[CALL OWED]', '[CALL BOOKED]', '[PROPOSAL SENT]', '[AGREED]', '[NO REPLY]']
+      .map((t) => ({ property: LEAD_PROPS.notes, rich_text: { contains: t } })),
   ],
 };

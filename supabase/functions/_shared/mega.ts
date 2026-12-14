@@ -115,6 +115,9 @@ export interface Deps {
   saveOp?(op: Op, folderName: string | null, error: string | null): Promise<void>;
   /** Pause between jobs, ms. */
   gap?: number;
+  /** Save the Ninety9 Crew top folder's handle (app_config mega_top_handle, 0049): the app's
+   *  "Open Ninety9 Crew in MEGA" link. Only called when it was found. */
+  saveTop?(handle: string): Promise<void>;
   /** Milliseconds left in this run; jobs stop (and wait for the next run) under 20 s. */
   timeLeft?(): number;
 }
@@ -307,6 +310,12 @@ export async function runMegaFolders(deps: Deps, secrets: (string | undefined)[]
   let loginError: string | null = null;
   try { acc = await deps.connect(); }
   catch (e) { loginError = 'MEGA login failed: ' + errorText(e, secrets); }
+
+  // The top folder's handle, for the app's one link to the whole folder. Never stops a run.
+  if (acc && deps.saveTop) {
+    const top = findTop(acc).node;
+    if (top?.nodeId) { try { await deps.saveTop(top.nodeId); } catch { /* next run tries again */ } }
+  }
 
   // Renames and moves from the app first (needs a login; they wait through a dry run).
   let opsOut = '';

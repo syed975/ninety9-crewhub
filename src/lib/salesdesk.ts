@@ -4,14 +4,14 @@
 import { supabase } from './supabase';
 import { centralHour, clock } from './when';
 
-export type AgentKind = 'sales' | 'research' | 'desk';
+export type AgentKind = 'sales' | 'research' | 'desk' | 'ops' | 'build';
 export interface SdAgent { id: string; name: string; kind: AgentKind; channel: string | null; match: string[]; active: boolean; sort: number }
 export interface SdLead {
   id: string; business: string; stage: number | null; status: string | null; warm: boolean; value: number | null; deposit: number | null;
   source: string | null; follow_up: string | null; url: string | null; deal_stage: string | null; owner_chat: string | null;
   next_move: string | null; move_due: string | null; deal_date: string | null; agent_id: string | null; warming: boolean; finalize: boolean;
 }
-export type CmdKind = 'command' | 'outreach' | 'finalize';
+export type CmdKind = 'command' | 'outreach' | 'finalize' | 'remote';
 export interface SdCommand {
   id: string; agent: string; agent_id: string; kind: CmdKind; body: string; lead: string | null; lead_id: string | null; urgent: boolean;
   status: 'queued' | 'exported' | 'done'; created_at: string; exported_at: string | null; done_at: string | null; path: string | null;
@@ -36,6 +36,7 @@ export async function fetchSalesDesk(): Promise<SalesDesk | null> {
 function why(msg: string): string {
   if (/OWNER_ONLY/.test(msg)) return 'Only Zuhayr can do this.';
   if (/NO_AGENT/.test(msg)) return 'That agent is off or gone. Pull down to refresh.';
+  if (/BAD_KIND/.test(msg)) return 'Pick a kind.';
   if (/NOT_FOUND/.test(msg)) return 'That lead is gone from the mirror. Pull down to refresh.';
   if (/ALREADY/.test(msg)) return 'This lead is already finalized. If it failed, use Try again under Finalized.';
   if (/NAME_TAKEN/.test(msg)) return 'Another agent has that name.';
@@ -57,6 +58,12 @@ export async function sendCommand(agent: string, kind: CmdKind, body: string, le
   return error ? why(error.message) : null;
 }
 
+/** Tell everyone (0042): one command row per agent in `ids` (still active). Returns how many got it, or an error. */
+export async function broadcast(body: string, ids: string[], urgent = false): Promise<{ n?: number; error?: string }> {
+  const { data, error } = await supabase.rpc('cc_agent_broadcast', { body, agents: ids, urgent });
+  return error ? { error: why(error.message) } : { n: data as number };
+}
+
 export async function saveAgent(a: { id: string | null; name: string; kind: AgentKind; channel: string; match: string[]; active: boolean; sort: number }): Promise<string | null> {
   const { error } = await supabase.rpc('cc_sales_agent_save', { id: a.id, name: a.name, kind: a.kind, channel: a.channel, match: a.match, active: a.active, sort: a.sort });
   return error ? why(error.message) : null;
@@ -70,6 +77,15 @@ export async function finalizeLead(f: FinalizeIn): Promise<{ id?: string; error?
     crew: f.crew, price: f.price, deposit: f.deposit, note: f.note,
   });
   return error ? { error: why(error.message) } : { id: data as string };
+}
+
+/** Finalize from a booking proposal (0052): `lead` is the proposal id here. */
+export async function finalizeFromProposal(f: FinalizeIn): Promise<{ id?: string; error?: string }> {
+  const { data, error } = await supabase.rpc('booking_proposal_finalize', {
+    proposal: f.lead, day: f.day, start_time: f.start_time, hours: f.hours, place: f.place, service: f.service,
+    crew: f.crew, price: f.price, deposit: f.deposit, note: f.note,
+  });
+  return error ? { error: /NOT_FOUND/.test(error.message) ? 'That one was already handled. Pull down to refresh.' : why(error.message) } : { id: data as string };
 }
 
 export async function retryFinalize(id: string): Promise<string | null> {

@@ -117,6 +117,8 @@ Edge Functions in `supabase/functions` (shared code in `_shared/`):
 | `mega-folders` | `mega_kick()` from the 5-minute sync, owner buttons (pg_net) | Dispatches the `mega-sorter` GitHub Actions workflow, which makes the MEGA folders and links (0035, 0037). Needs `GH_DISPATCH_TOKEN` |
 | `health` | GitHub Actions, pg_cron | Self-check; `?post=ops` posts the daily status to #ops (14:23 UTC) |
 
+**Autopilot (0046, Slate → Autopilot, owner only).** The 5-minute `notion-sync` also runs the jobs that used to need an AI chat (`_shared/autopilot.ts`), each with an on/off switch: the deal clock (owner reminders for kickoff, confirm, deposit, balance, review, plan offer, stalled deals; 8 AM–9 PM; never a client), Got it → Notion (the Lead's Pay status, Collected, Paid on), recurring shoots (rules → the next 6 weeks of Notion Shoots, once per rule + date), the 7:30 AM brief (push + Inbox, Slack DM counts only) and the 8:15 PM #ops digest (counts only; off by default until Slack Manager's digest is off). Jobs that write to Notion or Slack run on the live project only. Retainers kept in Autopilot replace the brain's `dash_inputs.json` list in Command once the list has a client.
+
 Rules the sync follows: Notion wins for shoot facts (title, date, time, place); CrewHub wins for grabs, status and hours. Nothing is deleted in Notion or CrewHub; cancelled work is marked cancelled. Client prices are never read. Money only goes to #ops.
 
 The schedule (`0008_sync_cron.sql`) uses pg_cron + pg_net inside Supabase. pg_cron sends a random secret kept in Supabase Vault (`crewhub_cron_secret`) as `x-cron-secret`; the functions check it with `check_cron_secret()`. No key is in the repo or in GitHub. The functions address is set in `app_config` by `scripts/apply-migrations.mjs`.
@@ -166,7 +168,7 @@ Everything Zuhayr calls the HUB System, inside the app. Tabs and who sees them b
 
 ## Navigation (0019)
 
-- Opening the app always lands on the role's home: Zuhayr → Command, partner → Creative, crew → Hub, editor-only crew → Edits (`src/lib/nav.ts`). The open tab is remembered for the session only, and only if the app was used in the last 30 minutes. Links win: `/link-slack`, and `?tab=<module key>&section=<name>` (e.g. `?tab=crewhub&section=approvals`).
+- Opening the app always lands on the role's home: Zuhayr → Command, partner → Creative, crew → Hub, editor-only crew → Edits (`src/lib/nav.ts`). The open tab is remembered for the session only, and only if the app was used in the last 30 minutes. Links win: `/link-slack`, and `?tab=<module key>&section=<name>` (e.g. `?tab=crewhub&section=approvals`). Notification links (0051) can also name one thing: `&shoot=`, `&ticket=`, `&edit=`, `&lead=` or `&reminder=` (`src/lib/notelink.ts`; the server fills them in `exact_link()`), so Inbox, push and Slack open that shoot, ticket, edit, Sales desk lead or deal reminder.
 - Phone (under 900px): bottom bar with 4 tabs + More. More opens a sheet with the rest, grouped. Laptop: left sidebar with every tab.
 - Which 4 tabs: `modules.config.primary`, e.g. `{"owner":1,"partner":3,"crew":2}` (slot per role; `editor` = crew who only edit or design). Group: `modules.config.group` (`Work`, `Team`, `Admin`, `You`). Defaults for both are in `src/modules/index.ts`; 0019 writes them to the table once and never overwrites a changed value.
 - Badges: Crew hub = name claims + open requests (owner). Hub = open jobs to grab (crew).
@@ -300,3 +302,27 @@ Slate has 12 looks: 4 styles (Slate, Glass, Grid, Call Sheet) x 3 palettes each,
 ## Home: Now, Next, Needs you
 
 Home (`src/screens/homepage.ts` + `homeframe.ts`) opens first. Same frame for every role: glance header (date, Synced / Offline · saved, greeting, avatar), one hero card, three shortcuts, **Needs you** (max 3 rows by urgency, "See all (n)"), a context block (week strip for crew and owner, edit queue for the partner) and a smart button pinned above the tab bar. Crew's smart button follows the day: Call sheet → Directions (2h before call) → Check in (15 min before) → Upload footage (after wrap) → Log hours, else the top Needs you item or Grab a job. Every other Home card draws under the frame and keeps Edit home layout. Data: `home_dashboard()` (0030) and `home_frame()` (0033: 7-day strip, owner-only booked $, my next shoot's shot count / upload / hours state, empty availability, edit queue and next delivery for owner/partner).
+
+## Remote control, Add to schedule?, Assign ▾ (0052)
+
+**Remote** (Zuhayr only, top of Home and Command): Sync Notion now, Scan for bookings, Make MEGA
+folders now, Sync brain now, Send my brief now, Run Autopilot now, Remind unconfirmed crew, Nudge
+availability, Fill open jobs (Who's free, unfilled shoots), Tell all agents (Sales desk → Tell
+everyone), Health check (secrets and the sync status list). Each button shows its last run and
+result and is off while it runs. `remote_run(action)` (owner only) records a `remote_runs` row and
+refuses the same action within 2 minutes. Scan, Remind and Nudge run in SQL at once; the rest run
+in the `remote` Edge Function (pg_net with the cron secret), which reports back with
+`remote_done()`. MEGA and brain need `GH_DISPATCH_TOKEN` to start at once; without it the button
+says when they will run. Only Remind and Nudge (they message crew) ask first, listing who.
+
+**Add to schedule?** (Home → Needs you): `booking_proposals`, owner only. Lead yeses with a Deal
+date and no Shoot, Booking intake requests not booked, Deal Desk lines with a date
+(Closer/Deals.md, open Deal update handoffs) and the outside scanner's messages
+(`.tools/state/booking-proposals.json`, format in `scripts/README.md`). Scanned hourly by the sync
+and by the button. Add to schedule opens Finalize filled in (a proposal with no lead makes the
+Shoot with no lead); Not a shoot and Already booked have Undo. Nothing makes a shoot by itself.
+
+**Assign ▾** (Zuhayr): on every ticket or shoot row (Jobs, All tickets, Schedule, shoot page,
+Who's free, Home, Sales desk Finalized). Opens the F27 picker under the row: parts, holder and
+seen, best fit first; one tap assigns or moves (`owner_assign`), a clash asks once, Unassign has
+Undo (`owner_unassign`). Huzaifa keeps Offer.

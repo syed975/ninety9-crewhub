@@ -16,6 +16,8 @@ import './styles/pay.css';
 import './styles/quote.css';
 import './styles/team.css';
 import { configured } from './lib/supabase';
+import { onSlow } from './lib/net';
+import './styles/net.css';
 import { getSession, loadMe, onAuthChange } from './lib/auth';
 import { loginScreen } from './screens/login';
 import { setupMissingScreen } from './screens/home';
@@ -31,6 +33,7 @@ import type { Person } from './lib/auth';
 import { bootTheme, syncTheme } from './lib/theme';
 import './styles/slate.css';
 import './styles/polish.css';
+import './styles/launch.css'; // F24 launch polish, last
 
 // This phone's last look, before anything is drawn.
 bootTheme();
@@ -59,6 +62,15 @@ function openApp(me: Person): void {
   void syncTheme(me.id); // their saved look (other devices) or the team default
 }
 
+// First open on this phone: skeleton rows, and after 8 s on a slow connection a Retry (lib/net.ts).
+function bootSkeleton(): HTMLElement {
+  const slow = h('div', { class: 'offline slow', role: 'status', hidden: true }, h('span', {}, 'Still loading… (slow connection)'),
+    h('button', { type: 'button', class: 'btn small', onclick: (() => { void render(); }) as EventListener }, 'Retry'));
+  const el = h('div', {}, slow, h('div', { class: 'skel boot', 'aria-busy': 'true', 'aria-label': 'Loading' }, h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' })));
+  const off = onSlow((on) => { if (!el.isConnected) off(); else slow.hidden = !on; });
+  return el;
+}
+
 async function render(): Promise<void> {
   const n = ++renders;
   // Public page, no sign-in needed (linked from Google's sign-in screen).
@@ -71,7 +83,7 @@ async function render(): Promise<void> {
   // Instant open: the person saved on this phone. The server's answer below replaces it if it changed.
   const saved = await peek<Person>('me');
   if (saved && !shown && !pendingSlackCode()) openApp(saved);
-  else if (!shown) show(h('div', { class: 'skel boot', 'aria-busy': 'true', 'aria-label': 'Loading' }, h('div', { class: 'skel-row' }), h('div', { class: 'skel-row' })));
+  else if (!shown) show(bootSkeleton());
   const me = await loadMe();
   if (n !== renders) return; // a newer render took over
   // Signed in but not linked to a person yet: pick your name, wait for Zuhayr (0012).

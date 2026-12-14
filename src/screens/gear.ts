@@ -9,6 +9,7 @@
 // gearSection() is the short read-only list that Shoots and Crew hub show.
 import '../styles/gear.css';
 import { h } from '../lib/dom';
+import { ask } from '../lib/ask';
 import type { Person } from '../lib/auth';
 import { listPeople } from '../lib/admin';
 import { addGear, removeGear, updateGear } from '../lib/crew';
@@ -91,8 +92,8 @@ export async function gearScreen(ctx: Ctx): Promise<HTMLElement> {
       kind === 'mine' ? returnForm(g, 'Return') : null,
       kind === 'out' && lead ? returnForm(g, 'Check in') : null,
       kind === 'free' ? outForm(g) : null,
-      kind === 'free' && lead ? h('button', { type: 'button', class: 'btn small ghost', onclick: (() => {
-        if (confirm(`Remove ${g.name} from the list?`)) void act(() => removeGear(g.id), 'Removed.');
+      kind === 'free' && lead ? h('button', { type: 'button', class: 'btn small ghost', onclick: (async () => {
+        if (await ask(`Remove ${g.name} from the list?`, 'Remove')) void act(() => removeGear(g.id), 'Removed.');
       }) as EventListener }, 'Remove') : null));
 
   const add = lead ? (() => {
@@ -133,5 +134,5 @@ export async function gearSection(me: Person, _refresh: (msg?: string) => void):
       h('div', { class: 'grow' }, h('b', {}, g.name), g.due_back ? h('div', { class: g.overdue ? 'meta warn' : 'meta' }, (g.overdue ? 'Overdue, was due ' : 'Back by ') + shortDate(g.due_back)) : null),
       h('span', { class: g.holder_id === me.id ? 'chip on' : 'meta' }, g.holder_id === me.id ? 'You' : g.holder ?? 'Someone'))))
       : h('p', { class: 'empty' }, items.length ? 'All gear is in the studio.' : 'No gear listed.'),
-    h('p', { class: 'meta muted' }, 'Check gear out and back in on the Gear tab.'));
+    h('p', { class: 'meta muted' }, 'Check gear out and back in under Me, then Gear.'));
 }

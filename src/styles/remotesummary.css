@@ -1,0 +1,8 @@
+/* Remote summary on Zuhayr's Home (F49). Uses the Remote strip cells (remote.css); only the
+   Open Remote cell is its own. */
+.rs .rc-head .klbl { margin: 4px 0 8px; }
+.rs .rc-cell { min-height: var(--touch-min, 44px); }
+.rs-open { border-color: var(--accent); }
+.rs-open .rc-big b { color: var(--accent); }
+/* Command on Home before it loads (only when scrolled near, F49): holds its place. */
+.cc-wait { min-height: 240px; }

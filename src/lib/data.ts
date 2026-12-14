@@ -3,6 +3,7 @@
 // Crew never touch tickets directly; they grab/release/finish through RPC functions.
 import { supabase } from './supabase';
 import { remember } from './offline';
+import { forgetFrame, once } from './frame';
 
 export type Part = 'shoot' | 'edit' | 'design';
 export type TicketStatus = 'open' | 'grabbed' | 'in_progress' | 'done' | 'cancelled';
@@ -17,6 +18,8 @@ export interface Ticket {
   is_current?: boolean;
   /** 0036: when the holder tapped Done uploading. */
   uploaded_at?: string | null;
+  /** 0044: Zuhayr assigned it (who, when) and when the holder tapped Got it. */
+  assigned_by?: string | null; assigned_at?: string | null; seen_at?: string | null;
 }
 export interface Edit {
   id: string; ticket_id: string | null; project: string; client_name: string | null;
@@ -139,11 +142,6 @@ export async function myEdits(personId: string): Promise<Edit[]> {
   return remember(`edits:${personId}`, error ? null : (data as Edit[]) ?? [], []);
 }
 
-export async function updateEdit(id: string, patch: Partial<Edit>): Promise<string | null> {
-  const { error } = await supabase.from('edits').update(patch).eq('id', id);
-  return fail(error);
-}
-
 // ---------------------------------------------------------------- availability
 
 export async function myAvailability(personId: string, from: string): Promise<Record<string, Record<string, string>>> {
@@ -151,13 +149,6 @@ export async function myAvailability(personId: string, from: string): Promise<Re
   const out: Record<string, Record<string, string>> = {};
   for (const r of data ?? []) out[r.day as string] = (r.slots as Record<string, string>) ?? {};
   return remember(`avail:${personId}:${from}`, error ? null : out, {});
-}
-
-export async function saveAvailability(personId: string, days: Record<string, Record<string, string>>): Promise<string | null> {
-  const rows = Object.entries(days).map(([day, slots]) => ({ person_id: personId, day, slots }));
-  if (!rows.length) return null;
-  const { error } = await supabase.from('availability').upsert(rows);
-  return fail(error);
 }
 
 // ---------------------------------------------------------------- hours and pay
@@ -192,7 +183,11 @@ export async function myProfile(personId: string): Promise<Profile | null> {
   return remember<Profile | null>(`profile:${personId}`, error ? null : (data as Profile) ?? null, null);
 }
 
+/** myProfile() shared by the shell and the theme for one app load (F49, frame.ts). */
+export const frameProfile = (personId: string) => once('profile:' + personId, () => myProfile(personId));
+
 export async function saveProfile(personId: string, patch: Partial<Profile>): Promise<string | null> {
+  forgetFrame('profile:' + personId);
   const { error } = await supabase.from('profiles').upsert({ person_id: personId, ...patch });
   return fail(error);
 }
@@ -245,11 +240,6 @@ export async function openNeeds(): Promise<{ id: string; kind: string; body: str
   const { data } = await supabase.from('needs').select('id, kind, body, people!person_id(name)').eq('status', 'open')
     .order('created_at', { ascending: false });
   return (data as unknown as { id: string; kind: string; body: string; people: { name: string } | null }[]) ?? [];
-}
-
-export async function closeNeed(id: string): Promise<string | null> {
-  const { error } = await supabase.from('needs').update({ status: 'done' }).eq('id', id);
-  return fail(error);
 }
 
 // ---------------------------------------------------------------- live updates

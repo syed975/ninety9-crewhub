@@ -30,7 +30,7 @@ function tiles(items: { name: string; n: number; value: number }[], cls: (i: num
 const tone = (i: number) => ['in', 'wn', 'dg', 'ok'][i] ?? 'in';
 
 function gotItBtn(env: Env, x: CcDeal): HTMLElement {
-  if (gotIt.has(x.id) || x.got_it) return h('p', { class: 'meta ok-t' }, 'Sent to Deal Desk · marked paid on its next run');
+  if (gotIt.has(x.id) || x.got_it) return h('p', { class: 'meta ok-t' }, 'Got it · Notion marked paid within 5 minutes');
   return h('button', { type: 'button', class: 'btn small primary', onclick: (() => undoable(`Got it: ${usd(x.owed)} from ${x.deal}`, {
     apply: () => { gotIt.add(x.id); env.redraw(); },
     revert: () => { gotIt.delete(x.id); env.redraw(); },

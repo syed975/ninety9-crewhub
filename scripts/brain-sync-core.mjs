@@ -22,10 +22,31 @@
 //                                                             to Chief of Staff; never overwritten)
 //      It never edits or deletes any other brain file.
 //   3. Upsert brain_snapshot id = 1 (with the hash) on each target.
+//   4. Booking proposals (0052, brain-bookings.mjs): Deal Desk rows (Closer/Deals.md, open Deal
+//      update handoffs) to each target; the outside scanner's Messages rows
+//      (.tools/state/booking-proposals.json) to prod only (real people's words). Through
+//      booking_proposals_import(), which checks every row. A failure here never fails the run.
+//   5. Agent feed (0054, brain-feed.mjs), prod only (write-back runs): every Inbox/Slate/*.json
+//      report → agent_feed_import(), then the files move to Inbox/Slate/done/<day>/ (bad JSON to
+//      Inbox/Slate/failed/<day>/). Files only move after the import worked. Never deleted.
+//   6. F38 (0056), prod only, each behind its Autopilot switch:
+//        .tools/state/followups-due.json  (S4: Leads due a follow-up, grouped by agent; no money)
+//        team last-log (S5): the newest "## <Role>, <time>" section per role in today's and
+//        yesterday's Logs/ → one status row per role through agent_feed_import().
+//   7. F43 (0059), prod only: .tools/state/agent-queues.json (brain-queues.mjs): per agent its
+//      queued Slate commands, due follow-ups and pipeline cards where it has the next move.
+//   8. F52 (0065), prod only: .tools/state/crewhub-decisions.json, Zuhayr's answers from Remote →
+//      Decisions (remote_decisions_export). And cockpit presses reach agents as 'remote' handoffs (from: Zuhayr (via Remote),
+//      with remote_id). The Remote runner's answers (Inbox/Slate/remote-*.json) come in through
+//      step 5: agent_feed_import() routes them to remote_commands.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { buildSnapshot, centralDay, frontMatter, validateSnapshot, TZ } from './brain-snapshot.mjs';
+import { buildSnapshot, centralDay, frontMatter, lastLogs, validateSnapshot, TZ } from './brain-snapshot.mjs';
+import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
+import { brainBookings } from './brain-bookings.mjs';
+import { moveOut, readInbox } from './brain-feed.mjs';
+import { queuesFile } from './brain-queues.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -54,7 +75,7 @@ async function readJson(path) { try { return JSON.parse(await readFile(path, 'ut
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The only handoff paths a command may have (also checked by the workflow before commit). */
-export const COMMAND_PATH = /^Handoffs\/\d{4}-\d{2}-\d{2} Slate (command|outreach|finalize) [^/]+\)\.md$/;
+export const COMMAND_PATH = /^Handoffs\/\d{4}-\d{2}-\d{2} Slate (command|outreach|finalize|remote) [^/]+\)\.md$/;
 const fileSafe = (s, n) => String(s ?? '').replace(/[^A-Za-z0-9 ,.'&-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n).trim();
 
 /** The note an agent receives for one agent_commands row. */
@@ -64,18 +85,22 @@ export function commandNote(c, stamp) {
   const lead = c.lead ? (c.lead_url && /^https:\/\//.test(c.lead_url) ? `[${oneLine(c.lead)}](${c.lead_url})` : oneLine(c.lead)) : null;
   const title = c.kind === 'outreach' ? `Outreach push now (Zuhayr)`
     : c.kind === 'finalize' ? `Finalized in Slate: ${oneLine(c.lead || 'deal')}`
+    : c.kind === 'remote' ? `Zuhayr (Remote): ${oneLine(c.body).slice(0, 80)}`
     : `Zuhayr: ${oneLine(c.body).slice(0, 80)}`;
+  // 0065: a cockpit press. The agent puts this id in its status report (data.command_id) so the
+  // button on Zuhayr's phone shows its steps and result.
+  const remote = c.kind === 'remote' && UUID.test(String(c.remote_id ?? '')) ? c.remote_id : null;
   return `---
 to: ${agent}
-from: Zuhayr (via Slate)
+from: Zuhayr (via ${c.kind === 'remote' ? 'Remote' : 'Slate'})
 status: open
 date: ${day}
 due: ${day}
 type: slate-${c.kind}
 urgent: ${c.urgent ? 'yes' : 'no'}
 slate_id: ${c.id}
----
-**To:** [[Roles/${agent}]] · **From:** Zuhayr (Slate → Sales desk)
+${remote ? `remote_id: ${remote}\n` : ''}---
+**To:** [[Roles/${agent}]] · **From:** Zuhayr (${c.kind === 'remote' ? 'Slate → Remote' : 'Slate → Sales desk'})
 
 # ${title}
 
@@ -83,7 +108,7 @@ ${String(c.body).trim()}
 
 ${[lead ? `- **Lead:** ${lead}` : null, `- **Sent:** ${stamp} Central`, c.urgent ? '- **Urgent:** yes. Do this first on your next run.' : null].filter(Boolean).join('\n')}
 
-When it's done, set \`status: done\` here. Slate shows it as done after the next sync.
+${remote ? `When you report to Slate (Inbox/Slate/, Systems/Agent feed.md), put \`"data": {"command_id": "${remote}", "status": "done", "result": "one line"}\` in your status report so the button on Zuhayr's phone turns green.\n\n` : ''}When it's done, set \`status: done\` here. Slate shows it as done after the next sync.
 `;
 }
 
@@ -113,6 +138,10 @@ export async function syncOnce(o) {
   let todos = [];
   let commands = [];
   let ccTables = false;
+  let f38 = null; // 0056: { fuOn, logOn, followups } from prod, null before 0056
+  let queues = null; // 0059: agent_queues_export() from prod, null before 0059
+  let decided = null; // 0065: remote_decisions_export() from prod, null before 0065
+
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
       (select coalesce(json_agg(json_build_object('task_key', task_key, 'title', title, 'done', done, 'done_at', ${iso('done_at')}) order by task_key), '[]')
@@ -126,8 +155,9 @@ export async function syncOnce(o) {
     ccTables = Boolean(has?.ok);
     if (ccTables) {
       const [cc] = await query(writeBackFrom, `select
-        (select coalesce(json_agg(json_build_object('lead_id', lead_id, 'deal', deal, 'pay_status', pay_status, 'amount', amount, 'url', url, 'marked_at', ${iso('marked_at')}) order by lead_id), '[]')
-           from public.deal_paid_marks) as paygot,
+        (select coalesce(json_agg(json_build_object('lead_id', lead_id, 'deal', deal, 'pay_status', pay_status, 'amount', amount, 'url', url, 'marked_at', ${iso('marked_at')},
+                                                    'notion_written_at', to_jsonb(m) ->> 'notion_at') order by lead_id), '[]')
+           from public.deal_paid_marks m) as paygot,
         (select coalesce(json_agg(json_build_object('key', 'todo:' || t.id, 'title', t.title, 'created_at', ${iso('t.created_at')},
                                                     'done', coalesce(d.done, false)) order by t.created_at), '[]')
            from public.office_todos t left join public.office_task_done d on d.task_key = 'todo:' || t.id) as todos`);
@@ -139,15 +169,37 @@ export async function syncOnce(o) {
     if (hasCmd?.ok) {
       const [r] = await query(writeBackFrom, `select coalesce(json_agg(json_build_object('id', c.id, 'agent', a.name, 'kind', c.kind,
           'body', c.body, 'urgent', c.urgent, 'status', c.status, 'path', c.handoff_path, 'created_at', ${iso('c.created_at')},
+          'remote_id', to_jsonb(c) ->> 'remote_id',
           'lead', l.business, 'lead_url', l.url) order by c.created_at), '[]') as cmds
         from public.agent_commands c join public.sales_agents a on a.id = c.agent_id
         left join public.leads_mirror l on l.notion_id = c.lead_notion_id
         where c.status in ('queued', 'exported')`);
       commands = (r?.cmds ?? []).filter((c) => UUID.test(String(c.id)));
     }
+    // 0056: the Autopilot switches for the follow-up list and team last-log, and the list itself.
+    const [hasF38] = await query(writeBackFrom, `select to_regproc('public.followups_due') is not null as ok`);
+    if (hasF38?.ok) {
+      const [r] = await query(writeBackFrom, `select public.ap_on('followup_list') as fu_on, public.ap_on('team_last_log') as log_on,
+        (select coalesce(json_agg(json_build_object('agent', f.agent, 'owner_chat', f.owner_chat, 'lead_id', f.lead_id, 'business', f.business,
+           'follow_up', f.follow_up, 'days_late', f.days_late, 'stage', f.stage, 'status', f.status, 'deal_stage', f.deal_stage,
+           'next_move', f.next_move, 'url', f.url)), '[]') from public.followups_due() f) as followups`);
+      f38 = { fuOn: Boolean(r?.fu_on), logOn: Boolean(r?.log_on), followups: r?.followups ?? [] };
+    }
+    // 0059: each agent's queue.
+    const [hasQ] = await query(writeBackFrom, `select to_regproc('public.agent_queues_export') is not null as ok`);
+    if (hasQ?.ok) {
+      const [r] = await query(writeBackFrom, `select public.agent_queues_export() as q`);
+      queues = r?.q ?? {};
+    }
+    // 0065: Zuhayr's answers to Remote → Decisions.
+    const [hasD] = await query(writeBackFrom, `select to_regproc('public.remote_decisions_export') is not null as ok`);
+    if (hasD?.ok) {
+      const [r] = await query(writeBackFrom, `select public.remote_decisions_export() as d`);
+      decided = Array.isArray(r?.d) ? r.d : [];
+    }
   }
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]) })).digest('hex');
+    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -222,7 +274,7 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
     if (ccTables) await writeIfChanged('.tools/state/crewhub-paygot.json', {
       as_of: now.toISOString(),
       source: 'CrewHub prod',
-      note: 'Written by CrewHub (scripts/brain-sync.mjs) from Command → Deals, live app only. Each row = Zuhayr tapped "Got it": the money for that Leads page landed. Deal Desk: mark it paid in Notion (Pay status, Collected, Paid on). The row goes away once Notion shows it paid.',
+      note: 'Written by CrewHub (scripts/brain-sync.mjs) from Command → Deals, live app only. Each row = Zuhayr tapped "Got it": the money for that Leads page landed. Since 0046 Slate writes Pay status, Collected and Paid on to Notion itself: notion_written_at set = already done, nothing for Deal Desk to do. Only a row with notion_written_at null for more than 15 minutes still needs Deal Desk. Rows go away once Notion shows it paid (Slate-written rows after 2 days).',
       marks: paygot,
     });
     if (ccTables) await writeIfChanged('.tools/state/crewhub-todos.json', {
@@ -260,6 +312,23 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       log(`commands: ${sql.length} updated`);
     }
 
+    // S4 (0056): the follow-up list the sales chats read (an "off" file when switched off).
+    if (f38) {
+      const before = changed.length;
+      await writeIfChanged('.tools/state/followups-due.json', followupsFile(f38.followups, now, f38.fuOn));
+      if (f38.fuOn) await query(writeBackFrom, `select public.autopilot_ran('followup_list', ${lit(`${f38.followups.length} due${changed.length > before ? ', file written' : ''}`)})`);
+    }
+    // F43 (0059): one queue file every agent reads at the start of its run.
+    if (queues) await writeIfChanged('.tools/state/agent-queues.json', queuesFile(queues));
+    // F52 (0065): Zuhayr's answers from Remote → Decisions (last 30 days). The Remote runner also
+    // hands each one to the chat that asked; this file is the record any chat can read.
+    if (decided) await writeIfChanged('.tools/state/crewhub-decisions.json', {
+      as_of: now.toISOString(),
+      source: 'CrewHub prod',
+      note: 'Written by Slate (scripts/brain-sync.mjs) from Remote → Decisions, live app only. key: rep:<agent report id> (an agent task with options), adm:<dash_inputs decision id>, brain:<snapshot task key> (Needs Zuhayr item or handoff). choice = what Zuhayr tapped.',
+      decisions: decided.slice(-200).map((d) => ({ id: d.id, key: oneLine(d.key), question: oneLine(d.question), choice: oneLine(d.choice), agent: oneLine(d.agent), status: d.status, at: d.at })),
+    });
+
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),
       source: 'CrewHub prod',
@@ -278,6 +347,50 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
     await query(t, upsert);
     log(`${t}: snapshot written`);
   }
+  // ------------------------------------------------------------ 4. booking proposals
+  try {
+    const b = await brainBookings(brain, now);
+    for (const t of targets) {
+      const [has] = await query(t, `select to_regclass('public.booking_proposals') is not null as ok`);
+      if (!has?.ok) continue;
+      const rows = t === writeBackFrom ? [...b.deals, ...b.messages] : b.deals;
+      if (!rows.length) continue;
+      const [r] = await query(t, `select public.booking_proposals_import(${lit(JSON.stringify(rows))}::jsonb) as n`);
+      log(`${t}: booking proposals ${r?.n ?? 0} new of ${rows.length}`);
+    }
+  } catch (e) { log(`booking proposals skipped: ${e.message}`); }
+
+  // ------------------------------------------------------------ 5. agent feed (prod only)
+  if (writeBackFrom) {
+    try {
+      const inbox = await readInbox(brain);
+      if (inbox.good.length || inbox.bad.length) {
+        const [has] = await query(writeBackFrom, `select to_regproc('public.agent_feed_import') is not null as ok`);
+        if (!has?.ok) log('agent feed: agent_feed_import not on this database yet, files left in place');
+        else {
+          if (inbox.rows.length) {
+            const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
+            log(`agent feed: ${JSON.stringify(r?.r ?? {})}`);
+          }
+          changed.push(...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now));
+          if (inbox.bad.length) log(`agent feed: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+        }
+      }
+    } catch (e) { log(`agent feed skipped: ${e.message}`); }
+  }
+
+  // ------------------------------------------------------------ 6. team last-log (prod only, 0056)
+  if (writeBackFrom && f38?.logOn) {
+    try {
+      const rows = teamStatusRows(await lastLogs(brain, logDays(now)));
+      if (rows.length) {
+        const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(rows))}::jsonb) as r`);
+        await query(writeBackFrom, `select public.autopilot_ran('team_last_log', ${lit(`${rows.length} role(s)`)})`);
+        log(`team last-log: ${rows.length} role(s) ${JSON.stringify(r?.r ?? {})}`);
+      }
+    } catch (e) { log(`team last-log skipped: ${e.message}`); }
+  }
+
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
   return { skipped: false, changed, snapshotTo: targets, writeBack: !!writeBackFrom };
 }

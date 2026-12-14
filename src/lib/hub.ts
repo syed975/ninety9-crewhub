@@ -3,6 +3,7 @@
 // just ask. Money is only ever read by the owner screens (RLS blocks it for anyone else).
 import { supabase } from './supabase';
 import { remember } from './offline';
+import { forgetFrame, once } from './frame';
 import type { Role } from './auth';
 
 const fail = (e: { message: string } | null) => (e ? e.message : null);
@@ -17,7 +18,11 @@ export async function moduleRows(): Promise<ModuleRow[] | null> {
   return remember<ModuleRow[] | null>('modules', error ? null : (data as ModuleRow[]) ?? [], null);
 }
 
+/** moduleRows() once per app load for the shell (F49, frame.ts). */
+export const frameModules = () => once('modules', moduleRows);
+
 export async function saveModule(key: string, patch: Partial<Omit<ModuleRow, 'key'>>): Promise<string | null> {
+  forgetFrame('modules');
   const { error } = await supabase.from('modules').update(patch).eq('key', key);
   return fail(error);
 }
@@ -163,7 +168,7 @@ export interface SyncLog { at: string; source: string; ok: boolean; message: str
 export async function syncStatus(): Promise<{ state: SyncState[]; errors: SyncLog[] }> {
   const [{ data: state }, { data: errors }] = await Promise.all([
     supabase.from('sync_state').select('source, last_synced, last_error').order('source'),
-    supabase.from('sync_log').select('at, source, ok, message').eq('ok', false).order('at', { ascending: false }).limit(5),
+    supabase.from('sync_log').select('at, source, ok, message').eq('ok', false).order('at', { ascending: false }).limit(30), // setup ones are filtered out on Command (F24)
   ]);
   return { state: (state as SyncState[]) ?? [], errors: (errors as SyncLog[]) ?? [] };
 }

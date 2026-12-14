@@ -68,7 +68,7 @@ export async function removeGear(id: string): Promise<string | null> {
 
 // ---------------------------------------------------------------- onboarding
 
-export type Step = 'installed' | 'notifications' | 'slack' | 'profile' | 'rules_read' | 'contract' | 'w9' | 'shadowed';
+export type Step = 'installed' | 'notifications' | 'slack' | 'profile' | 'mega' | 'rules_read' | 'contract' | 'w9' | 'shadowed';
 export interface StepRow { person_id: string; name: string; color: string | null; step: Step; ord: number; done: boolean; done_at: string | null }
 
 export const STEP_LABEL: Record<Step, string> = {
@@ -76,6 +76,7 @@ export const STEP_LABEL: Record<Step, string> = {
   notifications: 'Notifications on',
   slack: 'Slack linked',
   profile: 'Profile done',
+  mega: 'Connect MEGA',
   rules_read: 'Read the ground rules',
   contract: 'Contract signed',
   w9: 'W-9 received',
@@ -83,8 +84,8 @@ export const STEP_LABEL: Record<Step, string> = {
 };
 /** Ticked by Zuhayr. */
 export const OWNER_STEPS: Step[] = ['contract', 'w9', 'shadowed'];
-/** Worked out from live data (push subscription, Slack ID, setup); can't be ticked by hand. */
-export const AUTO_STEPS: Step[] = ['notifications', 'slack', 'profile'];
+/** Worked out from live data (push subscription, Slack ID, setup, MEGA share 0043); can't be ticked by hand. */
+export const AUTO_STEPS: Step[] = ['notifications', 'slack', 'profile', 'mega'];
 
 /** Crew: own steps. Owner: every non-owner. Partner: every crew member. null = couldn't load. */
 export async function onboarding(): Promise<StepRow[] | null> {

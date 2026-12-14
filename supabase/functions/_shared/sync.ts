@@ -26,6 +26,7 @@ import { expireOffers } from './offers.ts';
 import { overdueGear } from './gear.ts';
 import { fieldNudges } from './field.ts';
 import { megaFolders } from './mega_step.ts';
+import { runAutopilot } from './autopilot.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -127,6 +128,11 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     last_synced: new Date().toISOString(), notion_edited_at: f.editedAt,
   }, { onConflict: 'notion_id' }).select('id, slack_posted_at').single();
   if (shootErr) throw shootErr;
+  // The Shoot's Lead (0051, owner only): its Notes fill the brief editor's lead panel.
+  const { error: leadErr } = f.leadNotionId
+    ? await db.from('shoot_leads').upsert({ shoot_id: shoot.id, lead_notion_id: f.leadNotionId, synced_at: new Date().toISOString() })
+    : await db.from('shoot_leads').delete().eq('shoot_id', shoot.id);
+  if (leadErr) console.error(`shoot_leads ${f.notionId}: ${leadErr.message}`); // never stops the shoot sync
 
   const { data: existing, error: tErr } = await db.from('tickets')
     .select('id, group_id, part, status, person_id, title, day, start_time, end_time, place, kind, est_hours')
@@ -531,6 +537,17 @@ export async function runSync(): Promise<Record<string, string>> {
 
   // Field nudges (0031): "Still clocked in?" and the 8 PM not-confirmed alert. Before notify too.
   await step(out, 'field', 'field', () => fieldNudges(), syncLog);
+
+  // Autopilot (0046): deal clock, Got it → Notion, recurring shoots, 7:30 AM brief, 8:15 PM
+  // #ops digest. After the Leads step (fresh mirror) and before notify (pushes go this run).
+  await step(out, 'autopilot', 'autopilot', () => runAutopilot(), syncLog);
+
+  // Booking proposals (0052): Leads and Booking intake → "Add to schedule?", once an hour.
+  await step(out, 'bookings', 'booking_scan', async () => {
+    const { data, error } = await db.rpc('booking_scan_hourly');
+    if (error) throw error;
+    return String(data);
+  }, syncLog);
 
   // MEGA folders (0035, 0037): dispatches the GitHub Actions sorter (via mega-folders) when there is work.
   try { out.mega = await megaFolders(); }

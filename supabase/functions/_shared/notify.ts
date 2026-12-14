@@ -11,8 +11,9 @@
 //                       person turned that kind off on Me.
 import { admin } from './db.ts';
 import { sendPush } from './push.ts';
-import { dm } from './slack.ts';
-import { pushUrl, SLACK_HERE, slackText, type Kind } from './notify_text.ts';
+import { CHANNELS, dm, post } from './slack.ts';
+import { linkInvitedSlack, slackLookup } from './slack_invite.ts';
+import { megaOpsText, pushUrl, SLACK_HERE, slackText, type Kind } from './notify_text.ts';
 
 export { SLACK_HERE, type Kind };
 
@@ -54,5 +55,17 @@ export async function sendNotifications(): Promise<string> {
     }
     if (rows.length < 50) break;
   }
-  return `notifications ${total}, pushed ${pushed}, slack ${slacked}`;
+  // MEGA folder accepted (0043): one #ops line each. take_mega_ops() marks them as it returns
+  // them, so a failed post is not repeated.
+  let ops = 0;
+  const { data: acc, error: accErr } = await admin().rpc('take_mega_ops');
+  if (accErr) console.error(`take_mega_ops: ${accErr.message}`);
+  for (const a of (acc ?? []) as { name: string }[]) {
+    try { if ((await post(CHANNELS.ops, megaOpsText(a.name))).ok) ops++; }
+    catch (e) { console.error(`mega ops: ${(e as Error).message}`); }
+  }
+  // People Zuhayr invited to Slack (0049): link them once they've joined.
+  const token = Deno.env.get('SLACK_BOT_TOKEN');
+  const linked = token ? await linkInvitedSlack(admin(), slackLookup(token)) : 0;
+  return `notifications ${total}, pushed ${pushed}, slack ${slacked}${ops ? `, mega ops ${ops}` : ''}${linked ? `, slack linked ${linked}` : ''}`;
 }

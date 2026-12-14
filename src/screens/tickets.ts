@@ -4,7 +4,9 @@
 // (Thumbtack etc.) as "Private clients" with the job type only, like Slack and the Hub board.
 import { h } from '../lib/dom';
 import { grabTicket, isOpenNow, type Ticket } from '../lib/data';
-import { dayLong } from '../lib/when';
+import { centralAt, dayLong } from '../lib/when';
+import { undoable } from '../lib/undo';
+import '../styles/crewflow.css';
 import { uploadSummary } from './upload';
 
 const PART_ORDER = { shoot: 0, edit: 1, design: 2 } as const;
@@ -23,7 +25,7 @@ export function when(t: Pick<Ticket, 'day' | 'due' | 'start_time' | 'end_time'>)
   return (t.day ? '' : 'Due ') + nice + time;
 }
 
-interface Job { parts: Ticket[]; lead: Ticket; client: string; title: string; sortKey: string }
+export interface Job { parts: Ticket[]; lead: Ticket; client: string; title: string; sortKey: string }
 
 export const NO_CLIENT = 'No client';
 const PRIVATE_GROUP = 'Private clients';
@@ -58,42 +60,73 @@ export function jobs(list: Ticket[], lead = true): Job[] {
   });
 }
 
-// Renders the open-ticket board. onDone is called after a grab so the caller can refresh.
+// Renders the open-job board (F27): by date, soonest first, with a day heading; each card puts
+// what matters first (when, where, hours, client, notes). Grab is one tap with Undo (the call
+// goes out when the Undo window closes, undo.ts). A shoot that overlaps one I hold shows the
+// plain reason and no Grab button (the server refuses it anyway, 0032).
 // Past and undated jobs are left out (is_current, 0016); Zuhayr sees those on Command.
-// openShoot (optional): tapping a job with a shoot opens its shoot page.
-export function openTicketsView(all: Ticket[], onDone: (msg: string) => void, openShoot?: (shootId: string) => void, lead = false): HTMLElement {
+// mine: my held tickets, for the clash check. openShoot (optional): tapping a job opens its shoot page.
+// extra (optional): one more control under each card (Zuhayr's Assign ▾, 0052).
+export function openTicketsView(all: Ticket[], onDone: (msg: string) => void, openShoot?: (shootId: string) => void, lead = false, mine: Ticket[] = [],
+  extra?: (j: Job) => HTMLElement | null): HTMLElement {
   const open = all.filter(isOpenNow);
   const wrap = h('div', { class: 'list' });
   if (!open.length) {
     wrap.append(h('p', { class: 'empty' }, 'No open tickets right now.'));
     return wrap;
   }
-  // Group by client, then show each job card.
-  const groups = new Map<string, Job[]>();
-  for (const j of jobs(open, lead).sort((a, b) => byClient(a, b) || a.sortKey.localeCompare(b.sortKey))) {
-    groups.set(j.client, [...(groups.get(j.client) ?? []), j]);
-  }
-  for (const [client, list] of groups) {
-    wrap.append(h('h3', {}, client));
-    for (const j of list) wrap.append(jobCard(j, onDone, openShoot));
+  let last = '';
+  for (const j of jobs(open, lead).sort((a, b) => a.sortKey.localeCompare(b.sortKey) || byClient(a, b))) {
+    const head = j.lead.day ? dayLong(j.lead.day) : j.lead.due ? 'Due ' + dayLong(j.lead.due) : 'No date yet';
+    if (head !== last) { wrap.append(h('h3', {}, head)); last = head; }
+    const card = jobCard(j, onDone, openShoot, clashFor(j, mine));
+    const x = extra?.(j);
+    if (x) card.append(x);
+    wrap.append(card);
   }
   return wrap;
 }
 
-function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: string) => void): HTMLElement {
+/** When a shoot runs, in ms: start to end, else start + est. hours (at least 1). null = untimed. */
+export function span(day: string | null, start: string | null, end: string | null, est: number): [number, number] | null {
+  if (!day) return null;
+  const s = centralAt(day, start);
+  if (s === null) return null;
+  const e = centralAt(day, end);
+  return [s, e !== null && e > s ? e : s + Math.max(est || 0, 1) * 3600e3];
+}
+
+/** The first shoot I hold that overlaps this job's shoot part, as "<title> at <time>". */
+function clashFor(j: Job, mine: Ticket[]): string | null {
+  const shoot = j.parts.find((p) => p.part === 'shoot');
+  const w = shoot && span(shoot.day, shoot.start_time, shoot.end_time, shoot.est_hours);
+  if (!shoot || !w) return null;
+  for (const m of mine) {
+    if (m.part !== 'shoot' || !['grabbed', 'in_progress'].includes(m.status) || m.shoot_id === shoot.shoot_id) continue;
+    const x = span(m.day, m.start_time, m.end_time, m.est_hours);
+    if (x && x[0] < w[1] && w[0] < x[1]) return `${m.title.replace(/ [–-] edit$/i, '')}${m.start_time ? ' at ' + m.start_time : ''}`;
+  }
+  return null;
+}
+
+function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: string) => void, clash: string | null = null): HTMLElement {
   const shoot = j.parts.find((p) => p.part === 'shoot');
   const edit = j.parts.find((p) => p.part !== 'shoot');
   const msg = h('p', { class: 'msg' });
   const grab = (t: Ticket, withEdit: boolean, label: string) =>
     h('button', {
       type: 'button', class: 'btn', // outline: a list has no one main action (F14)
-      onclick: (async (ev: Event) => {
-        const btn = ev.currentTarget as HTMLButtonElement; // currentTarget is null after the await
+      onclick: ((ev: Event) => {
+        const btn = ev.currentTarget as HTMLButtonElement;
+        const card = btn.closest<HTMLElement>('.job')!;
         btn.disabled = true;
-        const err = await grabTicket(t.id, withEdit);
-        // e.g. "Clashes with <shoot>": the server refuses a grab that overlaps one of my shoots (0032).
-        if (err) { msg.className = 'msg err'; msg.textContent = err; btn.disabled = false; return; }
-        onDone(`Got it: ${j.title}`);
+        undoable(`It's yours: ${j.title}`, {
+          apply: () => { card.hidden = true; },
+          revert: () => { card.hidden = false; btn.disabled = false; },
+          // e.g. "Clashes with <shoot>" or "Someone grabbed that one first." puts the card back with the reason.
+          commit: () => grabTicket(t.id, withEdit),
+          after: (err) => { if (err) { msg.className = 'msg err'; msg.textContent = err; } else onDone(`Got it: ${j.title}`); },
+        });
       }) as EventListener,
     }, label);
 
@@ -105,21 +138,30 @@ function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: st
   } else if (edit) {
     buttons.push(grab(edit, false, edit.part === 'design' ? 'Grab design' : 'Grab edit'));
   }
+  // A clash keeps the edit-only button (no time) and drops the ones that take the shoot.
+  const shown = clash ? (shoot && edit ? [buttons[2]] : []) : buttons;
 
+  const lead0 = j.lead;
+  const time = lead0.start_time ? `${lead0.start_time}${lead0.end_time ? '–' + lead0.end_time : ''}` : null;
+  const hours = j.parts.map((p) => (p.est_hours ? `~${p.est_hours}h ${p.part === 'shoot' ? 'shoot' : p.part === 'design' ? 'design' : 'edit'}` : null)).filter(Boolean).join(' + ');
   const shootId = j.parts.find((p) => p.shoot_id)?.shoot_id;
   return h('div', { class: 'job' },
     shootId && openShoot
       ? h('button', { type: 'button', class: 'title-btn', onclick: (() => openShoot(shootId)) as EventListener }, j.title)
       : h('b', {}, j.title),
-    h('div', { class: 'meta muted' }, when(j.lead) + (j.lead.place ? ' · ' + j.lead.place : '')),
-    h('ul', { class: 'parts' }, ...j.parts.map((p) =>
-      h('li', {}, h('span', {}, partLabel(p)), h('small', { class: 'muted' }, p.est_hours ? `~${p.est_hours}h` : '')))),
-    j.lead.note ? h('p', { class: 'muted' }, j.lead.note) : null,
-    j.lead.is_test ? h('p', {}, h('span', { class: 'chip' }, 'Test ticket')) : null,
+    // The day is the heading above; the card leads with the time.
+    lead0.day ? h('p', { class: 'oj-when' }, time ?? 'Time not set yet') : null,
+    h('ul', { class: 'oj-facts' },
+      lead0.place ? h('li', {}, lead0.place) : null,
+      h('li', {}, [j.parts.map(partLabel).join(' + '), hours].filter(Boolean).join(' · ')),
+      j.client !== NO_CLIENT ? h('li', {}, j.client) : null,
+      lead0.note ? h('li', {}, 'Notes: ' + lead0.note) : null),
+    lead0.is_test ? h('p', {}, h('span', { class: 'chip' }, 'Test ticket')) : null,
+    clash ? h('p', { class: 'oj-clash' }, `Clashes with ${clash}. You can't be on both.`) : null,
     // Where the files go once it's yours (0037): Raw for footage, Delivery for finished work.
     h('details', { class: 'up-how' }, h('summary', { class: 'linkbtn' }, 'How uploads work'),
       uploadSummary(!!shoot, !!edit)),
-    h('div', { class: 'actions' }, ...buttons),
+    shown.length ? h('div', { class: 'actions' }, ...shown) : null,
     msg,
   );
 }

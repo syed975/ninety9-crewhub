@@ -22,8 +22,10 @@ export const KINDS: { kind: string; label: string; slack: boolean }[] = [
   { kind: 'hours', label: 'Hours approved or paid', slack: false },
   { kind: 'pay', label: 'Pay sent', slack: false },
   { kind: 'onboarding', label: 'Getting started steps', slack: false },
+  { kind: 'mega', label: 'MEGA folder steps', slack: true },
   { kind: 'gear', label: 'Overdue gear', slack: false },
   { kind: 'clock', label: 'Still clocked in after a shoot', slack: false },
+  { kind: 'avail', label: 'Next week not set (Sunday)', slack: false },
 ];
 
 /** Your notifications, newest first. null when it failed and nothing was saved on this phone. */
@@ -31,6 +33,13 @@ export async function notes(limit = 80): Promise<Note[] | null> {
   const { data, error } = await supabase.from('notifications').select('id, kind, title, body, link, read_at, created_at')
     .order('created_at', { ascending: false }).limit(limit);
   return remember<Note[] | null>('notifications', error ? null : (data as Note[]) ?? [], null);
+}
+
+/** Tab badges in one call (nav_badges(), 0063): { inbox, crewhub? }. null when it failed or the
+ *  server doesn't have it yet (the caller counts the old way). */
+export async function navBadges(): Promise<Record<string, number> | null> {
+  const { data, error } = await supabase.rpc('nav_badges');
+  return error || !data || typeof data !== 'object' || Array.isArray(data) ? null : (data as Record<string, number>);
 }
 
 /** Unread count for the bell. 0 on any error. */
@@ -50,11 +59,7 @@ export async function markAllRead(): Promise<string | null> {
   return fail(error);
 }
 
-/** "?tab=hub&section=board" → { tab, section }. Anything else → null. */
-export function parseLink(link: string | null): { tab: string; section?: string } | null {
-  const m = link?.match(/^\?tab=([a-z][a-z0-9_]*)(?:&section=([a-z0-9_-]+))?$/);
-  return m ? { tab: m[1], section: m[2] } : null;
-}
+// Links: parseLink() in notelink.ts (exact links, 0051); opening one: openLink() in deeplink.ts.
 
 // ---------------------------------------------------------------- settings
 

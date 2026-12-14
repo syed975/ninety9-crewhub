@@ -16,6 +16,16 @@
 #   snapshot). Ticks and answers are written back to the brain only from prod ("prod" or "both").
 # Needs BRAIN_TOKEN (read + push the brain) and SUPABASE_ACCESS_TOKEN.
 #
+# Agent feed (0054): agents report to Slate by writing JSON to Inbox/Slate/ in the brain (format:
+# brain Systems/Agent feed.md). Each prod run imports them (agent_feed_import) and moves the files
+# to Inbox/Slate/done/<day>/ (bad JSON to Inbox/Slate/failed/<day>/). Remote → "Pull brain + agent
+# feed now" sends the same repository_dispatch as Sales desk, so a report lands in about a minute.
+#
+# Cockpit (0065): Remote presses arrive as "Slate remote ... (<Agent>).md" handoffs, and the Remote
+# runner's answers (Inbox/Slate/remote-<id>.json) are imported like any report. While a press is
+# picked or running, remote_sync_kick() (pg_cron, every 5 min) dispatches this workflow, at most once
+# per 2 minutes, so its result lands without waiting for the 3-hourly run.
+#
 # Sales desk (0039): the sales-desk Edge Function sends repository_dispatch "brain-sync" when
 # Zuhayr queues an agent command, so it lands in the brain in about a minute instead of at the
 # next :17. Same job and target as the hourly run; the 8 AM–11 PM gate doesn't apply to it.
@@ -24,7 +34,7 @@ on:
   repository_dispatch:
     types: [brain-sync]
   schedule:
-    - cron: '17 0-5,13-23 * * *'
+    - cron: '17 1,4,13,16,19,22 * * *'  # every 3 h while awake (was hourly), to stay in free minutes
   workflow_dispatch:
     inputs:
       target:
@@ -77,16 +87,20 @@ jobs:
           set -euo pipefail
           [ -s "$RUNNER_TEMP/changed.txt" ] || { echo "Nothing new"; exit 0; }
           cd brain
-          # Guard: only the four state files may change, and Handoffs notes may only be new (never
+          # Guard: only the state files (four crewhub-*.json + followups-due.json, 0056, agent-queues.json, 0059) may change, and Handoffs notes may only be new (never
           # edited or deleted): Office answers "... via CrewHub.md" and Sales desk commands
-          # "<day> Slate <kind> ... (<Agent>).md" (0039). Anything else stops here.
-          BAD=$(git status --porcelain | grep -vE '^(\?\?| M) \.tools/state/crewhub-(task-done|answers|paygot|todos)\.json$' \
+          # "<day> Slate <kind> ... (<Agent>).md" (0039). Agent feed (0054): a report may only leave
+          # Inbox/Slate/ (top level) and arrive in Inbox/Slate/done|failed/<day>/. Anything else stops here.
+          # -uall lists each new file, not just its new folder.
+          BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/(crewhub-(task-done|answers|paygot|todos|decisions)|followups-due|agent-queues)\.json$' \
                                       | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' \
-                                      | grep -vE '^\?\? "?Handoffs/[0-9]{4}-[0-9]{2}-[0-9]{2} Slate (command|outreach|finalize) [^/]+\)\.md"?$' || true)
+                                      | grep -vE '^\?\? "?Handoffs/[0-9]{4}-[0-9]{2}-[0-9]{2} Slate (command|outreach|finalize|remote) [^/]+\)\.md"?$' \
+                                      | grep -vE '^ D "?Inbox/Slate/[^/]+\.json"?$' \
+                                      | grep -vE '^\?\? "?Inbox/Slate/(done|failed)/[0-9]{4}-[0-9]{2}-[0-9]{2}/[^/]+\.json"?$' || true)
           if [ -n "$BAD" ]; then echo "Unexpected brain changes, not committing:"; echo "$BAD"; exit 1; fi
           git config user.name "CrewHub Office sync"
           git config user.email "noreply@anthropic.com"
           while IFS= read -r f; do git add -- "$f"; done < "$RUNNER_TEMP/changed.txt"
-          git commit -q -m "CrewHub: Zuhayr's Office answers, ticks and Sales desk commands"
+          git commit -q -m "CrewHub: Zuhayr's Office answers, ticks, Sales desk commands and agent feed"
           git pull --rebase -q || git pull --rebase -q --depth=50
           git -c push.negotiate=true push

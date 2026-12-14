@@ -1,0 +1,9 @@
+/* F38 (0056): Autopilot reminder buttons, "Written to Notion", Sales desk → Due today. Tokens from themes.css only. */
+.a2c-acts { flex-wrap: wrap; }
+.a2c-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.a2c-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.a2c-row .row-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.a2c-row .row-line > span:first-child { overflow-wrap: anywhere; }
+.a2c-row p { margin: 4px 0 0; }
+.a2c-row .ap-err, .a2c-due .ap-err { color: var(--danger); overflow-wrap: anywhere; }
+.a2c-due .section + .section { margin-top: 16px; }

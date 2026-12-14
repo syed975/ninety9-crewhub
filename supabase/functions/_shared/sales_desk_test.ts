@@ -1,6 +1,6 @@
 // Sales desk (0039): Shoots properties, Lead notes append, Deal Desk text, dispatch timing.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { brainDispatchRequest, centralIso, clock12, dealDeskBody, type Final, leadProps, plusHours, type Schema, shootProps, shouldDispatch, typeOptions } from './sales_desk.ts';
+import { brainDispatchRequest, cancelProps, centralIso, clock12, dealDeskBody, type Final, leadProps, plusHours, type Schema, shootProps, shouldDispatch, typeOptions } from './sales_desk.ts';
 
 const F: Final = {
   id: 'f1', lead_notion_id: 'lead-1', business: 'Justin Lawson', service: 'Photo', day: '2026-12-12', start_time: '16:15',
@@ -81,4 +81,13 @@ Deno.test('Dispatch: only with queued commands, at most every 45 s', () => {
   const [url, init] = brainDispatchRequest('https://oghbznqrrsslqutkgsaz.supabase.co', 't');
   assertEquals(url, 'https://api.github.com/repos/syed975/ninety9-crewhub/dispatches');
   assertEquals(JSON.parse(String(init.body)), { event_type: 'brain-sync', client_payload: { ref: 'oghbznqrrsslqutkgsaz' } });
+});
+
+Deno.test('auto-booked: no price in the Deal Desk note, time TBD, Slate in the Shoot notes', () => {
+  const b = dealDeskBody({ ...F, auto: true, start_time: null, price: 0, deposit: 0 });
+  assertEquals(/\$/.test(b), false);
+  assertEquals(b.includes('time TBD'), true);
+  assertEquals(b.startsWith('Auto-booked in Slate'), true);
+  assertEquals(cancelProps({ Stage: { type: 'status' } }), { Stage: { status: { name: 'Cancelled' } } });
+  assertEquals(cancelProps({}), null);
 });

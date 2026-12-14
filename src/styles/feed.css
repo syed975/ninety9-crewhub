@@ -1,0 +1,68 @@
+/* Agent feed, remote control v2 and lead freshness (0054). Slate tokens only. */
+
+/* ---------------------------------------------------------------- health / freshness dots */
+.fd-dot { display: inline-block; flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--text2); }
+.fd-dot.ok { background: var(--success); }
+.fd-dot.wn { background: var(--warning); }
+.fd-dot.dg { background: var(--danger); }
+.fd-dot.none { background: var(--surface2); border: 1px solid var(--border); }
+.wn-t, .rc-fresh-t.wn { color: var(--warning); }
+.dg-t, .rc-fresh-t.dg { color: var(--danger); }
+
+/* ---------------------------------------------------------------- remote v2 */
+.rc .rc-head { flex-wrap: wrap; }
+.rc .rc-head .sp { flex: 1; }
+.rc .linkbtn { min-height: var(--touch-min); }
+.rc-leads { display: grid; gap: 8px; margin: 0 0 10px; }
+.rc-fresh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
+.rc-fresh .btn { min-height: var(--touch-min); margin-left: auto; }
+.rc-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.rc-count {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: var(--touch-min); padding: 8px 10px;
+  font: inherit; color: var(--text); text-align: left; cursor: pointer;
+  background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control);
+}
+.rc-count b { font-size: 20px; line-height: 1.1; }
+.rc-count span { font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }
+.rc-count:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rc-group { margin: 6px 0; border-top: var(--border-w) solid var(--border); }
+.rc-group > summary { display: flex; align-items: center; min-height: var(--touch-min); cursor: pointer; list-style: none; }
+.rc-group > summary::-webkit-details-marker { display: none; }
+.rc-group > summary::after { content: '+'; margin-left: auto; color: var(--text2); font-size: 18px; }
+.rc-group[open] > summary::after { content: '−'; }
+.rc-group > summary .klbl { margin: 0; }
+.rc-group > *:not(summary) { margin-bottom: 8px; }
+.rc-switch { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 8px 0; }
+.rc-switch b { font-size: 14px; }
+.rc-switch p { margin: 2px 0 0; font-size: 12px; }
+.rc-agent { display: flex; align-items: center; gap: 8px; }
+.rc-agent select { flex: 1; min-width: 0; min-height: var(--touch-min); font-size: 16px; }
+.rc-agent .btn { min-height: var(--touch-min); }
+.rc-log { margin-top: 10px; font-size: 13px; }
+.rc-log > summary { min-height: var(--touch-min); display: flex; align-items: center; cursor: pointer; color: var(--text2); }
+.rc-log ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rc-log li { color: var(--text2); overflow-wrap: anywhere; }
+.rc-log li b { color: var(--text); }
+.rc-log .chip { font-size: 11px; padding: 1px 6px; }
+@media (max-width: 380px) { .rc-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---------------------------------------------------------------- Sales desk: freshness line, Agents → Feed */
+.lf-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; }
+.lf-line .btn { min-height: 36px; }
+.fd-switch { display: flex; gap: 6px; margin: 0 0 12px; }
+.fd-switch button { min-height: var(--touch-min); }
+.fd-switch button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
+.fd-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.fd-filters select { min-height: var(--touch-min); font-size: 16px; flex: 1 1 160px; min-width: 0; }
+.fd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fd-item { padding: 10px 12px; background: var(--surface); border: var(--border-w) solid var(--border); border-radius: var(--r-control); }
+.fd-item.task-open { border-color: var(--warning); }
+.fd-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fd-top b { overflow-wrap: anywhere; }
+.fd-body { margin: 6px 0 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.fd-meta { margin: 4px 0 0; font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }
+.fd-health { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 2px 0; font-size: 13px; color: var(--text2); }
+.fd-health .st { color: var(--text); overflow-wrap: anywhere; }
+.fd-more { margin-top: 10px; }
+.rc-group p.meta { font-size: 13px; margin: 6px 0; }
+.rc.full .rc-head h2 { display: none; }

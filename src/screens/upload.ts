@@ -2,23 +2,25 @@
 // same few lines on every ticket card and the shoot page (0036, folder sorter 0037, F22 0040).
 import { h } from '../lib/dom';
 import { doneUploading, inInbox, lastRunAt, markDelivered, moveFolder, OFFLINE } from '../lib/mega';
-import { makingText, SLOT_NAME, SLOTS, stepsFor, type Slot } from '../lib/delivery';
+import { FOLDER_RULES, makingText, SLOT_NAME, SLOTS, stepsFor, type Slot } from '../lib/delivery';
 import { ask } from '../lib/ask';
 import { toast, undoable } from '../lib/undo';
 import { ago, at } from '../lib/when';
 import type { Ctx } from '../modules/types';
+import { megaAppHint, megaNote } from './megastep';
 import '../styles/upload.css';
 import '../styles/delivery.css';
 
 // Steps per deliverable (F22, delivery.ts): Raw for footage, or the ticket's own Delivery
 // folder. 4 short lines, plus a fold for the first time on MEGA.
-export const FIRST = 'Accept the MEGA invite to Ninety9 Crew (check your email), then install the MEGA app. Uploads need the invite; the links alone only view.';
+export const FIRST = 'Connect MEGA on Me first: Zuhayr shares the Ninety9 Crew folder with your MEGA email. In MEGA, accept his contact request, then the folder is under Shared items → Incoming. Then install the MEGA app. Job links only open once you have the folder.';
 
 /** The steps for footage (raw) or a Delivery folder (a slot, null = Delivery itself). */
 export function uploadSteps(kind: Slot | 'raw' | null): HTMLElement {
   return h('div', { class: 'up-how-box' },
     h('ol', { class: 'up-steps' }, ...stepsFor(kind).map((s) => h('li', {}, s))),
-    h('details', { class: 'up-how' }, h('summary', {}, 'First time on MEGA?'), h('p', { class: 'meta muted' }, FIRST)));
+    h('details', { class: 'up-how' }, h('summary', {}, 'First time on MEGA?'), h('p', { class: 'meta muted' }, FIRST)),
+    h('details', { class: 'up-how' }, h('summary', {}, 'Folder rules'), h('ul', { class: 'meta muted' }, ...FOLDER_RULES.map((r) => h('li', {}, r)))));
 }
 
 /** Open jobs, before grabbing: where the files go, one line per part. */
@@ -38,7 +40,8 @@ export function folderMaking(): HTMLElement {
 /** "Open Raw" and "Open Delivery/Photos" for one ticket. Nothing until the folder is made. */
 export function megaLinks(raw: string | null | undefined, delivery: { url: string | null; label: string } | null): HTMLElement | null {
   const a = [openLink(raw, 'Open Raw'), delivery ? openLink(delivery.url, 'Open ' + delivery.label) : null].filter(Boolean) as HTMLElement[];
-  return a.length ? h('span', { class: 'up-links' }, ...a) : null;
+  // Links only open for people who accepted the Ninety9 Crew share (0043): say so, with a way there.
+  return a.length ? h('span', { class: 'up-links' }, ...a, megaNote(), megaAppHint()) : null;
 }
 
 /** "What are you delivering?" when the job title doesn't say (slot null). Kept on this phone

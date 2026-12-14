@@ -4,6 +4,7 @@
 // their hub_blocks row (hub_key), so editing either place changes the same text.
 // Opening Ground rules ticks "Read the ground rules" on the person's onboarding checklist.
 import { h } from '../lib/dom';
+import { ask } from '../lib/ask';
 import { hubBlocks, saveHubBlock, type HubBlock } from '../lib/hub';
 import { plain, renderMarkdown } from '../lib/markdown';
 import { CATEGORIES, deleteResource, resources, saveResource, tickMine, type Category, type Resource } from '../lib/team';
@@ -117,7 +118,7 @@ export async function resourcesScreen(ctx: Ctx): Promise<HTMLElement> {
       refresh('Saved.');
     };
     const remove = async () => {
-      if (!r || !confirm(`Delete "${r.title}"?`)) return;
+      if (!r || !(await ask(`Delete "${r.title}"?`, 'Delete'))) return;
       const err = await deleteResource(r.id);
       if (err) { msg.textContent = err; msg.classList.add('err'); return; }
       openId = null; editing = false; refresh('Deleted.');

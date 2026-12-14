@@ -1,0 +1,21 @@
+/* Agents tab (0042, src/screens/salesdesk.ts): Tell everyone box, groups by kind, the confirm
+   sheet's list. Slate tokens only; the cards themselves are in salesdesk.css. */
+
+.sd-everyone {
+  display: grid; gap: 8px; margin-bottom: 14px; padding: 14px;
+  border: var(--border-w, 1px) solid var(--accent); border-radius: var(--r-card); background: var(--surface);
+}
+.sd-everyone h3 { margin: 0; }
+.sd-everyone textarea { width: 100%; font-size: 16px; min-height: 64px; }
+.sd-everyone .btn { min-height: var(--touch-min); }
+
+.sd-agentstab .sd-ghead h3 { margin: 6px 0 8px; }
+.sd-stats.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.sd-who { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; color: var(--text); }
+.sd-who li { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.sd-who .klbl { margin: 0; }
+.sd-quote { padding: 10px 12px; border-radius: var(--r-control, 10px); background: var(--surface2); }
+
+@media (max-width: 380px) { .sd-stats.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .sd-everyone { max-width: 720px; } }

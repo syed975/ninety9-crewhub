@@ -25,6 +25,17 @@ import type { Ctx } from '../modules/types';
 import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
 import { isLate, setTaskDone } from '../lib/tasks';
+import { setupNeeds } from '../lib/syncsetup';
+import { ackTicket } from '../lib/crewflow';
+import { doneUploading } from '../lib/mega';
+import { logHours } from '../lib/data';
+import { confirmCall } from '../lib/shoots';
+import { megaAppHint, megaNote } from './megastep';
+import { askRows } from './onboardasks';
+import { feedRows } from './feedneeds';
+import '../styles/crewflow.css';
+import '../styles/megastep.css';
+import { crewBriefNeeds, dayOfBrief, ownerBriefNeeds } from './briefhome';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -58,7 +69,7 @@ export function later(ctx: Ctx, btn: HTMLElement, rowSel: string, msg: string, c
     apply: () => { row.hidden = true; },
     revert: () => { row.hidden = false; (btn as HTMLButtonElement).disabled = false; },
     commit,
-    after: (err) => { if (!err) void fetchHome(ctx.me.id).then(() => ctx.refresh()); },
+    after: (err) => { if (!err) void fetchHome(ctx.me.id, ctx.me.role).then(() => ctx.refresh()); },
   });
 }
 /** Accept an offer: undoable. "This offer has run out" puts the row back with that message. */
@@ -67,16 +78,6 @@ export const acceptOffer = (ctx: Ctx, btn: HTMLElement, rowSel: string, o: { off
 /** Decline can't be undone (it goes back to Zuhayr to offer again): ask once. */
 export async function declineOffer(act: Act, o: { offer_id: string }): Promise<void> {
   if (await ask('Decline this shoot?', 'Decline', 'It goes back to Zuhayr to offer to someone else.')) void act(async () => (await respondOffer(o.offer_id, false))[0], 'Declined.');
-}
-/** Open a shoot page, then scroll to one of its sections once it has drawn. */
-function openShootAt(ctx: Ctx, id: string, section?: string): void {
-  openShoot(ctx, id, 'home');
-  if (!section) return;
-  let tries = 0;
-  const t = window.setInterval(() => {
-    const el = document.getElementById('sec-' + section);
-    if (el || ++tries > 30) { window.clearInterval(t); el?.scrollIntoView({ block: 'start' }); }
-  }, 100);
 }
 /** Maps link for an address: Apple Maps on iPhone/iPad/Mac, Google Maps elsewhere. */
 const mapsUrl = (place: string) => (/iPhone|iPad|Macintosh/.test(navigator.userAgent)
@@ -104,6 +105,20 @@ export function glance(d: HomeData | null, ctx: Ctx, offline: boolean): HTMLElem
 
 function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
   const n = d.next;
+  // Editors (editing / design only) don't shoot: with no shoot booked, the hero is their next
+  // edit, not "No shoots booked. Grab a job" (F24).
+  const e = !n && d.editor ? (d.edits?.list ?? [])[0] : undefined;
+  if (e) {
+    const late = !!e.due && e.due < d.today;
+    return [h('section', { class: 'card hero', id: 'sec-hero' },
+      h('div', { class: 'hero-top' },
+        h('span', { class: 'klbl hero-lbl' + (late || e.due === d.today ? ' live' : '') }, 'Next edit'),
+        h('span', { class: late ? 'chip dg' : e.status === 'In review' ? 'chip wn' : 'chip in' }, late ? 'Late' : editStatus(e.status))),
+      h('button', { type: 'button', class: 'hero-title disp', onclick: (() => ctx.go('edits')) as EventListener }, e.title),
+      h('p', { class: 'hero-big disp' }, e.due ? (late ? 'Due ' + dayLabel(e.due, d.today).replace(/^(Yesterday)$/, 'yesterday') : 'Due ' + dayLabel(e.due, d.today).replace(/^(Today|Tomorrow)$/, (w) => w.toLowerCase())) : 'No due date'),
+      h('p', { class: 'hero-sub muted' }, [`${d.edits?.n ?? 1} ${plural(d.edits?.n ?? 1, 'edit')} on you`, e.revisions ? `${e.revisions} ${plural(e.revisions, 'revision')}` : null].filter(Boolean).join(' · '))),
+      shortcuts([['My edits', () => ctx.go('edits')], ['To edit', () => ctx.go('jobs')], ['Hours', () => ctx.go('hours')]])];
+  }
   if (!n) {
     return [h('section', { class: 'card hero', id: 'sec-hero' },
       h('p', { class: 'klbl hero-lbl' }, 'Next shoot'),
@@ -130,11 +145,27 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
       h('a', { href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(n.place), target: '_blank', rel: 'noopener' }, 'Google Maps')) : null,
     n.is_today ? h('div', { class: 'actions mt8' }, d.clock ? h('span', { class: 'chip ok' }, 'Clocked in')
       : tap('Clock in', () => void act(async () => { const r = await clockIn(ctx.me.id, n.ticket_id); return r.error ?? (r.queued ? QUEUED : null); }, 'Clocked in.'), 'btn small')) : null);
+  // Day-of (0044): today's or tomorrow's shoot gets parking, the gear out with me and Got it
+  // on the call time, so the card is all I need on the way there.
+  const x = d.flow?.dayof?.shoot_id === n.shoot_id ? d.flow.dayof : null;
+  if (x) {
+    const items = [
+      x.parking ? h('li', {}, h('b', {}, 'Parking: '), x.parking) : null,
+      x.gear.length ? h('li', {}, h('b', {}, 'Bring: '), x.gear.join(', ')) : null,
+    ].filter(Boolean) as HTMLElement[];
+    if (items.length) hero.append(h('ul', { class: 'do-list' }, ...items));
+    if (!x.confirmed && (n.call_time || n.start_time)) {
+      hero.append(h('div', { class: 'actions mt8' }, laterBtn(`Got it: call ${n.call_time ?? n.start_time}`, (b) =>
+        later(ctx, b, '.actions', 'Call time confirmed.', async () => { const r = await confirmCall(ctx.me.id, n.shoot_id, x.call_key); return r.error ?? null; }))));
+    }
+  }
+  // Job brief (0048): its top 3 lines and Full brief.
+  hero.append(...dayOfBrief(ctx, d.briefs, n.shoot_id));
   const shots = m?.shots ?? null;
   return [hero, shortcuts([
     ['Call sheet', () => openShoot(ctx, n.shoot_id, 'home')],
-    [shots === null ? 'Shot list' : `Shot list · ${shots}`, () => openShootAt(ctx, n.shoot_id, 'shots')],
-    ['Crew', () => openShootAt(ctx, n.shoot_id, 'crew')],
+    [shots === null ? 'Shot list' : `Shot list · ${shots}`, () => openShoot(ctx, n.shoot_id, 'home', 'shots')],
+    ['Crew', () => openShoot(ctx, n.shoot_id, 'home', 'crew')],
   ])];
 }
 
@@ -183,7 +214,8 @@ function shortcuts(list: [string, () => void][]): HTMLElement {
 
 // ---------------------------------------------------------------- 4. Needs you
 
-interface NeedRow { rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
+// quiet: listed in Needs you, but never takes the smart button over the day's steps ("Brief updated").
+interface NeedRow { id?: string; wide?: boolean; quiet?: boolean; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
 
 function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   const out: NeedRow[] = [];
@@ -191,10 +223,13 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   for (const e of d.edits?.list ?? []) {
     if (!e.due || e.due > soon) continue;
     const late = e.due < d.today;
-    out.push({ rank: late ? 0 : e.due === d.today ? 1 : 1.5, chip: [late ? 'Late' : e.due === d.today ? 'Today' : dayLabel(e.due, d.today).split(',')[0], late || e.due === d.today ? 'dg' : 'wn'],
+    out.push({ id: e.id, rank: late ? 0 : e.due === d.today ? 1 : 1.5, chip: [late ? 'Late' : e.due === d.today ? 'Today' : dayLabel(e.due, d.today).split(',')[0], late || e.due === d.today ? 'dg' : 'wn'],
       title: e.title, detail: `Edit · ${editStatus(e.status)}`, actions: [go('Open', () => ctx.go('edits'))] });
   }
   for (const x of d.deliv ?? []) {
+    // Same edit already listed above (due soon): add "Review link not sent" to that row, not a second row.
+    const dup = x.type === 'edit' ? out.find((r) => r.id === x.id) : undefined;
+    if (dup) { dup.detail += ' · Review link not sent'; continue; }
     out.push({ rank: x.due && x.due < d.today ? 0 : 1.6, chip: [x.due && x.due < d.today ? 'Late' : x.due ? dayLabel(x.due, d.today).split(',')[0] : 'Link', 'wn'],
       title: x.title, detail: [x.what, x.type === 'edit' ? 'Review link not sent' : x.step].filter(Boolean).join(' · '), actions: [go('Upload', () => ctx.go(x.type === 'edit' ? 'edits' : 'deliv'))] });
   }
@@ -212,6 +247,28 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
       title: t.title, detail: ['Task', t.note?.split('\n')[0].slice(0, 60)].filter(Boolean).join(' · '),
       actions: [laterBtn('Done', (b) => later(ctx, b, '.nrow', `Done: ${t.title}`, () => setTaskDone(t.id, true)))] });
   }
+  // Assigned by Zuhayr (0044): Got it tells him it's seen. Top of the list until tapped.
+  for (const a of d.flow?.assigned ?? []) {
+    out.push({ wide: true, rank: 0.3, chip: ['Assigned', 'wn'], title: a.title,
+      detail: [`From ${a.by ?? 'Zuhayr'}`, a.day ? dayLabel(a.day, d.today) : a.due ? 'Due ' + dayLabel(a.due, d.today) : null, a.start_time, a.place].filter(Boolean).join(' · '),
+      actions: [laterBtn('Got it', (b) => later(ctx, b, '.nrow', `Got it. ${a.by ?? 'Zuhayr'} sees you saw it.`, () => ackTicket(a.ticket_id))),
+        go('Open', () => (a.shoot_id ? openShoot(ctx, a.shoot_id, 'home') : ctx.go('jobs')))] });
+  }
+  // After a shoot (0044): Open Raw (the exact folder), then Done uploading; then hours in one tap.
+  for (const u of d.flow?.uploads ?? []) {
+    if ((d.uploads ?? []).includes(u.ticket_id)) continue;
+    out.push({ wide: true, rank: 0.8, chip: ['Upload', 'wn'], title: u.title,
+      detail: [dayLabel(u.day, d.today), u.raw_url ? 'footage goes in Raw' : 'folder is being made'].join(' · '),
+      actions: [u.raw_url ? h('a', { class: 'btn small primary', href: u.raw_url, target: '_blank', rel: 'noopener noreferrer' }, 'Open Raw') : go('Details', () => openShoot(ctx, u.shoot_id, 'home')),
+        laterBtn('Done uploading', (b) => later(ctx, b, '.nrow', 'Upload marked done. Zuhayr is told.', () => doneUploading(u.ticket_id))),
+        ...(u.raw_url ? [megaNote(), megaAppHint()] : [])] }); // Raw only opens with the Ninety9 Crew share (0043)
+  }
+  for (const u of (d.flow?.uploads ?? []).filter((x) => !x.logged && x.hours > 0 && !d.clock)) {
+    out.push({ wide: true, rank: 1.9, chip: ['Hours', 'in'], title: `${u.hours}h for ${u.title}`, detail: `${dayLabel(u.day, d.today)} · booked hours, Zuhayr approves`,
+      actions: [laterBtn(`Log ${u.hours}h`, (b) => later(ctx, b, '.nrow', `Logged ${u.hours}h.`, () => logHours(ctx.me.id, u.day, u.hours, 'Booked hours', u.ticket_id))),
+        go('Change', () => ctx.go('hours'))] });
+  }
+  out.push(...crewBriefNeeds(d.briefs, ctx));
   if (d.frame?.avail) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
   for (const p of d.posts?.list ?? []) {
     if (p.mine || p.got_it) continue;
@@ -219,7 +276,7 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   }
   const job = (d.jobs?.list ?? []).find((t) => !t.clash);
   if (job) out.push({ rank: 3, chip: ['New', 'in'], title: [job.title, job.day ? dayLabel(job.day, d.today).split(',')[0] : null, job.start_time].filter(Boolean).join(' · '),
-    detail: `Open job · ${job.part}${job.est_hours ? ' · ' + job.est_hours + 'h' : ''}`, actions: [tap('Grab', () => void act(() => grabTicket(job.ticket_id, false), `It's yours: ${job.title}`))] });
+    detail: `Open job · ${job.part}${job.est_hours ? ' · ' + job.est_hours + 'h' : ''}`, actions: [laterBtn('Grab', (b) => later(ctx, b, '.nrow', `It's yours: ${job.title}`, () => grabTicket(job.ticket_id, false)))] });
   return out;
 }
 
@@ -229,7 +286,8 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
   const rows: [number, number, [string, string], string, string, string, () => void][] = [
     [n.late_edits, 0, ['Late', 'dg'], `${n.late_edits} ${plural(n.late_edits, 'edit')} past due`, 'Edit queue', 'Open', () => ctx.go('creative', 'queue')],
     [n.unstaffed, 1, ['Gap', 'wn'], `${n.unstaffed} ${plural(n.unstaffed, 'shoot')} with no crew`, 'Next 3 days', 'Assign', () => ctx.go('shoots')],
-    [n.claims, 2, ['Claim', 'dg'], `${n.claims} ${plural(n.claims, 'sign-in')} to approve`, 'Name claims', 'Approve', () => ctx.go('crewhub', 'approvals')],
+    // With 0049 claims are rows in the Onboarding group below.
+    [d.asks ? 0 : n.claims, 2, ['Claim', 'dg'], `${n.claims} ${plural(n.claims, 'sign-in')} to approve`, 'Name claims', 'Approve', () => ctx.go('crewhub', 'approvals')],
     [n.hours, 2, ['Hours', 'in'], `${n.hours} hour ${plural(n.hours, 'log')} to approve`, `${n.hours_h}h waiting`, 'Review', () => ctx.go('pay')],
     [n.requests, 2, ['Ask', 'in'], `${n.requests} crew ${plural(n.requests, 'request')}`, 'Ask Zuhayr', 'Reply', () => ctx.go('crewhub', 'requests')],
     [n.decisions, 2, ['Decide', 'in'], `${n.decisions} ${plural(n.decisions, 'decision')} waiting`, 'Office', 'Open', () => ctx.go('office', 'decisions')],
@@ -237,7 +295,10 @@ function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
     [d.intake?.n ?? 0, 3, ['New', 'in'], `${d.intake?.n ?? 0} new ${plural(d.intake?.n ?? 0, 'booking')}`, (d.intake?.list ?? []).map((x) => x.who).filter(Boolean).join(', ') || 'Booking intake', 'Open', () => ctx.go('booking')],
     [n.past, 3, ['Old', 'wn'], `${n.past} past ${plural(n.past, 'job')} still open`, 'Command', 'Open', () => ctx.go('dash', 'past')],
   ];
-  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...teamTaskNeeds(d, ctx)];
+  // Setup waiting on Zuhayr (F24): calm, with the one-line fix. Real sync failures stay red in the header.
+  const setup: NeedRow[] = setupNeeds(d.sync?.state ?? []).map((x) => ({ rank: 2.5, chip: ['Setup', 'in'] as [string, string],
+    title: `Needs setup: ${x.what}`, detail: x.fix, actions: [go('Details', () => ctx.go('dash', 'sync'))] }));
+  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...ownerBriefNeeds(d.briefs, ctx, d.today), ...teamTaskNeeds(d, ctx)];
 }
 
 /** Zuhayr / Huzaifa: crew tasks that are late, and ones done in the last day (0036). */
@@ -270,19 +331,31 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   return out;
 }
 
-function needsBlock(rows: NeedRow[]): HTMLElement {
+function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = [], book: NeedRow[] = []): HTMLElement {
   rows.sort((a, b) => a.rank - b.rank);
-  const row = (r: NeedRow) => h('div', { class: 'nrow' },
+  const row = (r: NeedRow) => h('div', { class: 'nrow' + (r.wide ? ' wide' : '') },
     h('span', { class: `chip ${r.chip[1]} nrow-chip` }, r.chip[0]),
     h('div', { class: 'nrow-t' }, h('b', {}, r.title), h('span', { class: 'faint' }, r.detail)),
     h('div', { class: 'nrow-a' }, ...r.actions));
+  const fold = (list: HTMLElement, all: NeedRow[], n: number) => all.length > n ? h('button', { type: 'button', class: 'linkbtn nmore', onclick: ((e: Event) => {
+    list.replaceChildren(...all.map(row)); (e.currentTarget as HTMLElement).remove();
+  }) as EventListener }, `See all (${all.length})`) : null;
   const list = h('div', { class: 'nlist' }, ...rows.slice(0, 3).map(row));
-  const more = rows.length > 3 ? h('button', { type: 'button', class: 'linkbtn nmore', onclick: ((e: Event) => {
-    list.replaceChildren(...rows.map(row)); (e.currentTarget as HTMLElement).remove();
-  }) as EventListener }, `See all (${rows.length})`) : null;
+  // Zuhayr's onboarding steps (0049): their own group under the rest, in the server's order.
+  const olist = h('div', { class: 'nlist' }, ...onboarding.slice(0, 4).map(row));
+  const group = onboarding.length ? h('div', { class: 'ngroup', id: 'sec-onboarding-asks' },
+    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Onboarding'), h('span', { class: 'chip in' }, String(onboarding.length)), h('span', { class: 'sp' }), fold(olist, onboarding, 4)),
+    olist) : null;
+  // Booking proposals (0052): "Add to schedule?", their own group, soonest first.
+  const blist = h('div', { class: 'nlist' }, ...book.slice(0, 3).map(row));
+  const bgroup = book.length ? h('div', { class: 'ngroup', id: 'sec-addschedule' },
+    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Add to schedule?'), h('span', { class: 'chip in' }, String(book.length)), h('span', { class: 'sp' }), fold(blist, book, 3)),
+    blist) : null;
+  const total = rows.length + onboarding.length + book.length;
   return h('section', { class: 'nblock', id: 'sec-needsyou' },
-    h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'Needs you'), rows.length ? h('span', { class: 'chip dg' }, String(rows.length)) : null, h('span', { class: 'sp' }), more),
-    rows.length ? list : h('p', { class: 'ncaught muted' }, 'You\'re all caught up.'));
+    h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'Needs you'), total ? h('span', { class: 'chip dg' }, String(total)) : null, h('span', { class: 'sp' }), fold(list, rows, 3)),
+    rows.length ? list : onboarding.length || book.length ? null : h('p', { class: 'ncaught muted' }, 'You\'re all caught up.'),
+    bgroup, group);
 }
 
 // ---------------------------------------------------------------- 5. context block
@@ -347,11 +420,14 @@ export function smartCrew(d: HomeData, ctx: Ctx, act: Act, now = Date.now(), fir
       return { label: 'Call sheet', icon: 'film', run: () => openShoot(ctx, n.shoot_id, 'home') };
     }
   }
-  // Nothing booked today (or today's shoot is done and logged).
-  if (firstNeed) {
-    const b = firstNeed.actions[0] as HTMLButtonElement;
-    return { label: `${b.textContent}: ${firstNeed.title}`.slice(0, 44), run: () => b.click() };
-  }
+  // Nothing booked today (or today's shoot is done and logged): the top Needs you row. A quiet row
+  // (an unopened "Brief updated") comes after the next shoot's call sheet.
+  const needBtn = (r: NeedRow): Smart => {
+    const b = r.actions[0] as HTMLButtonElement;
+    return { label: `${b.textContent}: ${r.title}`.slice(0, 44), run: () => b.click() };
+  };
+  if (firstNeed?.quiet && n && !n.is_today) return { label: 'Call sheet', icon: 'film', run: () => openShoot(ctx, n.shoot_id, 'home') };
+  if (firstNeed) return needBtn(firstNeed);
   return { label: 'Grab a job', icon: 'up', run: () => (document.getElementById('sec-jobs') ? scrollTo('sec-jobs') : ctx.go('jobs')) };
 }
 
@@ -386,15 +462,36 @@ function smartButton(s: Smart): HTMLElement {
 
 // ---------------------------------------------------------------- the frame
 
+/** The smart button's Needs you row: the top-ranked one, a quiet row counted as just below Log hours (1.9). */
+const QUIET_RANK = 1.95;
+function firstFor(rows: NeedRow[]): NeedRow | undefined {
+  const r = (x: NeedRow) => (x.quiet ? Math.max(x.rank, QUIET_RANK) : x.rank);
+  return [...rows].sort((a, b) => r(a) - r(b))[0];
+}
+
 /** Glance, hero, shortcuts, Needs you, context block and the smart button, for this role. */
 export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLElement {
   const role = d.role;
   const hero = role === 'owner' ? ownerHero(d, ctx) : role === 'partner' ? partnerHero(d, ctx) : crewHero(d, ctx, act);
-  const rows = role === 'owner' ? ownerNeeds(d, ctx) : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
-  const needs = needsBlock(rows);
+  const rows = role === 'owner' ? [...ownerNeeds(d, ctx), ...feedRows(d.feed ?? [], ctx, later)] : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
+  // Zuhayr: every onboarding step that needs him, as one group (0049).
+  const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
+  // Grey tickets live on Schedule since 0065 (Zuhayr 12/13): Home keeps a count with a way there.
+  const nb = role === 'owner' ? (d.proposals ?? []).length : 0;
+  const bk: NeedRow[] = nb ? [{ rank: 0, wide: true, chip: ['From texts', 'wn'], title: `${nb} not confirmed on Schedule`,
+    detail: 'Confirm, edit, assign or dismiss them on their dates.',
+    actions: [h('button', { type: 'button', class: 'btn small primary', onclick: (() => {
+      void import('../lib/schedgrey').then((m) => { m.askGreyOnly(); ctx.go('schedule'); });
+    }) as EventListener }, 'Open Schedule')] }] : [];
+  const needs = needsBlock(rows, ob, bk);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
-  const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), [...rows].sort((a, b) => a.rank - b.rank)[0]);
+  const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));
   return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, needs, context, smartButton(smart));
+}
+
+/** Zuhayr's Needs you total (rows + onboarding + Add to schedule?), for the Remote summary on Home. */
+export function ownerNeedsTotal(d: HomeData, ctx: Ctx): number {
+  return ownerNeeds(d, ctx).length + feedRows(d.feed ?? [], ctx, later).length + askRows(d.asks ?? [], ctx, later).length + (d.proposals?.length ?? 0);
 }
 
 /** Loading: the same blocks as stripe-shimmer skeletons. */
@@ -404,4 +501,3 @@ export function frameSkeleton(d: null, ctx: Ctx): HTMLElement {
     h('div', { class: 'skel-block sk-row' }), h('div', { class: 'skel-block sk-row' }), h('div', { class: 'skel-block sk-row' }));
 }
 
-export const _test = { addDays, dayLabel, DAY_MS };

@@ -22,7 +22,8 @@ import { fetchHome, homeBadges, homeIsFresh, layoutFor, savedHome, saveLayout, t
 import { checkIn, longDay, partName } from '../lib/shoots';
 import { clockIn } from '../lib/pay';
 import { QUEUED } from '../lib/outbox';
-import { boardGotIt, parseLink, markRead } from '../lib/notify';
+import { boardGotIt, markRead } from '../lib/notify';
+import { openLink } from '../lib/deeplink';
 import { saveAnswer } from '../lib/office';
 import { openShoot } from '../lib/shootlink';
 import { STEP_LABEL } from '../lib/team';
@@ -32,7 +33,8 @@ import { openTicketsView } from './tickets';
 import type { Ctx } from '../modules/types';
 import { shortDate } from './fmt';
 import { needsYou, plural } from './needs';
-import { acceptOffer, declineOffer, folded, frame, frameSkeleton, type Act } from './homeframe';
+import { acceptOffer, declineOffer, folded, frame, frameSkeleton, later, ownerNeedsTotal, type Act } from './homeframe';
+import { remoteSummary } from './remotesummary';
 import { undoable, whenSettled } from '../lib/undo';
 import { requestStatus } from '../lib/status';
 
@@ -111,10 +113,14 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   const head = h('div', { class: 'home-head' });
   const cards = h('div', { class: 'home-cards' });
   root.append(head, cards);
-  // Zuhayr: the Command sections sit right under the frame (src/screens/command, loaded after
-  // the first paint so Home stays fast). Crew and partner never load that code.
+  // Zuhayr: the Command sections sit right under the frame (src/screens/command). F49: loaded only
+  // once Home's own call is back and the block is on screen, never alongside Home's call.
+  // Crew and partner never load that code.
   const owner = me.role === 'owner';
-  const cmd = owner ? h('div', { class: 'command-cc' }) : null;
+  const cmd = owner ? h('div', { class: 'command-cc cc-wait' }) : null;
+  // Zuhayr's Remote, above Command: a small summary from Home's own data (remotesummary.ts).
+  // The full remote control loads on Office → Remote and Command only.
+  const rc = owner ? h('div', { class: 'rc-host' }) : null;
   if (owner) root.classList.add('cc-home'); // wider page on laptops (command.css)
 
   let data = await savedHome(me.id);
@@ -132,18 +138,21 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     const shown = order.filter((k) => !hidden.has(k) && !skip.includes(k) && !(cmd && k === 'decisions'));
     const els = shown.map((k) => card(k, data!, ctx, act));
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
-    cards.replaceChildren(...(cmd ? [cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
+    if (rc) rc.replaceChildren(remoteSummary(data, ctx, ownerNeedsTotal(data, ctx)));
+    cards.replaceChildren(...(cmd && rc ? [rc, cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
-        quiet.length ? h('p', { class: 'meta muted' }, `Nothing right now in ${quiet.join(', ')}.`) : null,
+        quiet.length ? h('p', { class: 'meta muted' }, `${quiet.join(', ')}: nothing right now.`) : null,
         h('div', { class: 'row-line' },
           h('button', { type: 'button', class: 'btn small', onclick: (() => { editing = true; draw(); }) as EventListener }, 'Edit home layout'),
           hidden.size ? h('span', { class: 'meta muted' }, `${hidden.size} hidden by you`) : null)));
     window.dispatchEvent(new CustomEvent('crewhub:badges', { detail: homeBadges(data) }));
+    // Zuhayr's sync dot in the top bar uses Home's sync state (no sync_state / sync_log reads on Home).
+    if (data.sync) window.dispatchEvent(new CustomEvent('crewhub:sync', { detail: data.sync.state }));
   };
 
   // Ask the server again and redraw in place. Used on open, on Realtime changes and after actions.
   const reload = async () => {
-    const fresh = await fetchHome(me.id);
+    const fresh = await fetchHome(me.id, me.role);
     if (fresh) { data = fresh; offline = false; } else offline = true;
     draw();
   };
@@ -151,13 +160,16 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   // An inline action: do it, get the fresh payload, then redraw with a toast.
   const act: Act = async (fn, ok) => {
     const err = await fn();
-    await fetchHome(me.id);
+    await fetchHome(me.id, me.role);
     ctx.refresh(err ?? ok);
   };
 
   draw();
-  if (!homeIsFresh(me.id)) void reload();
-  if (cmd) requestAnimationFrame(() => window.setTimeout(() => { void import('./command/index').then((m) => m.mountCommand(ctx, cmd)); }, 0));
+  const loaded = homeIsFresh(me.id) ? Promise.resolve() : reload();
+  if (cmd) void loaded.then(() => whenNear(cmd, () => {
+    cmd.classList.remove('cc-wait');
+    void import('./command/index').then((m) => m.mountCommand(ctx, cmd));
+  }));
 
   // Live: changes on what Home shows ask for it again (RLS decides which events arrive).
   unsubscribe?.();
@@ -169,6 +181,24 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     clearTimeout(t); t = window.setTimeout(() => whenSettled(() => { void reload(); }), 600);
   });
   return root;
+}
+
+// Run fn once, the first time el is on screen or has been scrolled past (a fast fling can jump
+// over it between two frames, which an IntersectionObserver alone would miss). F49: Command on Home.
+function whenNear(el: HTMLElement, fn: () => void): void {
+  let done = false;
+  const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) fire(); }) : null;
+  const check = () => { if (el.isConnected && el.getBoundingClientRect().top < window.innerHeight) fire(); };
+  function fire(): void {
+    if (done) return;
+    done = true;
+    io?.disconnect();
+    window.removeEventListener('scroll', check);
+    if (el.isConnected) fn();
+  }
+  io?.observe(el);
+  window.addEventListener('scroll', check, { passive: true });
+  if (!io) check();
 }
 
 // The person's own color, as a CSS variable on <html> (set through the CSSOM, which the CSP
@@ -314,13 +344,13 @@ function dayCard(d: HomeData, ctx: Ctx): HTMLElement | null {
   h('span', { class: 'grow' }, h('b', {}, x.title), h('span', { class: 'meta block' }, x.type === 'shoot' ? x.place || 'No place set' : `${x.status} · due today`)))));
 }
 
-function jobsCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
+function jobsCard(d: HomeData, ctx: Ctx, _act: Act): HTMLElement | null {
   const j = d.jobs;
   if (!j?.groups) return null;
   // Every open job (what the Hub used to list), loaded only when opened.
   // Only when there are more jobs than the list shows.
   const more = j.groups > new Set(j.list.map((t) => t.group_id)).size;
-  const all = more ? lazyFold(`All open jobs (${j.groups})`, async () => openTicketsView(await listTickets(), (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'home'), ctx.me.role !== 'crew')) : null;
+  const all = more ? lazyFold(`All open jobs (${j.groups})`, async () => { const all = await listTickets(); return openTicketsView(all, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'home'), ctx.me.role !== 'crew', all.filter((t) => t.person_id === ctx.me.id)); }) : null;
   if (!j.list.length) return h('div', {}, h('p', { class: 'meta' }, 'None that fit your skills right now.'), all);
   return h('div', {},
     list(...j.list.map((t) => h('div', { class: 'hrow' },
@@ -331,7 +361,7 @@ function jobsCard(d: HomeData, ctx: Ctx, act: Act): HTMLElement | null {
         t.clash ? h('div', { class: 'meta warn' }, `Clashes with ${t.clash}`) : null),
       t.clash
         ? h('button', { type: 'button', class: 'btn small', disabled: true, 'aria-label': `Grab ${t.title}: clashes with ${t.clash}` }, 'Grab')
-        : btn('Grab', () => void act(() => grabTicket(t.ticket_id, false), `It's yours: ${t.title}`))))),
+        : h('button', { type: 'button', class: 'btn small', onclick: ((e: Event) => { const b = e.currentTarget as HTMLButtonElement; b.disabled = true; later(ctx, b, '.hrow', `It's yours: ${t.title}`, () => grabTicket(t.ticket_id, false)); }) as EventListener }, 'Grab')))),
     all);
 }
 
@@ -401,7 +431,7 @@ function gotIt(ctx: Ctx, b: HTMLElement, post: string): void {
     apply: () => b.replaceWith(chip),
     revert: () => { chip.replaceWith(b); (b as HTMLButtonElement).disabled = false; },
     commit: () => boardGotIt(post),
-    after: (err) => { if (!err) void fetchHome(ctx.me.id); },
+    after: (err) => { if (!err) void fetchHome(ctx.me.id, ctx.me.role); },
   });
 }
 
@@ -412,7 +442,7 @@ function inboxCard(d: HomeData, ctx: Ctx): HTMLElement | null {
     i.unread ? h('p', { class: 'hx-al mb8' }, h('b', {}, String(i.unread)), ' unread') : null,
     list(...i.latest.map((n) => h('button', {
       type: 'button', class: 'hrow tap' + (n.read ? '' : ' new'),
-      onclick: (() => { if (!n.read) void markRead([n.id]); const l = parseLink(n.link); ctx.go(l?.tab ?? 'inbox', l?.section); }) as EventListener,
+      onclick: (() => { if (!n.read) void markRead([n.id]); if (!openLink(ctx, n.link, 'home')) ctx.go('inbox'); }) as EventListener,
     }, h('span', { class: 'grow' }, h('b', {}, n.title)), h('span', { class: 'meta' }, shortDate(n.at))))));
 }
 
@@ -513,10 +543,15 @@ function daysCard(d: HomeData, ctx: Ctx, today: boolean): HTMLElement | null {
   if (!rows.length) return null;
   return list(...rows.map((x) => {
     const tag = x.status === 'tentative' ? 'Quoted' : x.crew.length ? x.crew.join(', ') : 'Needs crew';
-    return h('button', { type: 'button', class: 'hline tap', onclick: (() => openShoot(ctx, x.id, 'home')) as EventListener },
+    // Zuhayr: Assign ▾ beside the line (0052); the line itself still opens the shoot.
+    // Loaded after paint so Home's first download stays small (crew never load it).
+    const am = ctx.me.role === 'owner' ? h('span', { class: 'am-slot' }) : null;
+    if (am) void import('./assignmenu').then((m) => { const c = m.assignControl(ctx, { shoot: x.id, title: x.title, holder: x.crew.length ? x.crew.join(', ') : null }); if (c) am.replaceWith(c); });
+    const line = h('button', { type: 'button', class: 'hline tap', onclick: (() => openShoot(ctx, x.id, 'home')) as EventListener },
       h('span', { class: 'when' }, today ? x.start_time || 'All day' : dayShort(x.day, d.today).replace(/,.*$/, '')),
       h('span', { class: 'what' }, x.title, today && (x.place || x.client) ? h('span', { class: 'meta block' }, [x.place, x.client].filter(Boolean).join(' · ')) : null),
       h('span', { class: tag === 'Needs crew' ? 'chip late' : tag === 'Quoted' ? 'chip' : 'chip on' }, tag));
+    return am ? h('div', { class: 'am-row' }, line, am) : line;
   }));
 }
 

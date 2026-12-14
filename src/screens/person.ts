@@ -7,9 +7,10 @@
 // The database decides what loads (RLS, 0005/0009/0023): the owner gets everything; the partner
 // gets crew pages but not Zuhayr's, and pay status only with settings.partner_money on;
 // crew get the public card for anyone else, never phone, email or pay.
-import { h } from '../lib/dom';
+import { dot, h } from '../lib/dom';
 import { listTickets, myAvailability, myEdits, myHours, myNeeds, myProfile, today } from '../lib/data';
-import { payLines, rateOn, rates, type PayLine } from '../lib/admin';
+import { payLines, rateOn, rates, updatePerson, type PayLine } from '../lib/admin';
+import { ROLES } from './setup';
 import { personRow, rsvpsFor } from '../lib/hub';
 import { addGear, gearOf, personShoots, removeGear, saveCardLinks, teamCard, type Card } from '../lib/team';
 import type { Ctx } from '../modules/types';
@@ -64,6 +65,8 @@ export async function personScreen(ctx: Ctx, personId: string): Promise<HTMLElem
   return h('div', {},
     h('div', { class: 'row-line' }, h('h2', {}, p.name), back),
     await cardView(ctx, card, profile?.phone ?? p.phone, false),
+    me.role === 'owner' ? skillsEditor(ctx, p.id, p.name, card.skills) : null,
+    me.role === 'owner' ? colorEditor(ctx, p.id, p.name, card.color) : null,
     h('p', { class: 'muted' }, `Below: ${p.name}'s own tabs. Read only.`),
 
     h('div', { class: 'section' }, h('h3', {}, 'Info'),
@@ -166,4 +169,45 @@ async function cardView(ctx: Ctx, c: Card, phone: string | null, withShoots: boo
       h('div', { class: 'grow' }, h('b', {}, s.title),
         h('div', { class: 'meta' }, [when({ day: s.day, due: null, start_time: s.start_time, end_time: s.end_time }), s.place, s.client].filter(Boolean).join(' · '))))))
       : h('p', { class: 'empty' }, 'No confirmed shoots coming up.'));
+}
+
+/** Zuhayr sets someone's skills (people.skills; open jobs match on them). Home → "Set <name>'s
+ *  skills" lands here (0049). Toggle buttons, then Save. */
+function skillsEditor(ctx: Ctx, pid: string, name: string, current: string[]): HTMLElement {
+  const on = new Set(current);
+  const msg = h('p', { class: 'field-err', role: 'alert', hidden: true });
+  const chip = (s: string) => {
+    const b = h('button', { type: 'button', class: 'chip tap' + (on.has(s) ? ' on' : ''), 'aria-pressed': String(on.has(s)) }, s) as HTMLButtonElement;
+    b.onclick = () => { on.has(s) ? on.delete(s) : on.add(s); b.classList.toggle('on', on.has(s)); b.setAttribute('aria-pressed', String(on.has(s))); };
+    return b;
+  };
+  const save = h('button', { type: 'button', class: 'btn primary small', onclick: (async (e: Event) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    if (!on.size) { msg.textContent = 'Pick at least one.'; msg.hidden = false; return; }
+    b.disabled = true; msg.hidden = true;
+    const err = await updatePerson(pid, { skills: ROLES.filter((r) => on.has(r)) });
+    if (err) { b.disabled = false; msg.textContent = err; msg.hidden = false; return; }
+    ctx.refresh(`${name.split(' ')[0]}'s skills saved.`);
+  }) as EventListener }, 'Save skills');
+  return h('div', { class: 'section', id: 'sec-skills' }, h('h3', {}, 'Skills'),
+    h('div', { class: 'chips mt8' }, ...ROLES.map(chip)), msg, h('div', { class: 'mt8' }, save));
+}
+
+// Each person's color (people.color, 0065): their tickets on Schedule (grey ones once assigned) and
+// their dots use it. Zuhayr picks from the Slate person palette.
+const PALETTE = ['#FF6B5B', '#4FC3F7', '#7CE38B', '#FFB547', '#B46CFF', '#2EE6A6', '#FF8AD8', '#8AB4FF', '#F3D35B', '#5BD1C7'];
+function colorEditor(ctx: Ctx, pid: string, name: string, current: string | null): HTMLElement {
+  const sw = (c: string) => {
+    const on = (current ?? '').toLowerCase() === c.toLowerCase();
+    const b = h('button', { type: 'button', class: 'chip tap color-sw' + (on ? ' on' : ''), 'aria-pressed': String(on), 'aria-label': `Color ${c}` }, dot(c)) as HTMLButtonElement;
+    b.onclick = async () => {
+      b.disabled = true;
+      const err = await updatePerson(pid, { color: c });
+      if (err) { b.disabled = false; ctx.refresh(err); return; }
+      ctx.refresh(`${name.split(' ')[0]}'s color saved.`);
+    };
+    return b;
+  };
+  return h('div', { class: 'section', id: 'sec-color' }, h('h3', {}, 'Color'),
+    h('p', { class: 'meta muted' }, 'Their tickets and dots on Schedule use it.'), h('div', { class: 'chips mt8' }, ...PALETTE.map(sw)));
 }

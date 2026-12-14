@@ -43,7 +43,7 @@ const LEADS: Role[] = ['owner', 'partner'];
 export const MODULES: Record<string, ModuleDef> = {
   // Bottom bars (0032, Slate): 4 tabs, no More. Everything else is reachable from Me
   // ("Everything else", grouped by hub) and from the laptop sidebar.
-  //   owner   Home · Schedule · Jobs · Team      partner Home · Schedule · Edits · Crew
+  //   owner   Home · Schedule · Pipeline · Team  partner Home · Schedule · Edits · Crew
   //   crew    Home · Schedule · Jobs · Me        editor  Home · Edits · Jobs · Me
   // Groups are the hubs: Shoots, Edits, Crew, Money, Office, You.
   //
@@ -53,7 +53,7 @@ export const MODULES: Record<string, ModuleDef> = {
   // Schedule (0032): the shoot list plus the calendar views, and the shoot page. ?tab=shoots lands here.
   schedule: { label: 'Schedule', roles: ALL, sort: 2, group: 'Shoots', primary: { owner: 2, partner: 2, crew: 2 }, load: async (c) => (await S.schedule()).scheduleScreen(c) },
   // Jobs (0032): open jobs to grab, offers, my edits, my gear; leads also every ticket.
-  jobs:     { label: 'Jobs', roles: ALL, sort: 3, group: 'Shoots', primary: { owner: 3, crew: 3, editor: 3 }, load: async (c) => (await S.jobs()).jobsScreen(c) },
+  jobs:     { label: 'Jobs', roles: ALL, sort: 3, group: 'Shoots', primary: { crew: 3, editor: 3 }, load: async (c) => (await S.jobs()).jobsScreen(c) },
   // The people hub (0032): Team for Zuhayr, Crew for Huzaifa.
   teamhub:  { label: 'Team', labels: { partner: 'Crew' }, roles: LEADS, sort: 4, group: 'Crew', primary: { owner: 4, partner: 4 }, load: async (c) => (await S.teamhub()).teamHubScreen(c) },
   // Command: the owner's full page (ticket form, past jobs, sync details). Home shows its cards.
@@ -90,6 +90,17 @@ export const MODULES: Record<string, ModuleDef> = {
   clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
   // Sales desk (0039): Zuhayr runs the sales and research agents (Warming, Finalize, Agents, Log).
   salesdesk: { label: 'Sales desk', roles: ['owner'], sort: 9, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/salesdesk')).salesDeskScreen(c) },
+  // Who's free (0044): the team's week of Availability and the open jobs to fill. Leads only.
+  free:     { label: "Who's free", roles: LEADS, sort: 31, group: 'Crew', load: async (c) => (await import('../screens/whosfree')).whosFreeScreen(c) },
+  // Autopilot (0046): the jobs Slate runs on its own, deal reminders, numbers, retainers, recurring shoots. Owner only.
+  autopilot: { label: 'Autopilot', roles: ['owner'], sort: 11, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/autopilot')).autopilotScreen(c) },
+  // Job templates (0048): the brief every new shoot starts from, per Type and client kind.
+  jobtemplates: { label: 'Job templates', roles: ['owner'], sort: 97, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/jobtemplates')).jobTemplatesScreen(c) },
+  // Remote (0054; the cockpit since 0065): today, hot leads, approvals, money, agents, actions, command, decisions. Owner only.
+  remote: { label: 'Remote', roles: ['owner'], sort: 7, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/cockpit')).cockpitScreen(c) },
+  // Pipeline (0057): every deal from research to paid. Owner's bar slot 3 (Jobs moved to the sidebar); partner without money.
+  pipeline: { label: 'Pipeline', roles: LEADS, sort: 6, group: 'Office', primary: { owner: 3 }, noLiveRedraw: true, load: async (c) => (await import('../screens/pipeline')).pipelineScreen(c) },
+  research: { label: 'Research', roles: LEADS, sort: 10, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/research')).researchScreen(c) }, // F43 (0059): leads by agent, niche, source; partner without money
   // new modules above this line (scripts/new-module.sh adds them here)
 };
 

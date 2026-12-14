@@ -7,9 +7,13 @@
 // Since 0032 (Slate) this is the one Schedule tab: the shoot list (shoots.ts) is its first
 // view ("Mine" for crew, the default; their calendar is "All open": shoots with a spot to
 // grab). The shoot page opens here too (?shoot=<id>), and ?tab=shoots links land on the list.
+// 0065: grey tickets (booking proposals not confirmed yet) on their dates and a Needs crew row
+// under shoots with an open spot, for Zuhayr (schedgrey.ts; the partner sees grey tickets only
+// with partner_money, crew never). One extra call per range (schedule_extras).
 import { dot, h } from '../lib/dom';
 import { addDays, centralToday, hourRuns, isoDay, longDay, scheduleShoots, whoIsFree, type SchedShoot } from '../lib/shoots';
 import { openShoot, shootParam } from '../lib/shootlink';
+import { assignControl } from './assignmenu';
 import { takeSeg } from '../lib/nav';
 import { shootStatus } from '../lib/status';
 import { shootsScreen } from './shoots';
@@ -19,6 +23,8 @@ import { leadView, type LeadView } from './schedule-lead';
 import '../styles/shoots.css';
 import { monthYear } from '../lib/when';
 import { emptyState, segScroller } from './ui';
+import { scheduleExtras, takeGreyOnly, type Extras, type Grey } from '../lib/schedgrey';
+import { greyCard, needsCrewRow } from './schedgrey';
 
 type View = 'list' | 'agenda' | 'week' | 'month' | LeadView;
 const VIEW_KEY = 'crewhub-schedule-view';
@@ -51,10 +57,23 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
   const views = lead ? LEAD_VIEWS : CREW_VIEWS;
   if (seg === 'list') setView('list', lead);
   const view = savedView(views, lead);
+  const reload = () => ctx.refresh();
+
+  // Remote → "N new on Schedule": grey tickets only, next 60 days.
+  if (lead && takeGreyOnly()) {
+    const x = await scheduleExtras(today, addDays(today, 60));
+    const list = x?.grey ?? [];
+    return h('div', { class: 'sched' }, h('h2', {}, 'Schedule'), viewTabs(views, view, lead, reload),
+      h('div', { class: 'gt-only' }, h('b', {}, 'From texts · not confirmed'),
+        h('button', { type: 'button', class: 'linkbtn', onclick: reload as EventListener }, 'Show everything')),
+      list.length ? h('div', { class: 'gt-list' }, ...list.map((g) => greyCard(ctx, g, reload, today))) : h('p', { class: 'empty' }, 'Nothing from texts waiting.'));
+  }
 
   // The shoot list (shoots.ts): crew see their own shoots, owner/partner every upcoming one.
+  // Zuhayr: grey tickets and Needs crew for the next 30 days above it.
   if (view === 'list') {
-    return h('div', { class: 'sched' }, h('h2', {}, 'Schedule'), viewTabs(views, view, lead, () => ctx.refresh()), await shootsScreen(ctx));
+    const [list, x] = await Promise.all([shootsScreen(ctx), lead ? scheduleExtras(today, addDays(today, 30)) : Promise.resolve(null)]);
+    return h('div', { class: 'sched' }, h('h2', {}, 'Schedule'), viewTabs(views, view, lead, reload), extrasBlock(ctx, x, today, reload), list);
   }
 
   // Master / Lanes / Load: their own reads and drawing.
@@ -77,10 +96,17 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
     heading = monthYear(first);
   }
 
-  const [rows, free] = await Promise.all([
+  const [rows, free, extras] = await Promise.all([
     scheduleShoots(from, to),
     lead && view !== 'agenda' ? whoIsFree(picked) : Promise.resolve([]),
+    lead ? scheduleExtras(from > today ? from : today, to) : Promise.resolve(null),
   ]);
+  const greyBy = new Map<string, Grey[]>();
+  for (const g of extras?.grey ?? []) if (g.day) greyBy.set(g.day, [...(greyBy.get(g.day) ?? []), g]);
+  const crewBy = new Map((extras?.crew ?? []).map((c) => [c.shoot_id, c]));
+  /** A shoot row, then its Needs crew row (Zuhayr). */
+  const withCrew = (r: SchedShoot, el: HTMLElement) => crewBy.has(r.shoot_id) && ctx.me.role === 'owner'
+    ? h('div', { class: 'nc-wrap' }, el, needsCrewRow(ctx, crewBy.get(r.shoot_id)!, reload, false)) : el;
   const redraw = () => ctx.refresh();
   const root = h('div', { class: 'sched' }, h('h2', {}, 'Schedule'));
 
@@ -111,9 +137,14 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
     if (!lead) {
       for (const [d, list] of byDay) { const o = list.filter((r) => !r.mine); if (o.length) byDay.set(d, o); else byDay.delete(d); }
     }
-    root.append(byDay.size
-      ? h('div', { class: 'agenda' }, ...[...byDay].map(([day, list]) => h('section', { class: 'agenda-day' },
-        h('h3', {}, day === today ? 'Today · ' + longDay(day) : longDay(day)), h('div', { class: 'list' }, ...list.map((r) => shootItem(r, lead, open))))))
+    const days = [...new Set([...byDay.keys(), ...greyBy.keys()])].sort();
+    const undated = (extras?.grey ?? []).filter((g) => !g.day);
+    if (undated.length) root.append(h('section', { class: 'agenda-day' }, h('h3', {}, 'No date yet'), h('div', { class: 'gt-list' }, ...undated.map((g) => greyCard(ctx, g, reload, today)))));
+    root.append(days.length
+      ? h('div', { class: 'agenda' }, ...days.map((day) => h('section', { class: 'agenda-day' },
+        h('h3', {}, day === today ? 'Today · ' + longDay(day) : longDay(day)),
+        h('div', { class: 'list' }, ...(byDay.get(day) ?? []).map((r) => withCrew(r, withAssign(ctx, r, shootItem(r, lead, open))))),
+        (greyBy.get(day) ?? []).length ? h('div', { class: 'gt-list' }, ...greyBy.get(day)!.map((g) => greyCard(ctx, g, reload, today))) : null)))
       : lead ? emptyState('No shoots in the next 30 days.', ['Booking intake', () => ctx.go('booking')])
         : emptyState('No open shoots in the next 30 days.', ['See open jobs', () => ctx.go('jobs')]));
     return root;
@@ -133,13 +164,19 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
       h('span', { class: 'cal-n' }, String(Number(d.slice(8)))),
       h('span', { class: 'cal-items' }, ...list.slice(0, 3).map((r) => h('span', { class: 'cal-item' + (r.status === 'tentative' ? ' quoted' : '') + (!r.crew.length ? ' needs' : '') },
         r.crew.length ? dot(r.crew[0].color) : null, h('span', { class: 'cal-t' }, r.title))),
-        list.length > 3 ? h('span', { class: 'cal-more' }, `+${list.length - 3}`) : null));
+        // Grey tickets: dashed, in the assignee's color once someone has it.
+        ...(greyBy.get(d) ?? []).slice(0, Math.max(0, 3 - list.length)).map((g) => h('span', { class: 'cal-item gt-cal' },
+          g.person ? dot(g.person.color) : null, h('span', { class: 'cal-t' }, g.client))),
+        list.length + (greyBy.get(d)?.length ?? 0) > 3 ? h('span', { class: 'cal-more' }, `+${list.length + (greyBy.get(d)?.length ?? 0) - 3}`) : null));
     }));
   root.append(grid);
 
   const dayList = byDay.get(picked) ?? [];
+  const dayGrey = greyBy.get(picked) ?? [];
   root.append(h('section', { class: 'section mt10', id: 'sec-day' }, h('h3', {}, longDay(picked)),
-    dayList.length ? h('div', { class: 'list' }, ...dayList.map((r) => shootItem(r, lead, open))) : h('p', { class: 'empty' }, 'No shoots this day. Tap another day.')));
+    dayList.length ? h('div', { class: 'list' }, ...dayList.map((r) => withCrew(r, withAssign(ctx, r, shootItem(r, lead, open))))) : null,
+    dayGrey.length ? h('div', { class: 'gt-list' }, ...dayGrey.map((g) => greyCard(ctx, g, reload, today))) : null,
+    !dayList.length && !dayGrey.length ? h('p', { class: 'empty' }, 'No shoots this day. Tap another day.') : null));
 
   if (lead) {
     root.append(h('section', { class: 'section', id: 'sec-free' }, h('h3', {}, "Who's free · " + longDay(picked)),
@@ -156,6 +193,19 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
   return root;
 }
 
+/** List view, Zuhayr: grey tickets and Needs crew rows (next 30 days) above the shoot list. */
+function extrasBlock(ctx: Ctx, x: Extras | null, today: string, reload: () => void): HTMLElement | null {
+  if (!x || (!x.grey.length && !x.crew.length && !x.asks.length)) return null;
+  return h('section', { class: 'section gt-block', id: 'sec-grey' },
+    x.grey.length ? h('h3', {}, `From texts · not confirmed (${x.grey.length})`) : null,
+    x.grey.length ? h('div', { class: 'gt-list' }, ...x.grey.map((g) => greyCard(ctx, g, reload, today))) : null,
+    x.crew.length && ctx.me.role === 'owner' ? h('h3', {}, `Needs crew (${x.crew.length})`) : null,
+    ...(ctx.me.role === 'owner' ? x.crew.map((c) => h('div', { class: 'nc-wrap' }, h('div', { class: 'nc-shoot' }, h('b', {}, c.title), h('span', { class: 'meta' }, ` ${longDay(c.day)}${c.time ? ' · ' + c.time : ''}`)),
+      needsCrewRow(ctx, c, reload))) : []),
+    x.asks.length && ctx.me.role === 'owner' ? h('div', { class: 'nc-asks' }, h('h3', {}, 'Crew questions'),
+      ...x.asks.map((a) => h('p', { class: 'meta' }, `${a.agent}: ${a.title}`))) : null);
+}
+
 function setView(v: View, lead: boolean): void {
   if (lead) localStorage.setItem(VIEW_KEY, v); else crewView = v;
 }
@@ -167,6 +217,13 @@ function viewTabs(views: [View, string][], view: View, lead: boolean, redraw: ()
     }) as EventListener }, label)));
   // Seven tabs don't fit a phone: fade edge + the open one kept in view (ui.ts).
   return segScroller(tabs);
+}
+
+// Zuhayr: the shoot line plus Assign ▾ beside it (0052). A row is a button, so the control
+// sits next to it, not inside. Everyone else: the line alone.
+function withAssign(ctx: Ctx, r: SchedShoot, row: HTMLElement): HTMLElement {
+  const am = ctx.me.role === 'owner' ? assignControl(ctx, { shoot: r.shoot_id, title: r.title, holder: r.crew.length ? r.crew.map((c) => c.name.split(' ')[0]).join(', ') : null }) : null;
+  return am ? h('div', { class: 'am-row' }, row, am) : row;
 }
 
 // One shoot line: time, title, place, crew dots (owner/partner) or "Yours" / "Open" (crew).

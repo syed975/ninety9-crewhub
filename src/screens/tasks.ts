@@ -10,6 +10,7 @@ import { undoable } from '../lib/undo';
 import { ask } from '../lib/ask';
 import type { Ctx } from '../modules/types';
 import { openLink } from './upload';
+import { withMegaNote } from './megastep';
 import '../styles/field.css';
 import '../styles/tasks.css';
 
@@ -53,7 +54,7 @@ export function myTasks(ctx: Ctx, tasks: Task[], folders?: Map<string, { folder_
   return h('section', { class: 'tasks', id: 'tasks-mine' },
     h('h3', {}, 'My tasks'),
     h('div', { class: 'list' }, ...mine.map((t) => {
-      const link = openLink(folders?.get(t.id)?.folder_url, 'Open folder');
+      const link = withMegaNote(openLink(folders?.get(t.id)?.folder_url, 'Open folder')); // note: needs the MEGA share (0043)
       if (t.status !== 'open') return taskRow(t, today, [link]);
       const btn = h('button', { type: 'button', class: 'btn small' }, 'Done') as HTMLButtonElement;
       const row = taskRow(t, today, [btn, link]);

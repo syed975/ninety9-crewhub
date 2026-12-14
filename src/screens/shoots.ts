@@ -65,7 +65,7 @@ export async function shootsScreen(ctx: Ctx): Promise<HTMLElement> {
       box.onchange = () => act(() => tickShot(me.id, i, box.checked, mine), box.checked ? 'Ticked.' : 'Unticked.');
       return h('label', { class: 'cbx' }, box, ' ', i.item,
         crew ? null : h('button', { type: 'button', class: 'btn small', 'aria-label': 'Remove ' + i.item,
-          onclick: (() => act(() => removeShot(i.id), 'Removed.')) as EventListener }, 'Remove'));
+          onclick: (async () => { if (await ask(`Remove "${i.item}" from the shot list?`, 'Remove')) act(() => removeShot(i.id), 'Removed.'); }) as EventListener }, 'Remove'));
     };
     const add = crew ? null : (() => {
       const input = h('input', { placeholder: 'Add a shot', 'aria-label': 'Add a shot' }) as HTMLInputElement;

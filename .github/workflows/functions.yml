@@ -16,7 +16,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned (F50): "latest" asks the GitHub API each run and can hit its rate limit. 3.6.0 is what
+          # staging ran on 2026-12-12. Bump by hand.
+          version: 3.6.0
       # Deploy only the function folders that exist (config.toml may list ones not built yet).
       # Folders starting with _ (like _shared) are code shared by the functions, not functions.
       # --yes: CI can't answer the CLI's confirmation prompt.

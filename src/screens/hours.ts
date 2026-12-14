@@ -3,6 +3,7 @@
 // Every pay number here is your own: my_week(), my_pay_summary() and my_pay_statements()
 // only ever return the caller's rows (0005, 0022).
 import { h } from '../lib/dom';
+import { ask } from '../lib/ask';
 import { field } from './ui';
 import type { Person } from '../lib/auth';
 import { deleteHours, listTickets, logHours, myPay } from '../lib/data';
@@ -65,7 +66,7 @@ function timesheet(start: string, rows: WeekRow[] | null, t0: string, go: (w: st
       h('div', { class: 'grow' }, ...(list.length ? list.map((r) => h('div', { class: 'sheet-entry' },
         h('div', { class: 'sheet-top' }, h('b', {}, hrs(r.hours)), h('span', { class: 'chip st-' + r.status }, STATUS[r.status]),
         r.status === 'pending' ? h('button', { type: 'button', class: 'btn small', 'aria-label': `Remove ${hrs(r.hours)} on ${shortDate(d)}`,
-          onclick: (async () => { if (confirm('Remove this entry?')) refresh((await deleteHours(r.id)) ?? 'Removed.'); }) as EventListener }, 'Remove') : null),
+          onclick: (async () => { if (await ask(`Remove ${hrs(r.hours)} on ${shortDate(d)}?`, 'Remove', 'Only hours still waiting for approval can be removed.')) refresh((await deleteHours(r.id)) ?? 'Removed.'); }) as EventListener }, 'Remove') : null),
         r.note ? h('div', { class: 'meta muted' }, r.note) : null))
         : [h('span', { class: 'meta muted' }, '—')])),
       h('b', { class: 'sheet-total' }, total ? hrs(total) : '')));

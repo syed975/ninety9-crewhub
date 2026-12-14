@@ -61,3 +61,7 @@ button.chip.on { background: var(--text); color: var(--bg); border-color: var(--
 .ob-line .grow { flex: 1; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .ob-line input[type="checkbox"] { accent-color: var(--accent); }
+
+/* Person color picker on the team page (0065). */
+.color-sw { min-width: 44px; min-height: 44px; display: inline-grid; place-items: center; }
+.color-sw .dot { width: 18px; height: 18px; }

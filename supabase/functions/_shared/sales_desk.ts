@@ -14,10 +14,12 @@ export type Schema = Record<string, { type: string; [k: string]: unknown }>;
 
 /** One sales_finalizations row (the fields the function uses). */
 export type Final = {
-  id: string; lead_notion_id: string; business: string; service: string | null; day: string;
+  id: string; lead_notion_id: string | null; business: string; service: string | null; day: string;
   start_time: string | null; hours: number; place: string | null; crew: string[]; price: number;
   deposit: number; note: string | null; shoot_notion_id: string | null; shoot_url: string | null;
   lead_updated: boolean; command_id: string | null;
+  /** 0054: booked by Slate from a CONFIRMED message or agent report. No price yet. */
+  auto?: boolean;
 };
 
 export const LEAD_NOTES = 'Notes';
@@ -101,7 +103,7 @@ export function shootProps(f: Final, schema: Schema, today: string): { props: Re
   if (f.service) set(P.type, f.service);
   if (f.crew.length) set(P.crew, f.crew);
   // Notes: only the sheet's note (Shoots notes never carry the price).
-  set(P.notes, [`Finalized in Slate ${today}.`, f.note ?? ''].filter(Boolean).join(' '));
+  set(P.notes, [f.auto ? `Added by Slate ${today}.` : `Finalized in Slate ${today}.`, f.note ?? ''].filter(Boolean).join(' '));
   return { props, skipped };
 }
 
@@ -129,13 +131,25 @@ export function leadProps(schema: Schema, notes: NotionProp | undefined, line: s
 
 /** The 'finalize' command to Deal Desk. */
 export function dealDeskBody(f: Final): string {
-  const when = [dayLabel(f.day), clock12(f.start_time)].filter(Boolean).join(' ');
+  const when = [dayLabel(f.day), clock12(f.start_time) || (f.auto ? 'time TBD' : '')].filter(Boolean).join(' ');
   const bits = [f.business, f.service, `${when} (${Number(f.hours)} h)`, f.place].filter(Boolean).join(' · ');
+  // Auto-booked (0054): no price was set, so none is quoted here. Zuhayr can Undo for 24 hours.
+  if (f.auto) {
+    return `Auto-booked in Slate from a confirmed booking: ${bits}. Price, deposit, length and time are not set yet.` +
+      ' Crew empty: open tickets.' + (f.shoot_url ? ` Shoot: ${f.shoot_url}` : '') + (f.note ? ` Note: ${f.note}` : '') +
+      ' Confirm price, deposit and contract through the owner chat. Zuhayr can undo it on Home for 24 hours; if he does you get a note.';
+  }
   return `Finalized by Zuhayr in Slate: ${bits} · ${usd(Number(f.price))} (deposit ${usd(Number(f.deposit))}).` +
     (f.crew.length ? ` Crew: ${f.crew.join(', ')}.` : ' Crew empty: open tickets.') +
     (f.shoot_url ? ` Shoot: ${f.shoot_url}` : '') +
     (f.note ? ` Note: ${f.note}` : '') +
     ' Confirm in writing through the owner chat, contract, deposit.';
+}
+
+/** Undo of an auto-booked shoot (0054): the Shoots Stage set to Cancelled. null = no Stage to set. */
+export function cancelProps(schema: Schema): Record<string, unknown> | null {
+  const v = propValue(schema[SHOOT_PROPS.stage]?.type, 'Cancelled');
+  return v ? { [SHOOT_PROPS.stage]: v } : null;
 }
 
 // ---------------------------------------------------------------- brain-sync dispatch

@@ -28,7 +28,8 @@ export async function teamHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const pages = [
     // Approving hours is in Pay (money): only when the money counts came back.
     money ? row('pay', 'Hours to approve', countFor('pay', counts, role)) : null,
-    row('avail'),
+    row('free'),
+    row('avail', 'My availability'),
     row('team', 'Onboarding', counts?.onboarding ? `${counts.onboarding} not done` : null),
     row('resources'),
     row('crewhub'),

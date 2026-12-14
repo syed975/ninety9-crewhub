@@ -212,7 +212,7 @@ export async function syncOnce(o) {
     // tasks can't start or stop other tasks, so the "Slate Remote helper" chat reads this file.
     const [hasR] = await query(writeBackFrom, `select to_regclass('public.remote_commands') is not null as ok`);
     if (hasR?.ok) {
-      remoteQ = await query(writeBackFrom, `select id, kind, target, label, payload, created_at
+      remoteQ = await query(writeBackFrom, `select id, kind, target, payload->>'label' as label, payload, created_at
         from public.remote_commands where status in ('queued', 'picked', 'running')
          and created_at > now() - interval '2 days' order by created_at`);
     }

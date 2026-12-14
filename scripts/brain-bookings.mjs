@@ -30,7 +30,8 @@ const plain = (s) => String(s ?? '').replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2
 
 /**
  * The first explicit date in a cell, as YYYY-MM-DD, or null. "12/21", "Mon 12/21 1 PM", "Dec 21",
- * "2026-12-21". A date with no year is the next one from `today` (yesterday still counts as this year).
+ * "2026-12-21". A date with no year is this year's, unless that's more than 60 days ago: then it's
+ * next year's. ("12/12" on 12/14 is two days ago, not next December; past dates are dropped later.)
  */
 export function findDate(text, today) {
   const s = String(text ?? '');
@@ -44,8 +45,8 @@ export function findDate(text, today) {
   const ty = +today.slice(0, 4);
   const iso = valid(ty, mo, d);
   if (!iso) return null;
-  const yesterday = new Date(Date.parse(today + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
-  return iso >= yesterday ? iso : valid(ty + 1, mo, d);
+  const cutoff = new Date(Date.parse(today + 'T12:00:00Z') - 60 * 864e5).toISOString().slice(0, 10);
+  return iso >= cutoff ? iso : valid(ty + 1, mo, d);
 }
 function valid(y, mo, d) {
   if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;

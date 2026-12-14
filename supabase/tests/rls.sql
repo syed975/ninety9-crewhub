@@ -5746,6 +5746,17 @@ insert into public.agent_reports (agent_id, kind, title, src_key, data)
 values ('00000000-0000-0000-0000-00000057a6e1', 'lead', 'Rls57 Lead Found', 'rls57-lead', '{"niche":"Dental","source":"Google Maps"}')
 on conflict do nothing;
 
+-- Prod has hundreds of real leads and the board shows the top 400 cards, so a test card can fall
+-- below the cut on the full board. Look a card up stage by stage instead (rolled back anyway).
+create or replace function pg_temp.pl_card(k text) returns jsonb language plpgsql as $f$
+declare s int; c jsonb;
+begin
+  for s in 1..9 loop
+    select e into c from jsonb_array_elements(public.pipeline_board(jsonb_build_object('stage', s::text)) -> 'cards') e where e ->> 'key' = k;
+    if c is not null then return c; end if;
+  end loop;
+  return null;
+end $f$;
 do $$
 declare
   b jsonb;
@@ -5772,19 +5783,19 @@ declare
 begin
   j := public.pipeline_board('{}');
   if not (j ->> 'money')::boolean or jsonb_array_length(j -> 'stages') <> 9 then raise exception 'FAIL: owner board shape'; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000a';
+  c := pg_temp.pl_card('l:5700000000000000000000000000000a');
   if c is null or (c ->> 'stage')::int <> 2 or c ->> 'sub' <> 'replied' or c ->> 'stuck' <> 'Reply waiting on us 3 days'
      or not (c ->> 'red')::boolean or c ->> 'who' <> 'Rls57 Agent' or c ->> 'act' <> 'queue' then raise exception 'FAIL: replied lead card %', c; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000b';
+  c := pg_temp.pl_card('l:5700000000000000000000000000000b');
   if c is null or (c ->> 'stage')::int <> 6 or c ->> 'stuck' <> 'Raw not uploaded' or c ->> 'act' <> 'nudge'
      or c ->> 'act_ticket' <> '00000000-0000-0000-0000-0000000057b1' or (c ->> 'value')::numeric <> 1500 or c ->> 'who' <> 'Test' then
     raise exception 'FAIL: raw not uploaded card %', c; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000c';
+  c := pg_temp.pl_card('l:5700000000000000000000000000000c');
   if c is null or (c ->> 'stage')::int <> 8 or c ->> 'stuck' <> 'Balance overdue' or c ->> 'act' <> 'notion' then raise exception 'FAIL: balance overdue card %', c; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 's:00000000-0000-0000-0000-0000000057d0';
+  c := pg_temp.pl_card('s:00000000-0000-0000-0000-0000000057d0');
   if c is null or (c ->> 'stage')::int <> 4 or c ->> 'stuck' <> 'No crew, shoot tomorrow' or c ->> 'act' <> 'assign'
      or c ->> 'client' <> 'Rls57 Retainer' then raise exception 'FAIL: no crew card %', c; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 's:00000000-0000-0000-0000-0000000057e0';
+  c := pg_temp.pl_card('s:00000000-0000-0000-0000-0000000057e0');
   if c is null or (c ->> 'stage')::int <> 7 or c ->> 'stuck' <> 'Edit late 2 days' or c ->> 'act_ticket' <> '00000000-0000-0000-0000-0000000057e2' then
     raise exception 'FAIL: edit late card %', c; end if;
   -- The board shows the top 400 cards; on prod (hundreds of real leads) a fresh researched lead can fall
@@ -5847,9 +5858,9 @@ begin
                or e ->> 'stuck' = 'Balance not paid' or e ->> 'what' like 'Collect%') then raise exception 'FAIL: partner sees money on a card'; end if;
   if exists (select 1 from jsonb_array_elements(j -> 'stages') e where e ->> 'value' is not null)
      or j -> 'month' ->> 'collected' is not null or j -> 'month' ->> 'booked_value' is not null then raise exception 'FAIL: partner sees money totals'; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000c';
+  c := pg_temp.pl_card('l:5700000000000000000000000000000c');
   if c is null or c ->> 'stuck' is not null or c ->> 'what' <> 'Close out with Zuhayr' or c ->> 'act' <> 'notion' then raise exception 'FAIL: partner balance card %', c; end if;
-  select e into c from jsonb_array_elements(j -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000b';
+  c := pg_temp.pl_card('l:5700000000000000000000000000000b');
   if c ->> 'stuck' <> 'Raw not uploaded' then raise exception 'FAIL: partner misses a crew reason'; end if;
   d := public.pipeline_deal('57000000-0000-0000-0000-00000000000c', null);
   if d is null or d -> 'lead' ? 'value' or d -> 'lead' ? 'pay_status' or d -> 'lead' ->> 'notes' is not null
@@ -5872,7 +5883,7 @@ do $$
 declare
   c jsonb;
 begin
-  select e into c from jsonb_array_elements(public.pipeline_board('{}') -> 'cards') e where e ->> 'key' = 'l:5700000000000000000000000000000c';
+  c := pg_temp.pl_card('l:5700000000000000000000000000000c');
   if c ->> 'stuck' <> 'Balance overdue' or (c ->> 'value')::numeric <> 2000 then raise exception 'FAIL: partner with money %', c; end if;
 end $$;
 reset role;

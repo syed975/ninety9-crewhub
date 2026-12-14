@@ -6611,7 +6611,10 @@ begin
   -- What the runner is sent: the open press, no amounts, no handoff text.
   j := public.remote_fire_text((select c.id from public.remote_commands c where c.kind = 'remind' and c.target = 'rls65-owe' order by c.created_at desc limit 1));
   if j ->> 'kind' <> 'remind' or j -> 'agents' <> '["Deal Desk"]'::jsonb or jsonb_array_length(j -> 'handoffs') <> 1 then raise exception 'FAIL: fire text %', j; end if;
-  if j::text like '%175%' or j::text like '%_body%' then raise exception 'FAIL: fire text carries amounts or the handoff body'; end if;
+  -- Strip uuids and timestamps first: a random uuid can contain "175". "_" is a LIKE wildcard, so check the key literally.
+  if regexp_replace(regexp_replace(j::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '', 'gi'),
+       '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.+-]+', '', 'g') ~ '(^|[^0-9])175([^0-9]|$)'
+     or strpos(j::text, '"_body"') > 0 then raise exception 'FAIL: fire text carries amounts or the handoff body'; end if;
   if public.remote_fire_text(rid) is not null then raise exception 'FAIL: fire text for a press that is not queued'; end if;
   -- remote-fire's answer: picked with the run link, or failed with why. Only a queued press.
   perform public.remote_fired(rid2, true, 'https://claude.ai/code/session_x');
@@ -6701,6 +6704,536 @@ begin
   if (select status from public.remote_commands where id = r) <> 'picked'
      or (select steps ->> (jsonb_array_length(steps) - 1) from public.remote_commands where id = r) not like 'Queued for the Remote helper%' then
     raise exception 'FAIL: helper press not queued'; end if;
+end $$;
+
+-- 67. Everything lands on the Schedule (0067, F55). Grey tickets carry a type; Deal Desk wins and drops
+-- never auto-book (texts still do); Confirm on a retainer makes the client's retainer + recurring rule and
+-- its planned cycles show; a meeting is an owner-only entry (no crew tickets, no money) with a reminder
+-- 1 h before that the deal clock can't close; a drop press goes to the runner (no agent handoff) with its
+-- files; a claude/* branch file imports once only; crew and partner refused, money stripped for the partner.
+reset role;
+update public.settings set auto_book = true where id = 1;
+insert into public.clients (id, name) values
+  ('00000000-0000-0000-0000-0000006700c1', 'Rlssixtyseven Won'), ('00000000-0000-0000-0000-0000006700c2', 'Rlssixtyseven Texter')
+on conflict (id) do nothing;
+do $$
+declare r jsonb;
+begin
+  if has_function_privilege('authenticated', 'public.feed_branch_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.feed_branch_seen(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.meeting_remind()', 'execute')
+     or has_function_privilege('authenticated', 'public.remote_drop_kick()', 'execute')
+     or has_function_privilege('authenticated', 'public.recurring_dates(date, int)', 'execute')
+     or has_function_privilege('authenticated', 'public.bp_import_one(jsonb, text, text)', 'execute')
+     or has_function_privilege('anon', 'public.booking_proposal_retainer(uuid, text, int, text, date, numeric, text, numeric)', 'execute')
+     or has_function_privilege('anon', 'public.booking_proposal_meeting(uuid, date, text, int, text, text)', 'execute')
+     or has_function_privilege('anon', 'public.owner_meeting_cancel(uuid)', 'execute') then
+    raise exception 'FAIL: the app (or anon) can run a server-only F55 function'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-remote-drop' and command like '%remote_drop_kick%')
+     or not exists (select 1 from cron.job where jobname = 'crewhub-meeting-remind' and command like '%meeting_remind%') then
+    raise exception 'FAIL: F55 cron jobs missing'; end if;
+  r := public.agent_feed_import(jsonb_build_array(
+    jsonb_build_object('v', 1, 'agent', 'Deal Desk', 'kind', 'booking', 'title', 'Won: Rlssixtyseven Won', 'ref', 'rls67-won',
+      'data', jsonb_build_object('type', 'shoot', 'client', 'Rlssixtyseven Won', 'date', (public.central_today() + 30)::text, 'time', '5 PM',
+        'confidence', 'CONFIRMED', 'price', 1500, 'deposit', 750, 'service', 'Photo')),
+    jsonb_build_object('v', 1, 'agent', 'Booking Scanner', 'kind', 'booking', 'title', 'Rlssixtyseven Texter said yes', 'ref', 'rls67-text',
+      'data', jsonb_build_object('client', 'Rlssixtyseven Texter', 'date', (public.central_today() + 31)::text, 'time', '6 PM', 'confidence', 'CONFIRMED')),
+    jsonb_build_object('v', 1, 'agent', 'Slate Drop', 'kind', 'booking', 'title', 'Retainer: Rlssixtyseven Retainer', 'ref', 'rls67-ret',
+      'data', jsonb_build_object('type', 'retainer', 'client', 'Rlssixtyseven Retainer', 'cadence', 'every 2 weeks', 'weekday', 'Tue', 'time', '10 AM',
+        'deliverables', jsonb_build_array('4 reels', '20 photos'), 'confidence', 'CONFIRMED', 'price', 1200)),
+    jsonb_build_object('v', 1, 'agent', 'Slate Drop', 'kind', 'booking', 'title', 'Meeting: Rlssixtyseven Meet', 'ref', 'rls67-meet',
+      'data', jsonb_build_object('type', 'meeting', 'with', 'Rlssixtyseven Meet', 'date', (public.central_today() + 2)::text, 'time', '3 PM',
+        'minutes', 45, 'link', 'https://meet.example.test/rls67')),
+    jsonb_build_object('v', 1, 'agent', 'Slate Drop', 'kind', 'booking', 'title', 'Edit: Rlssixtyseven Edit', 'ref', 'rls67-edit',
+      'data', jsonb_build_object('type', 'edit', 'client', 'Rlssixtyseven Edit', 'date', (public.central_today() + 5)::text))));
+  if (select count(*) from public.booking_proposals where client like 'Rlssixtyseven %') <> 5 then raise exception 'FAIL: F55 bookings not all in: %', r; end if;
+  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Won' and source = 'Deal Desk' and status = 'open'
+                   and kind_of = 'shoot' and price = 1500 and deposit = 750 and won_by = 'Deal Desk' and confidence = 'CONFIRMED') then
+    raise exception 'FAIL: Deal Desk win not a grey ticket (or auto-booked)'; end if;
+  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Texter' and status = 'added' and auto_booked_at is not null) then
+    raise exception 'FAIL: auto-book from texts stopped working'; end if;
+  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Retainer' and source = 'Drop' and status = 'open' and day is null
+                   and kind_of = 'retainer' and cadence = 'biweekly' and weekday = 2 and deliverables = '4 reels, 20 photos') then
+    raise exception 'FAIL: drop retainer fields'; end if;
+  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Meet' and kind_of = 'meeting' and meet_with = 'Rlssixtyseven Meet'
+                   and minutes = 45 and link = 'https://meet.example.test/rls67' and status = 'open') then
+    raise exception 'FAIL: drop meeting fields'; end if;
+  if (select kind_of from public.booking_proposals where client = 'Rlssixtyseven Edit') <> 'edit' then raise exception 'FAIL: edit type'; end if;
+  -- A CONFIRMED drop or win stays waiting even when auto-book runs again.
+  perform public.auto_book_run();
+  if exists (select 1 from public.booking_proposals where client in ('Rlssixtyseven Won', 'Rlssixtyseven Retainer') and status <> 'open') then
+    raise exception 'FAIL: a drop or Deal Desk win was auto-booked'; end if;
+  -- recurring_dates: biweekly every other week, monthly once a month.
+  if public.retainer_label('biweekly', 2) <> '2 weeks on Tuesday' or public.bp_cadence('Monthly') <> 'monthly' or public.bp_weekday('sunday') <> 7 then
+    raise exception 'FAIL: F55 parsing helpers'; end if;
+end $$;
+
+-- Branch files: imported once by blob sha; a non-claude branch is refused.
+set local role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+do $$
+declare
+  f jsonb := jsonb_build_array(jsonb_build_object('branch', 'claude/rls67', 'path', 'Inbox/Slate/drop-rls67.json', 'sha', repeat('a6', 20),
+    'rows', jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Slate Drop', 'kind', 'booking', 'title', 'Rlssixtyseven Branch', 'ref', 'rls67-branch',
+      'data', jsonb_build_object('client', 'Rlssixtyseven Branch', 'date', (public.central_today() + 40)::text, 'confidence', 'CONFIRMED')))),
+    jsonb_build_object('branch', 'main', 'path', 'Inbox/Slate/x.json', 'sha', repeat('b6', 20), 'rows', '[]'::jsonb));
+  r jsonb;
+begin
+  r := public.feed_branch_import(f);
+  if (r ->> 'files')::int <> 1 or (r ->> 'bad')::int <> 1 then raise exception 'FAIL: branch import first run %', r; end if;
+  r := public.feed_branch_import(f);
+  if (r ->> 'files')::int <> 0 or (r ->> 'seen')::int <> 1 or r -> 'feed' <> 'null'::jsonb then raise exception 'FAIL: branch file imported twice %', r; end if;
+  if (select count(*) from public.booking_proposals where client = 'Rlssixtyseven Branch' and source = 'Drop' and status = 'open') <> 1 then
+    raise exception 'FAIL: branch booking not one open Drop grey ticket'; end if;
+  if public.feed_branch_seen(jsonb_build_array(repeat('a6', 20), repeat('c6', 20))) <> jsonb_build_array(repeat('a6', 20)) then
+    raise exception 'FAIL: feed_branch_seen'; end if;
+end $$;
+
+-- Owner: types on the Schedule, retainer confirm, meeting confirm, a drop press.
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  x jsonb;
+  g jsonb;
+  r jsonb;
+  pid uuid;
+  mid uuid;
+  rid uuid;
+  c jsonb;
+begin
+  x := public.schedule_extras(public.central_today(), public.central_today() + 60);
+  select e into g from jsonb_array_elements(x -> 'grey') e where e ->> 'client' = 'Rlssixtyseven Won';
+  if g is null or g ->> 'type' <> 'shoot' or (g ->> 'price')::numeric <> 1500 or g ->> 'won_by' <> 'Deal Desk' or g ->> 'app' <> 'Deal Desk' then
+    raise exception 'FAIL: owner grey card for the win %', g; end if;
+  select e into g from jsonb_array_elements(x -> 'grey') e where e ->> 'client' = 'Rlssixtyseven Retainer';
+  if g is null or g ->> 'type' <> 'retainer' or g ->> 'cadence' <> 'biweekly' or g ->> 'app' <> 'Drop' then raise exception 'FAIL: retainer grey card %', g; end if;
+  -- Retainer confirm → client_retainers + recurring rule; planned cycles show.
+  pid := (select id from public.booking_proposals where client = 'Rlssixtyseven Retainer');
+  r := public.booking_proposal_retainer(pid, null, null, null, null, 3, null, null);
+  if r ->> 'text' <> 'Retainer set: every 2 weeks on Tuesday' then raise exception 'FAIL: retainer answer %', r; end if;
+  rid := (r ->> 'retainer_id')::uuid;
+  if (select monthly from public.client_retainers where id = rid) <> 1200 then raise exception 'FAIL: retainer monthly'; end if;
+  if not exists (select 1 from public.recurring_shoots where id = (r ->> 'rule_id')::uuid and retainer_id = rid and cadence = 'biweekly'
+                   and weekdays = array[2] and start_time = '10:00' and hours = 3 and deliverables = '4 reels, 20 photos' and active) then
+    raise exception 'FAIL: retainer rule'; end if;
+  if (select status from public.booking_proposals where id = pid) <> 'added' then raise exception 'FAIL: retainer ticket still open'; end if;
+  -- Confirming again (another grey for the same client) updates the same retainer and rule.
+  x := public.schedule_extras(public.central_today(), public.central_today() + 60);
+  if (select count(*) from jsonb_array_elements(x -> 'planned') e where e ->> 'rule_id' = r ->> 'rule_id') not between 2 and 3
+     or exists (select 1 from jsonb_array_elements(x -> 'planned') e where e ->> 'rule_id' = r ->> 'rule_id'
+                  and ((e ->> 'day')::date > public.central_today() + 27 or extract(isodow from (e ->> 'day')::date) <> 2)) then
+    raise exception 'FAIL: planned placeholders %', x -> 'planned'; end if;
+  -- Meeting confirm → owner_meetings, no tickets, no finalize.
+  pid := (select id from public.booking_proposals where client = 'Rlssixtyseven Meet');
+  perform pg_temp.rls_expect(format($q$select public.booking_proposal_meeting(%L, public.central_today() + 2, 'soon', 30, null, null)$q$, pid), 'BAD_TIME');
+  perform pg_temp.rls_expect(format($q$select public.booking_proposal_meeting(%L, public.central_today() + 2, '15:00', 30, null, 'http://x')$q$, pid), 'BAD_LINK');
+  mid := public.booking_proposal_meeting(pid, public.central_today() + 2, '15:00', 45, 'Office', 'https://meet.example.test/rls67');
+  if (select finalization_id from public.booking_proposals where id = pid) is not null
+     or exists (select 1 from public.sales_finalizations f where f.business = 'Rlssixtyseven Meet')
+     or exists (select 1 from public.tickets t where t.title like 'Rlssixtyseven Meet%') then raise exception 'FAIL: meeting made crew work'; end if;
+  x := public.schedule_extras(public.central_today(), public.central_today() + 60);
+  select e into c from jsonb_array_elements(x -> 'meetings') e where (e ->> 'id')::uuid = mid;
+  if c is null or c ->> 'start_time' <> '15:00' or c ? 'price' or c ->> 'link' <> 'https://meet.example.test/rls67' then raise exception 'FAIL: meeting on the Schedule %', c; end if;
+  -- Drop press: to the runner, files kept, no agent handoff; bad links and empty drops refused.
+  r := public.remote_press('drop', 'anything', jsonb_build_object('text', 'Rls67 three bookings in here', 'files', jsonb_build_array(
+         jsonb_build_object('name', 'chat<1>.png', 'mime', 'image/png', 'signed_url', 'https://rls.supabase.co/storage/v1/object/sign/drops/u/chat1.png?token=t'))));
+  if r ->> 'kind' <> 'drop' or r ->> 'target' <> 'runner' or r -> 'agents' <> '[]'::jsonb then raise exception 'FAIL: drop press %', r; end if;
+  if exists (select 1 from public.agent_commands a where a.remote_id = (r ->> 'id')::uuid) then raise exception 'FAIL: drop press made an agent handoff'; end if;
+  if (select payload -> 'files' -> 0 ->> 'name' from public.remote_commands where id = (r ->> 'id')::uuid) <> 'chat1.png' then raise exception 'FAIL: drop file name not cleaned'; end if;
+  perform pg_temp.rls_expect($q$select public.remote_press('drop', 'runner', '{"files": [{"name": "a", "signed_url": "https://evil.test/a"}]}'::jsonb)$q$, 'BAD_FILE');
+  perform pg_temp.rls_expect($q$select public.remote_press('drop', 'runner', '{}'::jsonb)$q$, 'EMPTY');
+end $$;
+reset role;
+do $$
+declare
+  r jsonb := (select to_jsonb(c) from public.remote_commands c where c.kind = 'drop' and c.payload ->> 'text' = 'Rls67 three bookings in here');
+  m uuid;
+  t timestamptz := now() + interval '30 minutes';
+begin
+  if public.remote_fire_text((r ->> 'id')::uuid) -> 'payload' -> 'files' -> 0 ->> 'signed_url' not like 'https://rls.supabase.co/storage/v1/object/sign/drops/%'
+     or public.remote_label('drop', 'runner', r -> 'payload') <> 'Drop · 1 file' then raise exception 'FAIL: runner does not get the drop files'; end if;
+  -- Meeting in 30 min → one reminder + push; the deal clock can't close it.
+  insert into public.owner_meetings (id, title, meet_with, day, start_time, minutes)
+  values ('00000000-0000-0000-0000-0000006700e1', 'Meeting: Rls67 Soon', 'Rls67 Soon', (t at time zone 'America/Chicago')::date,
+          to_char(t at time zone 'America/Chicago', 'HH24:MI'), 30) on conflict (id) do nothing;
+  perform public.meeting_remind();
+  if not exists (select 1 from public.deal_reminders where lead_id = 'mtg:00000000-0000-0000-0000-0000006700e1' and kind = 'meeting' and done_at is null)
+     or (select reminded_at from public.owner_meetings where id = '00000000-0000-0000-0000-0000006700e1') is null then
+    raise exception 'FAIL: meeting reminder not made'; end if;
+  update public.deal_reminders set done_at = now(), done_how = 'auto' where lead_id = 'mtg:00000000-0000-0000-0000-0000006700e1';
+  if (select done_at from public.deal_reminders where lead_id = 'mtg:00000000-0000-0000-0000-0000006700e1') is not null then
+    raise exception 'FAIL: the deal clock closed a meeting reminder'; end if;
+  -- Storage (staging / prod only): the drops bucket is private with owner-only policies.
+  if to_regclass('storage.buckets') is not null then
+    if not exists (select 1 from storage.buckets where id = 'drops' and not public)
+       or (select count(*) from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'drops_owner_%'
+             and coalesce(qual, with_check) like '%is_owner()%') <> 3 then
+      raise exception 'FAIL: drops bucket not private / owner-only'; end if;
+  end if;
+end $$;
+
+-- Partner with money on: grey tickets without price or who won; no meetings, no planned. Crew: nothing.
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare x jsonb := public.schedule_extras(public.central_today(), public.central_today() + 60);
+begin
+  if not exists (select 1 from jsonb_array_elements(x -> 'grey') e where e ->> 'client' = 'Rlssixtyseven Won' and e -> 'price' = 'null'::jsonb
+                   and e -> 'won_by' = 'null'::jsonb and e -> 'deposit' = 'null'::jsonb) then raise exception 'FAIL: partner sees price on a grey ticket'; end if;
+  if x -> 'meetings' <> '[]'::jsonb or x -> 'planned' <> '[]'::jsonb then raise exception 'FAIL: partner sees meetings or planned'; end if;
+  if exists (select 1 from public.owner_meetings) or exists (select 1 from public.feed_branch_imports) then raise exception 'FAIL: partner reads F55 tables'; end if;
+  perform pg_temp.rls_expect(format($q$select public.booking_proposal_retainer(%L, 'weekly', 1, null, null, null, null, null)$q$,
+    (select id from public.booking_proposals where client = 'Rlssixtyseven Won')), 'OWNER_ONLY');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.schedule_extras(public.central_today(), public.central_today() + 60) is not null then raise exception 'FAIL: crew gets schedule extras'; end if;
+  if exists (select 1 from public.owner_meetings) or exists (select 1 from public.feed_branch_imports)
+     or exists (select 1 from public.booking_proposals) then raise exception 'FAIL: crew reads F55 rows'; end if;
+  perform pg_temp.rls_expect($q$select public.booking_proposal_meeting('00000000-0000-0000-0000-000000000000', current_date + 1, '10:00', 30, null, null)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.owner_meeting_cancel('00000000-0000-0000-0000-0000006700e1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.remote_press('drop', 'runner', '{"text": "x"}'::jsonb)$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+
+-- 68. Never miss a shoot (0068, F57). Reminders fire once, respect their hours and skip when there's
+-- nothing; the calendar export is owner-only with no money; the .ics feed token works and rotates;
+-- auto-book defaults to off; scanner sources and kind_of land grey; agent re-sends update one grey ticket.
+-- Test shoots sit 300+ days out so live rows never get in the way.
+reset role;
+update public.autopilot_switches set enabled = true where key in ('night_before', 'unassigned_alarm', 'grey_nudge', 'call_time');
+insert into public.shoots (id, client_id, title, kind, day, start_time, call_time, end_time, place, status) values
+  ('00000000-0000-0000-0000-0000006805a1', '00000000-0000-0000-0000-00000000c11e', 'Rls68 night', 'Video', public.central_today() + 301, '2 PM', null, null, null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000006805a2', '00000000-0000-0000-0000-00000000c11e', 'Rls68 open', 'Photo', public.central_today() + 310, '3 PM', null, null, '9 Elm St', 'scheduled'),
+  ('00000000-0000-0000-0000-0000006805a3', '00000000-0000-0000-0000-00000000c11e', 'Rls68 call', 'Video', public.central_today() + 320, '2 PM', '1 PM', null, '1 Main St, Plano TX', 'scheduled'),
+  ('00000000-0000-0000-0000-0000006805a4', '00000000-0000-0000-0000-00000000c11e', 'Rls68 cal', 'Video', public.central_today() + 10, '2 PM', null, '4 PM', '5 Oak Ave', 'scheduled'),
+  ('00000000-0000-0000-0000-0000006805a5', '00000000-0000-0000-0000-00000000c11e', 'Rls68 gone', 'Photo', public.central_today() + 11, '10 AM', null, null, null, 'cancelled')
+on conflict (id) do nothing;
+insert into public.tickets (id, shoot_id, client_id, part, title, day, status, person_id) values
+  ('00000000-0000-0000-0000-0000006808f1', '00000000-0000-0000-0000-0000006805a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls68 night', public.central_today() + 301, 'open', null),
+  ('00000000-0000-0000-0000-0000006808f2', '00000000-0000-0000-0000-0000006805a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls68 open', public.central_today() + 310, 'open', null),
+  ('00000000-0000-0000-0000-0000006808f3', '00000000-0000-0000-0000-0000006805a3', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls68 call', public.central_today() + 320, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000006808f4', '00000000-0000-0000-0000-0000006805a4', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls68 cal', public.central_today() + 10, 'grabbed', '00000000-0000-0000-0000-0000000000c1')
+on conflict (id) do nothing;
+insert into public.owner_meetings (id, title, meet_with, day, start_time, minutes) values
+  ('00000000-0000-0000-0000-0000006800e1', 'Meeting: Rls68 Bob', 'Rls68 Bob', public.central_today() + 301, '18:00', 30),
+  ('00000000-0000-0000-0000-0000006800e2', 'Meeting: Rls68 Cal', 'Rls68 Cal', public.central_today() + 12, '09:30', 45)
+on conflict (id) do nothing;
+do $$
+declare
+  d date := public.central_today() + 300;          -- the night before shoot 5a1
+  s2 timestamptz := (public.central_today() + 310 + time '15:00') at time zone 'America/Chicago';
+  d3 date := public.central_today() + 320;
+  g date := public.central_today() + 305;
+  n jsonb;
+  ev jsonb;
+  e jsonb;
+begin
+  -- Server only, and the cron job.
+  if has_function_privilege('authenticated', 'public.shoot_reminders(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.remind_night_before(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.remind_unassigned(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.remind_grey(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.remind_call_time(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.rm_send(text, text, text, text)', 'execute')
+     or has_function_privilege('authenticated', 'public.cal_events(int)', 'execute')
+     or has_function_privilege('authenticated', 'public.calendar_feed_events(text)', 'execute')
+     or has_function_privilege('anon', 'public.calendar_export(int)', 'execute')
+     or has_function_privilege('anon', 'public.calendar_feed_get()', 'execute') then
+    raise exception 'FAIL: the app (or anon) can run a server-only F57 function'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-shoot-reminders' and command like '%shoot_reminders%') then
+    raise exception 'FAIL: F57 cron job missing'; end if;
+  -- Auto-book: off by default, turned off once (marked).
+  if (select column_default from information_schema.columns where table_schema = 'public' and table_name = 'settings' and column_name = 'auto_book') <> 'false'
+     or not exists (select 1 from public.autopilot_marks where key = 'f57:auto_book_off') then raise exception 'FAIL: auto_book not off by default'; end if;
+
+  -- Night before: off → nothing; wrong hour → nothing; 8 PM → once; nothing tomorrow → skipped.
+  update public.autopilot_switches set enabled = false where key = 'night_before';
+  if public.remind_night_before((d + time '20:05') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: night-before ran while off'; end if;
+  update public.autopilot_switches set enabled = true where key = 'night_before';
+  if public.remind_night_before((d + time '19:05') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: night-before before 8 PM'; end if;
+  if public.remind_night_before((d + time '20:05') at time zone 'America/Chicago') <> 1 then raise exception 'FAIL: night-before not sent'; end if;
+  if public.remind_night_before((d + time '20:35') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: night-before sent twice'; end if;
+  select to_jsonb(x) into n from public.notifications x
+   where x.person_id = '00000000-0000-0000-0000-0000000000a1' and x.ref = 'nightbefore:' || (d + 1) order by created_at desc limit 1;
+  if n is null or n ->> 'title' <> 'Tomorrow: 1 shoot, 1 meeting' or n ->> 'link' <> '?tab=schedule'
+     or n ->> 'body' not like '2 PM RLS Test Client – missing no crew, no address, no brief. 6 PM Meeting with Rls68 Bob.%' then
+    raise exception 'FAIL: night-before Inbox item %', n; end if;
+  if public.remind_night_before((public.central_today() + 333 + time '20:05') at time zone 'America/Chicago') <> 0
+     or exists (select 1 from public.autopilot_marks where key = 'nb:' || (public.central_today() + 334)) then raise exception 'FAIL: night-before sent for an empty day'; end if;
+
+  -- Unassigned: 30 h before → once that day; again within 24 h; never at night.
+  if public.remind_unassigned(s2 - interval '30 hours') <> 1 then raise exception 'FAIL: no-crew alarm not sent'; end if;
+  if public.remind_unassigned(s2 - interval '29 hours') <> 0 then raise exception 'FAIL: no-crew alarm twice in a day'; end if;
+  if public.remind_unassigned(s2 - interval '20 hours') <> 1 then raise exception 'FAIL: no-crew alarm not sent again at 24 h'; end if;
+  if public.remind_unassigned(s2 - interval '19 hours') <> 0 then raise exception 'FAIL: 24 h alarm twice'; end if;
+  if public.remind_unassigned(s2 - interval '12 hours') <> 0 then raise exception 'FAIL: no-crew alarm at 3 AM'; end if;
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1'
+                   and ref = 'unassigned:00000000-0000-0000-0000-0000006805a2' and link = '?tab=schedule&section=nc-00000000-0000-0000-0000-0000006805a2') then
+    raise exception 'FAIL: no-crew alarm does not open the Needs crew row'; end if;
+
+  -- Grey nudge: 10 AM and 6 PM only, once each; nothing older than 12 h → nothing.
+  insert into public.booking_proposals (source, source_id, client, day, status, created_at)
+  values ('Messages', 'rls68-old', 'Rlssixtyeight Old', public.central_today() + 40, 'open', now() - interval '13 hours') on conflict do nothing;
+  if public.remind_grey((g + time '11:03') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: grey nudge at 11 AM'; end if;
+  if public.remind_grey((g + time '10:03') at time zone 'America/Chicago') <> 1 then raise exception 'FAIL: grey nudge not sent'; end if;
+  if public.remind_grey((g + time '10:33') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: grey nudge twice'; end if;
+  if public.remind_grey((g + time '18:03') at time zone 'America/Chicago') <> 1 then raise exception 'FAIL: 6 PM grey nudge'; end if;
+  if public.remind_grey(timestamptz '2020-01-01 10:03 America/Chicago') <> 0 then raise exception 'FAIL: grey nudge with nothing waiting'; end if;
+  if not exists (select 1 from public.notifications where person_id = '00000000-0000-0000-0000-0000000000a1'
+                   and ref = 'greynudge:' || g || ':am' and link = '?tab=schedule&section=grey' and body like 'Oldest: %') then
+    raise exception 'FAIL: grey nudge text or link'; end if;
+
+  -- Day-of: 2 h before the call time, once, with a maps link.
+  if public.remind_call_time((d3 + time '10:30') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: call time reminder too early'; end if;
+  if public.remind_call_time((d3 + time '11:30') at time zone 'America/Chicago') <> 1 then raise exception 'FAIL: call time reminder not sent'; end if;
+  if public.remind_call_time((d3 + time '11:45') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: call time reminder twice'; end if;
+  select to_jsonb(x) into n from public.notifications x where x.person_id = '00000000-0000-0000-0000-0000000000a1'
+     and x.ref = 'calltime:00000000-0000-0000-0000-0000006805a3' order by created_at desc limit 1;
+  if n ->> 'title' <> 'Call time 1 PM: RLS Test Client' or n ->> 'link' <> '?tab=schedule&shoot=00000000-0000-0000-0000-0000006805a3'
+     or n ->> 'body' not like '%query=1%20Main%20St%2C%20Plano%20TX%' or n ->> 'body' not like '%Crew: Test%' then
+    raise exception 'FAIL: call time reminder text %', n; end if;
+  if jsonb_typeof(public.shoot_reminders()) <> 'object' then raise exception 'FAIL: shoot_reminders'; end if;
+
+  -- Calendar export (server): confirmed + cancelled shoots and meetings, keyed n9:<id>, no money.
+  ev := public.cal_events(60);
+  select x into e from jsonb_array_elements(ev) x where x ->> 'key' = 'n9:00000000-0000-0000-0000-0000006805a4';
+  if e is null or e ->> 'title' <> 'RLS Test Client · Video' or (e ->> 'cancelled')::boolean or e ->> 'location' <> '5 Oak Ave'
+     or e ->> 'start' !~ ('^' || (public.central_today() + 10) || 'T14:00:00-0[56]:00$') or e ->> 'end' !~ 'T16:00:00-0[56]:00$'
+     or e ->> 'description' not like '%Crew: Test%' or e ->> 'description' not like '%section=brief&shoot=00000000-0000-0000-0000-0000006805a4%' then
+    raise exception 'FAIL: calendar shoot event %', e; end if;
+  if not exists (select 1 from jsonb_array_elements(ev) x where x ->> 'key' = 'n9:00000000-0000-0000-0000-0000006805a5' and (x ->> 'cancelled')::boolean)
+     or not exists (select 1 from jsonb_array_elements(ev) x where x ->> 'key' = 'n9:00000000-0000-0000-0000-0000006800e2' and x ->> 'kind' = 'meeting'
+                      and x ->> 'title' = 'Rls68 Cal · Meeting' and x ->> 'end' like '%T10:15:00%') then raise exception 'FAIL: calendar cancelled or meeting'; end if;
+  if exists (select 1 from jsonb_array_elements(ev) x where x ->> 'key' = 'n9:00000000-0000-0000-0000-0000006805a3') then raise exception 'FAIL: calendar past 60 days'; end if;
+  if ev::text ~* '"(price|deposit|amount|rate|pay[a-z_]*|job_value|collected)"' or ev::text like '%$%' then raise exception 'FAIL: money in the calendar export'; end if;
+end $$;
+
+-- Owner: export, feed token (same twice, rotate changes it).
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+create temp table if not exists rls68_tok (k text primary key, tok text);
+grant all on rls68_tok to authenticated, service_role;
+do $$
+declare a text; b text; c text;
+begin
+  if jsonb_typeof(public.calendar_export(30)) <> 'array' then raise exception 'FAIL: owner calendar export'; end if;
+  a := public.calendar_feed_get(); b := public.calendar_feed_get();
+  if a !~ '^[0-9a-f]{48}$' or a <> b then raise exception 'FAIL: feed token %/%', a, b; end if;
+  c := public.calendar_feed_rotate();
+  if c = a or c !~ '^[0-9a-f]{48}$' or (select token from public.owner_calendar_feed) <> c then raise exception 'FAIL: feed token rotate'; end if;
+  insert into rls68_tok values ('old', a), ('new', c);
+end $$;
+reset role;
+do $$
+begin
+  if public.calendar_feed_events((select tok from rls68_tok where k = 'old')) is not null then raise exception 'FAIL: old feed token still works'; end if;
+  if jsonb_typeof(public.calendar_feed_events((select tok from rls68_tok where k = 'new'))) <> 'array' then raise exception 'FAIL: feed token refused'; end if;
+  if public.calendar_feed_events('nope') is not null or public.calendar_feed_events(null) is not null
+     or public.calendar_feed_events(upper(repeat('0', 48))) is not null then raise exception 'FAIL: bad feed token accepted'; end if;
+end $$;
+-- Partner and crew: no export, no token, no rows.
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.calendar_export(60)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.calendar_feed_get()$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.calendar_feed_rotate()$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.owner_calendar_feed) then raise exception 'FAIL: partner reads the feed token'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  perform pg_temp.rls_expect($q$select public.calendar_export(60)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.calendar_feed_get()$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.owner_calendar_feed) or exists (select 1 from public.autopilot_switches) then raise exception 'FAIL: crew reads F57 rows'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+
+-- Scanner sources and kind_of: grey, never auto-booked (even with auto-book on); a re-send moves the
+-- same ticket. Agent bookings: agent + data.id is one ticket; same client + date from another agent too.
+update public.settings set auto_book = true where id = 1;
+do $$
+declare
+  d date := public.central_today() + 50;
+  r jsonb;
+  pid uuid;
+begin
+  perform public.booking_proposals_import(jsonb_build_array(
+    jsonb_build_object('source', 'Gmail', 'id', 'rls68-gm', 'who', 'Rlssixtyeight Mail', 'date', d::text, 'time', '3 PM', 'said', 'CONFIRMED: see you then', 'kind_of', 'meeting'),
+    jsonb_build_object('source', 'Thumbtack', 'id', 'rls68-tt', 'who', 'Rlssixtyeight Tack', 'date', (d + 1)::text, 'time', '5 PM', 'confidence', 'CONFIRMED', 'type', 'Headshots'),
+    jsonb_build_object('source', 'Instagram', 'id', 'rls68-ig', 'who', 'Rlssixtyeight Gram', 'date', (d + 2)::text, 'kind_of', 'edit'),
+    jsonb_build_object('source', 'Slack', 'id', 'rls68-sl', 'who', 'Rlssixtyeight Slack', 'date', (d + 3)::text),
+    jsonb_build_object('source', 'WhatsApp', 'id', 'rls68-wa', 'who', 'Rlssixtyeight Whats', 'date', (d + 4)::text, 'kind_of', 'retainer'),
+    jsonb_build_object('source', 'Lead', 'id', 'rls68-no', 'who', 'Rlssixtyeight Nope', 'date', (d + 5)::text)));
+  if (select count(*) from public.booking_proposals where client like 'Rlssixtyeight %' and status = 'open'
+        and source in ('Gmail', 'Thumbtack', 'Instagram', 'Slack', 'WhatsApp')) <> 5
+     or exists (select 1 from public.booking_proposals where client = 'Rlssixtyeight Nope') then raise exception 'FAIL: scanner sources'; end if;
+  if (select kind_of from public.booking_proposals where source = 'Gmail' and source_id = 'rls68-gm') <> 'meeting'
+     or (select kind_of || '|' || kind from public.booking_proposals where source = 'Thumbtack' and source_id = 'rls68-tt') <> 'shoot|Headshots'
+     or (select kind_of from public.booking_proposals where source = 'Instagram' and source_id = 'rls68-ig') <> 'edit'
+     or (select kind_of from public.booking_proposals where source = 'WhatsApp' and source_id = 'rls68-wa') <> 'retainer' then raise exception 'FAIL: scanner kind_of'; end if;
+  -- Re-send: same id, new time and place → the same ticket.
+  perform public.booking_proposals_import(jsonb_build_array(
+    jsonb_build_object('source', 'Thumbtack', 'id', 'rls68-tt', 'who', 'Rlssixtyeight Tack', 'date', (d + 1)::text, 'time', '6 PM', 'place', 'Frisco', 'confidence', 'CONFIRMED')));
+  if (select count(*) from public.booking_proposals where client = 'Rlssixtyeight Tack') <> 1
+     or (select start_time || '|' || place || '|' || status from public.booking_proposals where client = 'Rlssixtyeight Tack') <> '6 PM|Frisco|open' then
+    raise exception 'FAIL: scanner re-send'; end if;
+  -- Agents: data.id keys it; title, time and date can change.
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Closer', 'kind', 'booking', 'title', 'Rlssixtyeight Agent booked',
+    'data', jsonb_build_object('id', 'rls68-a1', 'client', 'Rlssixtyeight Agent', 'date', (d + 10)::text, 'time', '1 PM'))));
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Closer', 'kind', 'booking', 'title', 'Rlssixtyeight Agent moved to 4',
+    'data', jsonb_build_object('id', 'rls68-a1', 'client', 'Rlssixtyeight Agent', 'date', (d + 11)::text, 'time', '4 PM', 'type', 'meeting'))));
+  if (select count(*) from public.booking_proposals where client = 'Rlssixtyeight Agent') <> 1
+     or (select day || '|' || start_time || '|' || kind_of from public.booking_proposals where client = 'Rlssixtyeight Agent') <> (d + 11) || '|4 PM|meeting'
+     or (select count(*) from public.agent_reports r join public.sales_agents a on a.id = r.agent_id where a.name = 'Closer' and r.ref = 'bk:rls68-a1') <> 1 then
+    raise exception 'FAIL: agent re-send made a second ticket'; end if;
+  -- Another agent, no data.id, same client and date → still one ticket.
+  perform public.agent_feed_import(jsonb_build_array(jsonb_build_object('v', 1, 'agent', 'Email Manager', 'kind', 'booking', 'title', 'Rlssixtyeight Agent by email',
+    'data', jsonb_build_object('client', 'Rlssixtyeight Agent', 'date', (d + 11)::text, 'confidence', 'CONFIRMED'))));
+  if (select count(*) from public.booking_proposals where client = 'Rlssixtyeight Agent') <> 1
+     or (select confidence from public.booking_proposals where client = 'Rlssixtyeight Agent') <> 'CONFIRMED' then raise exception 'FAIL: client + date dedupe'; end if;
+  perform public.auto_book_run();
+  if exists (select 1 from public.booking_proposals where client like 'Rlssixtyeight %' and source in ('Gmail', 'Thumbtack', 'Instagram', 'Slack', 'WhatsApp') and status <> 'open') then
+    raise exception 'FAIL: a scanner row was auto-booked'; end if;
+end $$;
+update public.settings set auto_book = false where id = 1;
+
+
+-- 69. Stats (0069, F58). stats_board(p): crew get null; the partner gets counts but no money unless
+-- partner_money; the owner gets every key. Numbers checked on fixed fixtures in March 2001 (a custom
+-- range nothing real falls in), incl. Central-time edges: a lead at 23:30 on Mar 31 counts in March,
+-- one at 00:30 on Apr 1 does not. Period math: week / month / quarter windows for a known day.
+reset role;
+insert into public.leads_mirror (notion_id, business, status, warm, job_value, source, deal_stage, deal_type, collected, paid_on,
+                                 lead_cost, notion_created_at, notes, edited_at) values
+  ('rls69-alpha', 'Rls69 Alpha', 'Won', false, 2000, 'Thumbtack', 'Booked', 'Video', 2000, '2001-03-10', 50,
+   '2001-03-02 10:00 America/Chicago', null, '2001-03-10 10:00 America/Chicago'),
+  ('rls69-beta', 'Rls69 Beta', 'Lost', false, 1000, 'LinkedIn', 'Lost', 'Photo', null, null, null,
+   '2001-03-04 10:00 America/Chicago', '[REPLIED] then [LOST] went with a cheaper studio', '2001-03-20 10:00 America/Chicago'),
+  ('rls69-alpha-old', 'Rls69 Alpha', 'Won', false, 500, 'Referral', 'Closed-out', 'Photo', 500, '2001-01-20', null,
+   '2001-01-02 10:00 America/Chicago', null, '2001-01-20 10:00 America/Chicago'),
+  ('rls69-edge-in', 'Rls69 Edge In', 'Contacted', false, null, 'Cold email', null, null, null, null, null,
+   '2001-03-31 23:30 America/Chicago', null, '2001-03-31 23:30 America/Chicago'),
+  ('rls69-edge-out', 'Rls69 Edge Out', 'Contacted', false, null, 'Cold email', null, null, null, null, null,
+   '2001-04-01 00:30 America/Chicago', null, '2001-04-01 00:30 America/Chicago')
+on conflict (notion_id) do nothing;
+insert into public.deal_stage_log (lead_id, stage, at) values
+  ('rls69-alpha', 'Quoted', '2001-03-03 12:00 America/Chicago'), ('rls69-alpha', 'Booked', '2001-03-05 12:00 America/Chicago'),
+  ('rls69-beta', 'Quoted', '2001-03-06 12:00 America/Chicago'), ('rls69-beta', 'Lost', '2001-03-20 12:00 America/Chicago'),
+  ('rls69-alpha-old', 'Booked', '2001-01-15 12:00 America/Chicago');
+insert into public.shoots (id, title, kind, day, status) values
+  ('00000000-0000-0000-0000-0000006900a1', 'Rls69 Alpha shoot', 'Video', '2001-03-12', 'done') on conflict (id) do nothing;
+insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000006900a1', 'rls69-alpha') on conflict do nothing;
+insert into public.tickets (id, group_id, shoot_id, part, title, day, due, status, person_id, delivered_at) values
+  ('00000000-0000-0000-0000-0000006900f1', '00000000-0000-0000-0000-0000006900aa', '00000000-0000-0000-0000-0000006900a1', 'shoot', 'Rls69 shoot', '2001-03-12', null, 'done', '00000000-0000-0000-0000-0000000000c1', null),
+  ('00000000-0000-0000-0000-0000006900f2', '00000000-0000-0000-0000-0000006900aa', null, 'edit', 'Rls69 edit', null, '2001-03-15', 'done', '00000000-0000-0000-0000-0000000000c1', '2001-03-14 15:00 America/Chicago')
+on conflict (id) do nothing;
+insert into public.hours (id, person_id, shoot_id, date, hours) values
+  ('00000000-0000-0000-0000-0000006900e1', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000006900a1', '2001-03-12', 4)
+on conflict (id) do nothing;
+insert into public.hours (id, person_id, ticket_id, date, hours) values
+  ('00000000-0000-0000-0000-0000006900e2', '00000000-0000-0000-0000-0000000000c1', '00000000-0000-0000-0000-0000006900f2', '2001-03-13', 2)
+on conflict (id) do nothing;
+insert into public.hours_pay (hours_id, status, rate_at_time) values
+  ('00000000-0000-0000-0000-0000006900e1', 'paid', 30), ('00000000-0000-0000-0000-0000006900e2', 'approved', 30)
+on conflict (hours_id) do update set status = excluded.status, rate_at_time = excluded.rate_at_time;
+do $$
+begin
+  if has_function_privilege('authenticated', 'public.st_deals()', 'execute') or has_function_privilege('authenticated', 'public.st_hours()', 'execute')
+     or has_function_privilege('anon', 'public.stats_board(jsonb)', 'execute') or has_function_privilege('anon', 'public.stats_goal_set(numeric)', 'execute') then
+    raise exception 'FAIL: the app (or anon) can run a server-only stats function'; end if;
+  -- Period math (Central dates): Sun 2026-12-13.
+  if (select row(d0, d1)::text from public.st_period('{"period":"week"}', '2026-12-13')) <> '(2026-12-07,2026-12-13)'
+     or (select row(d0, d1)::text from public.st_period('{"period":"month"}', '2026-12-13')) <> '(2026-12-01,2026-12-31)'
+     or (select row(d0, d1)::text from public.st_period('{"period":"quarter"}', '2026-12-13')) <> '(2026-10-01,2026-12-31)'
+     or (select row(d0, d1)::text from public.st_period('{"period":"year"}', '2026-12-13')) <> '(2026-01-01,2026-12-31)' then
+    raise exception 'FAIL: stats period math'; end if;
+  if (select row(w0, w1)::text from public.st_windows('week', '2026-12-07', '2026-12-13') where i = 0) <> '(2026-10-19,2026-10-25)'
+     or (select row(w0, w1)::text from public.st_windows('month', '2026-12-01', '2026-12-31') where i = 6) <> '(2026-11-01,2026-11-30)'
+     or (select row(w0, w1)::text from public.st_windows('custom', '2001-03-01', '2001-03-31') where i = 6) <> '(2001-01-29,2001-02-28)' then
+    raise exception 'FAIL: stats windows'; end if;
+  perform pg_temp.rls_expect($q$select public.st_period('{"period":"custom","from":"2001-03-05","to":"2001-03-01"}', current_date)$q$, 'BAD_PERIOD');
+  perform pg_temp.rls_expect($q$select public.st_period('{"period":"decade"}', current_date)$q$, 'BAD_PERIOD');
+  if public.st_source('thumbtack lead') <> 'Thumbtack' or public.st_source('IG DM') <> 'Instagram' or public.st_service('Photo + video') <> 'Photo + video'
+     or public.st_lost_reason('x [LOST] went cheaper.') <> 'went cheaper' then raise exception 'FAIL: stats helpers'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  r jsonb := public.stats_board('{"period":"custom","from":"2001-03-01","to":"2001-03-31"}');
+  c jsonb := r -> 'w' -> 7;
+begin
+  if r is null or not (r ? 'w' and r ? 'lists' and r ? 'now') or jsonb_array_length(r -> 'w') <> 8 or not (r ->> 'money')::boolean
+     or r ->> 'from' <> '2001-03-01' or (r -> 'w' -> 6 ->> 'to') <> '2001-02-28' then raise exception 'FAIL: owner stats shape %', r - 'lists' - 'now'; end if;
+  if not (c ? 'booked' and c ? 'profit' and c ? 'mrr' and r -> 'lists' ? 'top_clients' and r -> 'now' ? 'outstanding' and r -> 'now' ? 'projected') then
+    raise exception 'FAIL: owner missing money keys'; end if;
+  if (c ->> 'booked')::numeric <> 2000 or (c ->> 'won')::int <> 1 or (c ->> 'lost')::int <> 1 or (c ->> 'win_rate')::int <> 50
+     or (c ->> 'lost_value')::numeric <> 1000 or (c ->> 'quoted')::int <> 2 or (c ->> 'avg_quote')::numeric <> 1500 or (c ->> 'close_days')::numeric <> 2.0
+     or (c ->> 'collected')::numeric <> 2000 or (c ->> 'lead_cost')::numeric <> 50 or (c ->> 'avg_job')::numeric <> 2000 then
+    raise exception 'FAIL: stats deal numbers %', c; end if;
+  if (c ->> 'researched')::int <> 3 or (c ->> 'contacted')::int <> 3 or (c ->> 'replied')::int <> 2 or (c ->> 'q_cohort')::int <> 2
+     or (c ->> 'won_cohort')::int <> 1 or (c ->> 'repeat_pct')::int <> 100 then raise exception 'FAIL: stats funnel / Central edges %', c; end if;
+  if (c ->> 'hours')::numeric <> 6 or (c ->> 'crew_cost')::numeric <> 180 or (c ->> 'crew_paid')::numeric <> 120 or (c ->> 'crew_owed')::numeric <> 60
+     or (c ->> 'profit')::numeric <> 1770 or (c ->> 'margin')::int <> 89 or (c ->> 'rate')::int <> 333 or (c ->> 'shoots')::int <> 1
+     or (c ->> 'job_cost')::numeric <> 180 then raise exception 'FAIL: stats crew / profit numbers %', c; end if;
+  if (c ->> 'delivered')::int <> 1 or (c ->> 'on_time')::int <> 100 or (c ->> 's2d')::numeric <> 2.0 then raise exception 'FAIL: stats delivery %', c; end if;
+  if (r -> 'w' -> 6 ->> 'booked')::numeric <> 0 or (r -> 'w' -> 5 ->> 'booked')::numeric <> 500 then raise exception 'FAIL: stats earlier windows %', r -> 'w'; end if;
+  if not exists (select 1 from jsonb_array_elements(r -> 'lists' -> 'by_source') e where e ->> 'name' = 'Repeat' and (e ->> 'value')::numeric = 2000)
+     or not exists (select 1 from jsonb_array_elements(r -> 'lists' -> 'rate_service') e where e ->> 'name' = 'Video' and (e ->> 'rate')::int = 333)
+     or not exists (select 1 from jsonb_array_elements(r -> 'lists' -> 'lost_reasons') e where e ->> 'reason' = 'went with a cheaper studio')
+     or (r -> 'lists' -> 'top_clients' -> 0 ->> 'name') <> 'Rls69 Alpha' then raise exception 'FAIL: stats lists %', r -> 'lists'; end if;
+  perform pg_temp.rls_expect($q$select public.stats_goal_set(5)$q$, 'BAD_GOAL');
+  if public.stats_goal_set(15000) <> 15000 then raise exception 'FAIL: goal answer'; end if;
+  if public.remote_goal() <> 15000 or (select revenue_goal from public.owner_money_settings where id = 1) <> 15000 then raise exception 'FAIL: goal not saved'; end if;
+end $$;
+
+-- Partner without money: counts, no money keys. With partner_money: money too.
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare r jsonb := public.stats_board('{"period":"custom","from":"2001-03-01","to":"2001-03-31"}');
+begin
+  if r is null or (r ->> 'money')::boolean or (r -> 'w' -> 7 ->> 'won')::int <> 1 then raise exception 'FAIL: partner stats counts'; end if;
+  if exists (select 1 from jsonb_array_elements(r -> 'w') e where e ?| array['booked', 'collected', 'profit', 'crew_cost', 'mrr', 'avg_quote', 'won_value', 'rate'])
+     or r -> 'lists' ?| array['top_clients', 'by_source', 'by_service', 'rate_service'] or r -> 'now' ?| array['outstanding', 'projected', 'goal']
+     or r -> 'now' -> 'open_quotes' ? 'value' or r -> 'goal_month' <> 'null'::jsonb then raise exception 'FAIL: partner sees stats money'; end if;
+  perform pg_temp.rls_expect($q$select public.stats_goal_set(20000)$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.owner_money_settings) then raise exception 'FAIL: partner reads owner_money_settings'; end if;
+  perform pg_temp.rls_expect($q$update public.owner_money_settings set revenue_goal = 100$q$, 'permission denied');
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'settings' and column_name = 'revenue_goal') then
+    raise exception 'FAIL: the goal is still on settings (partner can read settings)'; end if;
+end $$;
+reset role;
+update public.settings set partner_money = true where id = 1;
+set local role authenticated;
+do $$
+begin
+  if not (public.stats_board('{"period":"custom","from":"2001-03-01","to":"2001-03-31"}') -> 'w' -> 7 ? 'booked') then
+    raise exception 'FAIL: partner with partner_money gets no stats money'; end if;
+  if exists (select 1 from public.owner_money_settings) then raise exception 'FAIL: partner (partner_money on) reads owner_money_settings'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$
+begin
+  if public.stats_board('{"period":"month"}') is not null then raise exception 'FAIL: crew gets stats'; end if;
+  if exists (select 1 from public.owner_money_settings) then raise exception 'FAIL: crew reads owner_money_settings'; end if;
+  perform pg_temp.rls_expect($q$update public.owner_money_settings set revenue_goal = 100$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.stats_goal_set(20000)$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+update public.settings set partner_money = false where id = 1;
+do $$ begin
+  if (select revenue_goal from public.owner_money_settings where id = 1) <> 15000 then raise exception 'FAIL: partner or crew changed the goal'; end if;
 end $$;
 
 reset role;

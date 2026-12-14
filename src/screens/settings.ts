@@ -1,6 +1,6 @@
 // Settings (owner): which tabs exist and who sees them (the modules table, 0010), and
 // whether Huzaifa can see pay (settings.partner_money), the default rate for new crew
-// (pay_settings, 0016) and the Slack invite link (0013).
+// (pay_settings, 0016), the Slack invite link (0013) and Zuhayr's calendar feed link (0068).
 //
 // The tab switches are UI only. What anyone can READ is decided by row-level security in
 // the database: turning a money tab on for crew shows them an empty page, not money.
@@ -13,6 +13,7 @@ import { moduleRows, saveModule, setPartnerMoney, setSlackInvite, type ModuleRow
 import { MODULES } from '../modules';
 import type { Ctx } from '../modules/types';
 import { teamAppearanceSection } from './appearance';
+import { calendarFeedSection } from './calfeed';
 
 const ROLES: [Role, string][] = [['owner', 'Zuhayr'], ['partner', 'Partner'], ['crew', 'Crew']];
 const SLOT_NAMES: Record<string, string> = { owner: 'Zuhayr', partner: 'Partner', crew: 'Crew', editor: 'Editors' };
@@ -82,6 +83,7 @@ export async function settingsScreen(ctx: Ctx): Promise<HTMLElement> {
       h('label', { class: 'cbx' }, money, 'Let Huzaifa see pay (read only)'),
       h('p', { class: 'muted mt10' }, 'Default rate for new crew. When you approve a crew name claim and they have no rate, they get this one from that day. Leave empty to set rates by hand on Pay.'),
       h('div', { class: 'actions' }, rate, saveRate)),
+    calendarFeedSection(),
     look,
     h('div', { class: 'section' }, h('h3', {}, 'Tabs'),
       h('p', { class: 'muted' }, 'Turn tabs on or off and pick who sees each one. Lower numbers come first. On phones the first four for each role sit in the bottom bar and the rest go under More. This only changes the tabs: who can read pay and private info is set in the database and stays the same.'),

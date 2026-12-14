@@ -44,3 +44,19 @@ Deno.test('messages file: Messages rows only, capped', () => {
   assertEquals(rows.length, 1);
   assertEquals(rows[0].said.length, 300);
 });
+
+Deno.test('messages file: F57 scanner sources and kind_of', () => {
+  const rows = messageRows([
+    { source: 'Gmail', who: 'Mail Person', date: '2027-01-20', kind_of: 'Meeting' },
+    { source: 'Thumbtack', who: 'Tack Person', date: '2027-01-21', kind_of: 'party' },
+    { who: 'No source', date: '2027-01-22' },
+    { source: 'Instagram', who: 'Gram', date: '2027-01-23', kind_of: 'edit' },
+    { source: 'Slack', who: 'Slacker', date: '2027-01-24' },
+    { source: 'WhatsApp', who: 'Whats', date: '2027-01-25', kind_of: 'retainer' },
+    { source: 'Deal Desk', who: 'Not scanner', date: '2027-01-25' },
+  ]);
+  assertEquals(rows.map((r: { source: string }) => r.source), ['Gmail', 'Thumbtack', 'Messages', 'Instagram', 'Slack', 'WhatsApp']);
+  assertEquals(rows[0].kind_of, 'meeting');
+  assertEquals('kind_of' in rows[1], false);
+  assertEquals(rows[5].kind_of, 'retainer');
+});

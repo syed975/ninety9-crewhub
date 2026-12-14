@@ -5,7 +5,7 @@
 //   Status strip  Leads freshness (Sync now) · Stuck in pipeline · Needs you · last Health check
 //   Sync everything  Notion, leads, brain + agent feed and Autopilot in one tap (remote_run_all)
 //   Data / Crew / Sales  one 44px row per button: status dot, name, last run, result (2 lines, tap for all)
-//   Autopilot     every job's switch, grouped Money / Leads / Crew / Reports, Run Autopilot now
+//   Autopilot     every job's switch, grouped Money / Leads / Crew / Reminders / Reports, Run Autopilot now
 //   Agents        picker with each agent's last report, Run agent, Tell everyone, Agents → Feed
 //   Run log       folded, newest 25
 // Groups fold; open/closed is saved on this phone. A group with a failed or running job opens
@@ -20,7 +20,7 @@ import { h } from '../lib/dom';
 import { remotePreview, remoteRun, remoteRunAll, type RemoteAction, type RemoteRun } from '../lib/remote';
 import { leadsTone, remoteAgent, remotePanel, setAutoBook, healthText, type Panel } from '../lib/feed';
 import { JOBS, setJob, type JobKey } from '../lib/autopilot';
-import { setStageTags } from '../lib/stagetags';
+import { setStageTags, setSwitch } from '../lib/stagetags';
 import { askAgentFeed } from '../lib/agentslink';
 import { pipelineStuck } from '../lib/pipeline';
 import { ask } from '../lib/ask';
@@ -60,9 +60,21 @@ const AP: { label: string; keys: string[] }[] = [
   { label: 'Money', keys: ['deal_clock', 'paid_to_notion', 'pay_status'] },
   { label: 'Leads', keys: ['intake_match', 'stalled_writes', 'followup_list', 'stage_from_tags', 'auto_book'] },
   { label: 'Crew', keys: ['ticket_escalation', 'recurring_shoots'] },
+  // F57 (0068): reminders to Zuhayr's phone, autopilot_switches rows.
+  { label: 'Reminders', keys: ['night_before', 'unassigned_alarm', 'grey_nudge', 'call_time'] },
   { label: 'Reports', keys: ['owner_brief', 'ops_digest', 'team_last_log'] },
 ];
-const SWITCH_NAMES: Record<string, string> = { stage_from_tags: 'Stage from tags', auto_book: 'Auto-book confirmed bookings' };
+const SWITCH_NAMES: Record<string, string> = {
+  stage_from_tags: 'Stage from tags', auto_book: 'Auto-book confirmed texts',
+  night_before: 'Night-before list', unassigned_alarm: 'No crew alarm', grey_nudge: 'Grey ticket nudge', call_time: 'Call time reminder',
+};
+// What each reminder does, shown until it has run once.
+const SWITCH_WHAT: Record<string, string> = {
+  night_before: "8 PM: tomorrow's shoots and meetings, and what's missing",
+  unassigned_alarm: 'Shoot within 48 h with an open spot. Once a day, again at 24 h',
+  grey_nudge: 'Bookings waiting over 12 h. 10 AM and 6 PM',
+  call_time: '2 h before call time: client, address, crew',
+};
 // Sync everything: the four jobs remote_run_all() starts, with the words for the combined line.
 const ALL: [RemoteAction, string][] = [['sync', 'Notion'], ['leads', 'Leads'], ['brain', 'Brain'], ['autopilot', 'Autopilot']];
 
@@ -180,17 +192,18 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
     const name = SWITCH_NAMES[key] ?? JOBS[key as JobKey]?.name ?? key;
     if (key === 'auto_book') {
       on = st.auto_book; flip = () => setAutoBook(!on);
-      res = 'Confirmed date, time and known client go straight on the schedule, with Undo for 24 h';
-    } else if (key === 'stage_from_tags') {
+      res = on ? 'Confirmed texts go straight on the schedule, with Undo for 24 h' : 'Off: every booking arrives grey for you to confirm';
+    } else if (key === 'stage_from_tags' || key in SWITCH_WHAT) {
       const s = st.switches?.find((x) => x.key === key);
-      if (!s) return null; // server before 0062
-      on = s.enabled; last = s.last_run_at; res = s.last_result; flip = () => setStageTags(!on);
+      if (!s) return null; // server before 0062 / 0068
+      on = s.enabled; last = s.last_run_at; res = s.last_result ?? SWITCH_WHAT[key] ?? null;
+      flip = key === 'stage_from_tags' ? () => setStageTags(!on) : () => setSwitch(key, !on);
     } else {
       const j = st.jobs.find((x) => x.key === key);
       if (!j) return null;
       on = j.enabled; last = j.last_run_at; res = j.last_result; flip = () => setJob(j.key, !on);
     }
-    const line = key === 'auto_book' ? res! : last ? `${ago(last)}${res ? ' · ' + res : ''}` : 'Not run yet';
+    const line = key === 'auto_book' ? res! : last ? `${ago(last)}${res ? ' · ' + res : ''}` : SWITCH_WHAT[key] ?? 'Not run yet';
     return h('div', { class: 'rc-sw', id: 'rc-sw-' + key },
       h('div', { class: 'rc-main' }, h('b', {}, name), result('sw-' + key, line, true)),
       sw(on, name, flip));

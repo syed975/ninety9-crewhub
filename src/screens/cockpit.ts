@@ -10,6 +10,7 @@
 //   07 Command    one line to the right agent (the server's router picks, Zuhayr can change it)
 //   08 Log        the last 50 presses with live state;  System  the old sync buttons, folded
 //   09 Decisions  every open question, its options as buttons (the asking agent gets the answer)
+//   10 Drop       paste text / attach files → the runner turns them into grey tickets on Schedule (0067)
 // Order per Zuhayr 12/13 5:32 PM. Colors follow his Slate theme's accent; LEDs keep status colors.
 // Every button is a 64 px pad with an LED: grey idle, blue ready, amber pulsing in progress,
 // green done, red failed. A press only writes a remote_commands row; the server fires the Remote
@@ -25,6 +26,7 @@ import {
   type AgentCard, type Card, type CmdKind, type Cockpit, type Decision, type Press,
 } from '../lib/cockpit';
 import type { Ctx } from '../modules/types';
+import { dropSheet } from './drop';
 
 type Led = 'idle' | 'ready' | 'run' | 'done' | 'fail';
 const MUTE_KEY = 'crewhub-cockpit-mute';
@@ -320,7 +322,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     rect('0', 4, w(m.collected), 6, 'g-coll');
     rect(String(Math.min(99.4, Number(w(m.goal)))), 0, '0.6', 14, 'g-goal');
     const owes = m.owes;
-    return panel('04', 'MONEY', 'ck-money', h('span', { class: 'ck-tag' }, m.month),
+    // Stats (F58): one tap to every number behind this panel.
+    return panel('04', 'MONEY', 'ck-money', h('span', { class: 'ck-tag' }, m.month, ' · ', h('button', { type: 'button', class: 'linkbtn', onclick: (() => ctx.go('stats')) as EventListener }, 'Stats')),
       h('div', { class: 'ck-nums' },
         h('div', {}, h('span', { class: 'ck-k' }, 'BOOKED'), h('b', { class: 'ck-num booked' }, money(m.booked))),
         h('div', {}, h('span', { class: 'ck-k' }, 'COLLECTED'), h('b', { class: 'ck-num coll' }, money(m.collected))),
@@ -560,6 +563,20 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         h('button', { type: 'button', class: 'btn ghost', disabled: busy.has(k), onclick: (() => void other()) as EventListener }, 'Other…')));
   }
 
+  // ------------------------------------------------------------ 10 drop (0067)
+
+  function drop(): HTMLElement {
+    const p = latest('drop', 'runner');
+    const k = 'ck-drop';
+    return panel('10', 'DROP', 'ck-drop-p', h('span', { class: 'ck-tag' }, 'to Schedule'),
+      h('p', { class: 'ck-sub' }, 'Paste a chat or attach screenshots, PDF, CSV or a calendar file. Bookings, retainers and meetings in it show up grey on the Schedule.'),
+      h('div', { class: 'ck-grid1' }, pad({ id: k, name: 'DROP', led: ledFor(p, 'Text or files'), onTap: () => {
+        click();
+        dropSheet((row) => { watched.add(row.id); apply({ steps: [], label: 'Drop', ...row } as Partial<Press> & { id: string }); soon(1200); });
+      } })),
+      p && p.status === 'done' && p.result ? h('button', { type: 'button', class: 'linkbtn', onclick: (() => ctx.go('schedule')) as EventListener }, p.result + ' · Schedule') : null);
+  }
+
   // ------------------------------------------------------------ result card
 
   function resultCard(): HTMLElement | null {
@@ -609,7 +626,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     if (!loaded) body = [h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel tall' })];
     else if (!st) body = [h('div', { class: 'ck-panel' }, h('p', { class: 'empty' }, "Remote didn't load."),
       h('button', { type: 'button', class: 'btn', onclick: (() => { loaded = false; draw(); void load(); }) as EventListener }, 'Try again'))];
-    else body = [hot(), today(), agents(), approve(), gauge(), master(), actions(), command(), activity(), decisions()];
+    else body = [hot(), today(), agents(), approve(), gauge(), master(), actions(), command(), activity(), decisions(), drop()];
     host.replaceChildren(h('div', { class: 'ck', id: 'sec-remote', 'aria-busy': loaded ? 'false' : 'true' }, head(), h('div', { class: 'ck-body' }, ...body), resultCard()));
     if (typing) { const b = host.querySelector<HTMLInputElement>('#ck-cmd'); b?.focus(); if (b && pos != null) b.setSelectionRange(pos, pos); }
   }

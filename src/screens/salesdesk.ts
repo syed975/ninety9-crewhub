@@ -407,6 +407,8 @@ export interface FromProposal {
   id: string; day: string | null; start: string | null; place: string | null; kind: string | null; source: string;
   /** Schedule grey ticket assigned before Confirm (0065): pre-ticked in Crew (matched on the first name). */
   crew?: string | null;
+  /** A won deal from Deal Desk (0067): its price and deposit, filled in on the sheet. Zuhayr only. */
+  price?: number | null; deposit?: number | null;
 }
 
 /** "7 PM" / "4:15 pm" / "14:30" → "19:00" for the time input, or ''. */
@@ -428,7 +430,9 @@ export async function finalizeProposal(p: FromProposal & { client: string; lead_
   const lead = d.leads.find((x) => p.lead_id && x.id.replace(/-/g, '') === p.lead_id.replace(/-/g, ''));
   const l: SdLead = lead ?? { id: '', business: p.client, stage: null, status: null, warm: false, value: null, deposit: null, source: p.source, follow_up: null,
     url: null, deal_stage: null, owner_chat: null, next_move: null, move_due: null, deal_date: p.day, agent_id: null, warming: false, finalize: true };
-  finalizeSheet({ d, reload: async () => onDone() }, l, p);
+  // A won deal's price and deposit fill the sheet when the lead has none (0067).
+  const filled: SdLead = l.value == null && p.price != null ? { ...l, value: p.price, deposit: p.deposit ?? l.deposit } : l;
+  finalizeSheet({ d, reload: async () => onDone() }, filled, p);
 }
 
 function finalizeSheet(env: Env, l: SdLead, from?: FromProposal): void {

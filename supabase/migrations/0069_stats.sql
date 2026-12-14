@@ -20,20 +20,43 @@
 --   crew pay   hours × rate at the time (pay_rate_on, 0022); paid = hours_pay 'paid'. Zuhayr's own hours cost 0.
 --   retainers  client_retainers (0046).   grey tickets  booking_proposals 'open' (0052/0067).
 --   delivery   edit/design tickets: delivered_at against due; shoot day → delivered.
--- settings.revenue_goal (default 12000) is the goal; remote_goal() (Cockpit's money gauge) reads it now.
+-- owner_money_settings.revenue_goal (default 12000, owner-only table) is the goal; remote_goal() (Cockpit's money
+-- gauge) reads it now.
 -- Safe to run twice. Staging first; supabase/tests/rls.sql (section 69) must print RLS OK.
 
 -- ---------------------------------------------------------------- goal
 
-alter table public.settings add column if not exists revenue_goal numeric not null default 12000;
+-- Owner-only (money is owner-only; settings is readable by the partner). One row. Writes go through
+-- stats_goal_set(); the partner and crew read nothing here, partner_money or not.
+create table if not exists public.owner_money_settings (
+  id           int primary key default 1 check (id = 1),
+  revenue_goal numeric not null default 12000 check (revenue_goal between 100 and 10000000),
+  updated_at   timestamptz not null default now()
+);
+insert into public.owner_money_settings (id) values (1) on conflict (id) do nothing;
+alter table public.owner_money_settings enable row level security;
+revoke all on public.owner_money_settings from public, anon, authenticated;
+grant select on public.owner_money_settings to authenticated;
+grant select, insert, update, delete on public.owner_money_settings to service_role;
+drop policy if exists owner_money_settings_owner_read on public.owner_money_settings;
+create policy owner_money_settings_owner_read on public.owner_money_settings for select to authenticated using (public.is_owner());
+drop trigger if exists audit_owner_money_settings on public.owner_money_settings;
+create trigger audit_owner_money_settings after insert or update or delete on public.owner_money_settings
+  for each row execute function public.audit_row();
+
+-- An earlier draft of this file put the goal on settings (never on staging or prod). Carry any value
+-- over, then drop it: safe to run twice (no column, nothing to do).
 do $$ begin
-  alter table public.settings add constraint settings_revenue_goal_range check (revenue_goal between 100 and 10000000);
-exception when duplicate_object then null; end $$;
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'settings' and column_name = 'revenue_goal') then
+    execute 'update public.owner_money_settings o set revenue_goal = s.revenue_goal from public.settings s where s.id = 1 and o.id = 1 and s.revenue_goal is not null';
+    execute 'alter table public.settings drop column revenue_goal';
+  end if;
+end $$;
 
 -- Cockpit's gauge line follows the goal Zuhayr sets on Stats.
 create or replace function public.remote_goal() returns numeric
 language sql stable security definer set search_path = public as $$
-  select coalesce((select revenue_goal from settings where id = 1), 12000)::numeric
+  select coalesce((select revenue_goal from owner_money_settings where id = 1), 12000)::numeric
 $$;
 revoke execute on function public.remote_goal() from public, anon;
 grant execute on function public.remote_goal() to authenticated, service_role;
@@ -43,7 +66,8 @@ language plpgsql security definer set search_path = public as $$
 begin
   if not public.is_owner() then raise exception 'OWNER_ONLY' using errcode = '42501'; end if;
   if goal is null or goal < 100 or goal > 10000000 then raise exception 'BAD_GOAL' using errcode = 'P0001'; end if;
-  update settings set revenue_goal = round(goal), updated_at = now() where id = 1;
+  insert into owner_money_settings (id, revenue_goal) values (1, round(goal))
+    on conflict (id) do update set revenue_goal = excluded.revenue_goal, updated_at = now();
   return round(goal);
 end;
 $$;

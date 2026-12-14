@@ -7195,7 +7195,7 @@ begin
      or (r -> 'lists' -> 'top_clients' -> 0 ->> 'name') <> 'Rls69 Alpha' then raise exception 'FAIL: stats lists %', r -> 'lists'; end if;
   perform pg_temp.rls_expect($q$select public.stats_goal_set(5)$q$, 'BAD_GOAL');
   if public.stats_goal_set(15000) <> 15000 then raise exception 'FAIL: goal answer'; end if;
-  if public.remote_goal() <> 15000 then raise exception 'FAIL: goal not saved'; end if;
+  if public.remote_goal() <> 15000 or (select revenue_goal from public.owner_money_settings where id = 1) <> 15000 then raise exception 'FAIL: goal not saved'; end if;
 end $$;
 
 -- Partner without money: counts, no money keys. With partner_money: money too.
@@ -7208,6 +7208,10 @@ begin
      or r -> 'lists' ?| array['top_clients', 'by_source', 'by_service', 'rate_service'] or r -> 'now' ?| array['outstanding', 'projected', 'goal']
      or r -> 'now' -> 'open_quotes' ? 'value' or r -> 'goal_month' <> 'null'::jsonb then raise exception 'FAIL: partner sees stats money'; end if;
   perform pg_temp.rls_expect($q$select public.stats_goal_set(20000)$q$, 'OWNER_ONLY');
+  if exists (select 1 from public.owner_money_settings) then raise exception 'FAIL: partner reads owner_money_settings'; end if;
+  perform pg_temp.rls_expect($q$update public.owner_money_settings set revenue_goal = 100$q$, 'permission denied');
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'settings' and column_name = 'revenue_goal') then
+    raise exception 'FAIL: the goal is still on settings (partner can read settings)'; end if;
 end $$;
 reset role;
 update public.settings set partner_money = true where id = 1;
@@ -7216,15 +7220,21 @@ do $$
 begin
   if not (public.stats_board('{"period":"custom","from":"2001-03-01","to":"2001-03-31"}') -> 'w' -> 7 ? 'booked') then
     raise exception 'FAIL: partner with partner_money gets no stats money'; end if;
+  if exists (select 1 from public.owner_money_settings) then raise exception 'FAIL: partner (partner_money on) reads owner_money_settings'; end if;
 end $$;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
 do $$
 begin
   if public.stats_board('{"period":"month"}') is not null then raise exception 'FAIL: crew gets stats'; end if;
+  if exists (select 1 from public.owner_money_settings) then raise exception 'FAIL: crew reads owner_money_settings'; end if;
+  perform pg_temp.rls_expect($q$update public.owner_money_settings set revenue_goal = 100$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.stats_goal_set(20000)$q$, 'OWNER_ONLY');
 end $$;
 reset role;
 update public.settings set partner_money = false where id = 1;
+do $$ begin
+  if (select revenue_goal from public.owner_money_settings where id = 1) <> 15000 then raise exception 'FAIL: partner or crew changed the goal'; end if;
+end $$;
 
 reset role;
 

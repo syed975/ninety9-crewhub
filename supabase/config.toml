@@ -60,3 +60,8 @@ verify_jwt = false
 # x-cron-secret, or by hand with Zuhayr's login JWT or the service role key (checked inside).
 [functions.lead-cleanup]
 verify_jwt = false
+
+# slack-dedupe (0073): one-time cleanup of duplicate #tickets posts. Service role key or cron secret
+# only (isTrustedCaller inside). Dry run unless ?apply=1.
+[functions.slack-dedupe]
+verify_jwt = false

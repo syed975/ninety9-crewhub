@@ -7812,5 +7812,51 @@ reset role;
 
 reset role;
 
+-- ================================================================ 73 Slack posts once (lease)
+-- slack_lock_take / slack_lock_drop: service role only. One holder at a time until it drops the lease
+-- or it expires. slack_locks: Zuhayr reads, nobody writes from the app. Test lease names start rls73.
+reset role;
+set local role service_role;
+do $$ begin
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a1', 60) then raise exception 'FAIL: free lease not taken'; end if;
+  if public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a2', 60) then raise exception 'FAIL: second sweep got a held lease'; end if;
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a1', 60) then raise exception 'FAIL: holder could not renew'; end if;
+  if public.slack_lock_drop('rls73_sweep', '00000000-0000-0000-0000-0000007300a2') then raise exception 'FAIL: other holder dropped the lease'; end if;
+  if not public.slack_lock_drop('rls73_sweep', '00000000-0000-0000-0000-0000007300a1') then raise exception 'FAIL: holder could not drop'; end if;
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a2', 60) then raise exception 'FAIL: dropped lease not free'; end if;
+  update public.slack_locks set expires_at = now() - interval '1 second' where name = 'rls73_sweep';
+  if not public.slack_lock_take('rls73_sweep', '00000000-0000-0000-0000-0000007300a1', 60) then raise exception 'FAIL: expired lease not taken'; end if;
+end $$;
+reset role;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.slack_lock_take(text, uuid, int)', 'execute')
+     or has_function_privilege('anon', 'public.slack_lock_take(text, uuid, int)', 'execute')
+     or has_function_privilege('authenticated', 'public.slack_lock_drop(text, uuid)', 'execute') then
+    raise exception 'FAIL: app users can take the Slack lease'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.slack_locks where name = 'rls73_sweep') then raise exception 'FAIL: owner cannot read slack_locks'; end if;
+  perform pg_temp.rls_expect($q$insert into public.slack_locks (name, holder, expires_at) values ('rls73_x', gen_random_uuid(), now())$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.slack_locks where name = 'rls73_sweep') then raise exception 'FAIL: partner reads slack_locks'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.slack_locks where name = 'rls73_sweep') then raise exception 'FAIL: crew reads slack_locks'; end if;
+  perform pg_temp.rls_expect($q$select public.slack_lock_take('rls73_sweep', gen_random_uuid(), 60)$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$delete from public.slack_locks$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.slack_locks$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

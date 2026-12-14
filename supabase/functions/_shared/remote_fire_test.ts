@@ -1,5 +1,5 @@
 import { deepStrictEqual as assertEquals } from 'node:assert/strict';
-import { firedFrom, runnerRequest } from './remote_fire.ts';
+import { firedFrom, isHelperKind, runnerRequest } from './remote_fire.ts';
 
 const URL_OK = 'https://api.anthropic.com/v1/claude_code/routines/trig_01E9xHTa7oE6keCTvtPgr5MT/fire';
 const press = { v: 1, id: '00000000-0000-0000-0000-000000000001', kind: 'run', target: 'deal', agents: ['Deal Desk'] };
@@ -28,4 +28,11 @@ Deno.test('runner answer: picked with the run link, or failed with why', () => {
   assertEquals(firedFrom(200, { claude_code_session_url: 'javascript:alert(1)' }).session_url, null);
   assertEquals(firedFrom(429, { error: { message: 'rate limited' } }), { ok: false, session_url: null, error: 'The runner said 429: rate limited. Press again to retry.' });
   assertEquals(firedFrom(500, null).ok, false);
+});
+
+Deno.test('F55: a drop goes to the runner at once, never to the hourly helper', () => {
+  assertEquals(isHelperKind('drop'), false);
+  assertEquals(isHelperKind('run'), true);
+  assertEquals(isHelperKind('pause'), true);
+  assertEquals(isHelperKind(undefined), false);
 });

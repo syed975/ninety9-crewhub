@@ -39,6 +39,10 @@
 //      Decisions (remote_decisions_export). And cockpit presses reach agents as 'remote' handoffs (from: Zuhayr (via Remote),
 //      with remote_id). The Remote runner's answers (Inbox/Slate/remote-*.json) come in through
 //      step 5: agent_feed_import() routes them to remote_commands.
+//   9. F55 (0067), prod only, when o.git is given: Inbox/Slate/*.json at every claude/* branch tip (the
+//      runner can only push there; brain-branches.mjs) → feed_branch_import(), once per git blob sha.
+//      Read only: nothing is moved, written or pushed on those branches. Their shas are in the hash,
+//      so a new runner file starts a run even when main didn't change.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
@@ -47,6 +51,7 @@ import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
 import { brainBookings } from './brain-bookings.mjs';
 import { moveOut, readInbox } from './brain-feed.mjs';
 import { queuesFile } from './brain-queues.mjs';
+import { listBranchFiles, readBranchFiles } from './brain-branches.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -121,7 +126,7 @@ export function commandPath(c, n = 1) {
 
 /**
  * @param {{ brain: string, sha: string, target: string, query: (project: string, sql: string) => Promise<any[]>,
- *           now?: Date, log?: (s: string) => void }} o
+ *           now?: Date, log?: (s: string) => void, git?: (args: string[]) => string }} o
  * @returns {Promise<{ skipped: boolean, changed: string[], snapshotTo: string[], writeBack: boolean }>}
  */
 export async function syncOnce(o) {
@@ -207,8 +212,11 @@ export async function syncOnce(o) {
          and created_at > now() - interval '2 days' order by created_at`);
     }
   }
+  // F55: runner files on claude/* branches (prod runs only).
+  const branchFiles = writeBackFrom && o.git ? listBranchFiles(o.git) : [];
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, remoteQ: (remoteQ ?? []).map((r) => r.id) })).digest('hex');
+    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, remoteQ: (remoteQ ?? []).map((r) => r.id),
+    ...(branchFiles.length ? { branch: branchFiles.map((f) => f.sha) } : {}) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
@@ -397,6 +405,28 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
         }
       }
     } catch (e) { log(`agent feed skipped: ${e.message}`); }
+  }
+
+  // ------------------------------------------------------------ 9. runner files on claude/* branches (prod only, 0067)
+  if (writeBackFrom && branchFiles.length) {
+    try {
+      const [has] = await query(writeBackFrom, `select to_regproc('public.feed_branch_import') is not null as ok`);
+      if (has?.ok) {
+        const [s] = await query(writeBackFrom, `select public.feed_branch_seen(${lit(JSON.stringify(branchFiles.map((f) => f.sha)))}::jsonb) as s`);
+        const seen = new Set(Array.isArray(s?.s) ? s.s : []);
+        const fresh = readBranchFiles(o.git, branchFiles.filter((f) => !seen.has(f.sha)));
+        // Batches of at most 200 rows (what agent_feed_import takes), so nothing waits for a run that won't come.
+        for (let i = 0; i < fresh.length;) {
+          const batch = [];
+          let n = 0;
+          while (i < fresh.length && batch.length < 50 && (batch.length === 0 || n + fresh[i].rows.length <= 200)) {
+            n += fresh[i].rows.length; batch.push({ ...fresh[i], rows: fresh[i].rows.slice(0, 200) }); i++;
+          }
+          const [r] = await query(writeBackFrom, `select public.feed_branch_import(${lit(JSON.stringify(batch))}::jsonb) as r`);
+          log(`branch feed: ${JSON.stringify(r?.r ?? {})}`);
+        }
+      }
+    } catch (e) { log(`branch feed skipped: ${e.message}`); }
   }
 
   // ------------------------------------------------------------ 6. team last-log (prod only, 0056)

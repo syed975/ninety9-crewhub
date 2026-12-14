@@ -3,7 +3,7 @@
 // Owner only: RLS and the functions refuse everyone else.
 import { supabase } from './supabase';
 
-export type CmdKind = 'run' | 'pause' | 'resume' | 'refresh' | 'action' | 'command' | 'approve' | 'edit' | 'reject' | 'wake' | 'remind' | 'decide';
+export type CmdKind = 'run' | 'pause' | 'resume' | 'refresh' | 'action' | 'command' | 'approve' | 'edit' | 'reject' | 'wake' | 'remind' | 'decide' | 'drop';
 export type CmdStatus = 'queued' | 'picked' | 'running' | 'done' | 'failed';
 
 export interface Press {
@@ -52,6 +52,8 @@ export function pressError(msg: string, kind?: CmdKind): string {
   if (/NOT_OWED/.test(msg)) return "They don't owe anything now.";
   if (/NO_AGENT/.test(msg)) return "That agent isn't set up in Slate.";
   if (/OWNER_ONLY/.test(msg)) return 'Only Zuhayr can do this.';
+  if (/BAD_FILE/.test(msg)) return "A file didn't upload. Attach it again.";
+  if (/TOO_MANY/.test(msg)) return 'Up to 10 files at a time.';
   return navigator.onLine ? "That didn't go through. Try again." : 'No signal. Try again when you have signal.';
 }
 

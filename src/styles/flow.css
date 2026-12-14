@@ -1,0 +1,37 @@
+/* F55 (0067): grey ticket types, meetings, planned retainer cycles, the Drop sheet. Slate tokens. */
+.gt-tl { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.gt-type { flex: none; font: 700 10px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text2);
+  padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; }
+.gt-retainer .gt-type { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.gt-meeting .gt-type { color: var(--info, var(--text)); }
+.gt-won { font: 600 13px var(--font-body); color: var(--success); }
+
+/* Zuhayr's meeting: solid edge, his accent. */
+.mt-card { display: grid; gap: 4px; padding: 10px 12px; border: 2px solid color-mix(in srgb, var(--accent) 60%, var(--border));
+  border-radius: var(--r-control); background: var(--surface); min-width: 0; }
+.mt-time { flex: none; font: 700 14px var(--font-mono); color: var(--accent); }
+.mt-wrap { display: grid; gap: 4px; }
+.cal-item.mt-cal { border: 1px solid var(--accent); background: transparent; }
+
+/* A retainer cycle ahead with no shoot yet: faint, dotted. */
+.pl-card { display: grid; gap: 2px; padding: 8px 12px; border: 1px dotted var(--text3); border-radius: var(--r-control);
+  background: transparent; color: var(--text2); opacity: .85; min-width: 0; }
+.pl-card b { color: var(--text); font-weight: 600; }
+.cal-item.pl-cal { border: 1px dotted var(--text3); background: transparent; color: var(--text3); }
+
+/* Schedule header with Drop. */
+.sched-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sched-h h2 { margin: 0; }
+.dr-btn { min-height: 44px; min-width: 64px; }
+
+/* Drop sheet */
+.dr-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.dr-attach { display: flex; align-items: center; justify-content: center; min-height: 44px; margin-top: 8px; cursor: pointer; }
+.dr-file:focus-visible + .dr-attach { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dr-list { display: grid; gap: 6px; margin-top: 8px; }
+.dr-item { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-control); }
+.dr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet textarea { font-size: 16px; width: 100%; }
+
+/* Remote → DROP */
+.ck-grid1 { display: grid; gap: 8px; }

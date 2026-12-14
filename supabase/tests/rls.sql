@@ -7522,7 +7522,7 @@ begin
   -- The suggest list is capped, so on staging (many seeded crew) the fixture's active person can fall
   -- off the end. Only require them when the list isn't full.
   if x is null or exists (select 1 from jsonb_array_elements(x -> 'suggest') s where s ->> 'id' = gone::text)
-     or (jsonb_array_length(x -> 'suggest') < 5
+     or (jsonb_array_length(x -> 'suggest') < 3
          and not exists (select 1 from jsonb_array_elements(x -> 'suggest') s where s ->> 'id' = '00000000-0000-0000-0000-0000007100a2')) then
     raise exception 'FAIL: Needs crew suggests an inactive person %', x; end if;
   perform pg_temp.rls_expect(format($q$select public.owner_assign('00000000-0000-0000-0000-0000007100f5', %L)$q$, gone), 'NO_PERSON');

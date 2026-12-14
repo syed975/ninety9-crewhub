@@ -25,3 +25,9 @@ export async function setStageTags(on: boolean): Promise<string | null> {
   const { error } = await supabase.rpc('cc_switch_set', { k: 'stage_from_tags', enabled: on });
   return error ? (/OWNER_ONLY/.test(error.message) ? 'Only Zuhayr can change this.' : error.message) : null;
 }
+
+/** Any autopilot_switches row (0059), e.g. the F57 reminders. Owner only. */
+export async function setSwitch(k: string, on: boolean): Promise<string | null> {
+  const { error } = await supabase.rpc('cc_switch_set', { k, enabled: on });
+  return error ? (/OWNER_ONLY/.test(error.message) ? 'Only Zuhayr can change this.' : error.message) : null;
+}

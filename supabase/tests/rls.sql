@@ -4254,8 +4254,9 @@ begin
   perform pg_temp.rls_expect($q$select public.mega_set_email('00000000-0000-0000-0000-0000000000c2', 'x@y.co')$q$, 'OWNER_ONLY');
   perform pg_temp.rls_expect($q$select public.mega_nudge(true)$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select * from public.take_mega_ops()$q$, 'permission denied');
-  if not exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'mega' and not done) then
-    raise exception 'FAIL: crew onboarding has no open MEGA step'; end if;
+  -- Test Crew A has logged hours, so since F61 (0072) every step reads done; the step is still there.
+  if not exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c1' and step = 'mega') then
+    raise exception 'FAIL: crew onboarding has no MEGA step'; end if;
 end $$;
 reset role;
 do $$
@@ -5720,7 +5721,7 @@ insert into public.sales_agents (id, name, kind, owner_chat_match, sort)
 values ('00000000-0000-0000-0000-00000057a6e1', 'Rls57 Agent', 'sales', '{rls57chat}', 1)
 on conflict (id) do nothing;
 insert into public.leads_mirror (notion_id, business, stage, status, warm, owner_chat, edited_at, next_follow_up)
-values ('57000000-0000-0000-0000-00000000000a', 'Rls57 Alpha', 6, 'Replied', true, 'rls57chat', now() - interval '3 days', null);
+values ('57000000-0000-0000-0000-00000000000a', 'Rls57 Alpha', 6, 'Replied', true, 'rls57chat', now() - interval '8 days', null);  -- F61: stuck after 7 quiet days
 insert into public.leads_mirror (notion_id, business, stage, status, deal_stage, job_value, deposit, collected, pay_status, edited_at)
 values ('57000000-0000-0000-0000-00000000000b', 'Rls57 Beta', 11, 'Won', 'Booked', 1500, 500, 500, 'Deposit paid', now() - interval '4 days'),
        ('57000000-0000-0000-0000-00000000000c', 'Rls57 Gamma', 11, 'Won', 'Delivered', 2000, 500, 500, 'Balance overdue', now() - interval '6 days');
@@ -5784,7 +5785,7 @@ begin
   j := public.pipeline_board('{}');
   if not (j ->> 'money')::boolean or jsonb_array_length(j -> 'stages') <> 9 then raise exception 'FAIL: owner board shape'; end if;
   c := pg_temp.pl_card('l:5700000000000000000000000000000a');
-  if c is null or (c ->> 'stage')::int <> 2 or c ->> 'sub' <> 'replied' or c ->> 'stuck' <> 'Reply waiting on us 3 days'
+  if c is null or (c ->> 'stage')::int <> 2 or c ->> 'sub' <> 'replied' or c ->> 'stuck' <> 'Reply waiting on us 8 days'
      or not (c ->> 'red')::boolean or c ->> 'who' <> 'Rls57 Agent' or c ->> 'act' <> 'queue' then raise exception 'FAIL: replied lead card %', c; end if;
   c := pg_temp.pl_card('l:5700000000000000000000000000000b');
   if c is null or (c ->> 'stage')::int <> 6 or c ->> 'stuck' <> 'Raw not uploaded' or c ->> 'act' <> 'nudge'
@@ -7660,6 +7661,151 @@ do $$ begin
      or public.shoot_end_at('2003-05-10', '7 PM', null, 1.5) <> '2003-05-10 20:30 America/Chicago'::timestamptz
      or public.shoot_end_at('2003-05-10', null, null, 0) <> '2003-05-11 00:00 America/Chicago'::timestamptz then raise exception 'FAIL: shoot_end_at'; end if;
 end $$;
+
+
+-- ================================================================ 72 Lead cleanup (F61)
+-- lead_research / lead_cleanup_runs / lead_cleanup_log: Zuhayr reads, nobody writes from the app.
+-- Pipeline: a cold contacted lead is never stuck; after a reply / quote: follow-up passed or 7 quiet
+-- days; research leads (lead_research) are stage 1; Lost stays off the board. Stats: a cleanup-lost
+-- lead still counts as contacted + lost, a research lead as researched. Test rows by fixed id.
+reset role;
+insert into public.leads_mirror (notion_id, business, stage, status, warm, deal_stage, job_value, edited_at, next_follow_up) values
+  ('72000000-0000-0000-0000-0000000000a1', 'Rls72 Cold', 4, 'Contacted', false, null, null, now() - interval '10 days', null),
+  ('72000000-0000-0000-0000-0000000000a2', 'Rls72 Cold Late', 4, 'Contacted', false, null, null, now() - interval '2 days', public.central_today() - 3),
+  ('72000000-0000-0000-0000-0000000000a3', 'Rls72 Replied Due', 6, 'Contacted', true, null, null, now() - interval '1 day', public.central_today() - 1),
+  ('72000000-0000-0000-0000-0000000000a4', 'Rls72 Quote Fresh', 10, 'Proposal sent', true, 'Quoted', 900, now() - interval '3 days', null),
+  ('72000000-0000-0000-0000-0000000000a5', 'Rls72 Quote Quiet', 10, 'Proposal sent', true, 'Quoted', 900, now() - interval '8 days', null),
+  ('72000000-0000-0000-0000-0000000000a6', 'Rls72 Lost', 0, 'Lost', true, 'Lost', null, now() - interval '1 day', null),
+  ('72000000-0000-0000-0000-0000000000a7', 'Rls72 New Stage4', 4, 'New', false, null, null, now() - interval '1 day', null)
+on conflict (notion_id) do nothing;
+insert into public.lead_research (notion_id, business, industry, source, url, notion_created_at) values
+  ('72000000-0000-0000-0000-0000000000b1', 'Rls72 Research', 'Dental', 'Other', 'https://www.notion.so/rls72b1', now() - interval '2 days')
+on conflict (notion_id) do nothing;
+insert into public.lead_cleanup_runs (id, dry, status, result) values
+  ('00000000-0000-0000-0000-0000007200c1', false, 'ok', 'Rls72 run')
+on conflict (id) do nothing;
+insert into public.lead_cleanup_log (id, run_id, notion_id, business, url, kind, before_status, after_status, notes_added, notion_created_at, source) values
+  ('00000000-0000-0000-0000-0000007200d1', '00000000-0000-0000-0000-0000007200c1', '72000000-0000-0000-0000-0000000000e1', 'Rls72 Gone Quiet',
+   'https://www.notion.so/rls72e1', 'stale', 'Contacted', 'Lost', '[LOST] No reply 30+ days (Slate cleanup 2003-01-31)', '2003-01-01', 'LinkedIn'),
+  ('00000000-0000-0000-0000-0000007200d2', '00000000-0000-0000-0000-0000007200c1', '72000000-0000-0000-0000-0000000000e2', 'Rls72 Copy',
+   'https://www.notion.so/rls72e2', 'duplicate', 'Contacted', 'Lost', '[LOST] Duplicate of Rls72 Keeper https://www.notion.so/x', '2003-01-02', null)
+on conflict (id) do nothing;
+do $$
+declare d record;
+begin
+  if has_function_privilege('authenticated', 'public.lead_cleanup_done(uuid, boolean, text, jsonb, boolean)', 'execute')
+     or has_function_privilege('authenticated', 'public.lead_cleanup_nightly()', 'execute')
+     or has_function_privilege('anon', 'public.lead_cleanup_start(boolean)', 'execute')
+     or has_function_privilege('anon', 'public.lead_cleanup_state()', 'execute') then raise exception 'FAIL: cleanup function grants'; end if;
+  if (select enabled from public.autopilot_switches where key = 'lead_cleanup') then raise exception 'FAIL: nightly cleanup must start OFF'; end if;
+  if public.lead_cleanup_nightly() is not null then raise exception 'FAIL: nightly ran with the switch off'; end if;
+  -- Stats: the cleanup-lost lead counts as contacted + lost, the duplicate not at all, research as researched.
+  select * into d from public.st_deals() x where x.id = '72000000-0000-0000-0000-0000000000e1';
+  if d is null or not d.in_mirror or d.lost_at is null or d.replied or d.came_at <> '2003-01-01'::timestamptz then raise exception 'FAIL: cleanup-lost lead in Stats %', d; end if;
+  if exists (select 1 from public.st_deals() x where x.id = '72000000-0000-0000-0000-0000000000e2') then raise exception 'FAIL: a duplicate counts in Stats'; end if;
+  select * into d from public.st_deals() x where x.id = '72000000-0000-0000-0000-0000000000b1';
+  if d is null or d.in_mirror or d.lost_at is not null then raise exception 'FAIL: research lead in Stats %', d; end if;
+  if public.st_lost_reason('DM 11/1\n[LOST] No reply 30+ days (Slate cleanup 2026-12-13)') <> 'No reply 30+ days'
+     or public.st_lost_reason('[LOST] Duplicate of Acme https://www.notion.so/x') <> 'Duplicate'
+     or public.st_lost_reason('[LOST] went with someone cheaper') <> 'went with someone cheaper' then raise exception 'FAIL: st_lost_reason'; end if;
+end $$;
+
+-- Zuhayr: reads the log and runs; the board follows the new rules; start / state work.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare c jsonb; b jsonb; rid uuid;
+begin
+  if (select count(*) from public.lead_cleanup_log where id in ('00000000-0000-0000-0000-0000007200d1', '00000000-0000-0000-0000-0000007200d2')) <> 2
+     or not exists (select 1 from public.lead_cleanup_runs where id = '00000000-0000-0000-0000-0000007200c1')
+     or not exists (select 1 from public.lead_research where notion_id = '72000000-0000-0000-0000-0000000000b1') then raise exception 'FAIL: owner cannot read cleanup tables'; end if;
+  perform pg_temp.rls_expect($q$insert into public.lead_cleanup_log (notion_id, kind) values ('rls72-x', 'stale')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$delete from public.lead_cleanup_log where id = '00000000-0000-0000-0000-0000007200d1'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.lead_cleanup_done('00000000-0000-0000-0000-0000007200c1', true, 'x')$q$, 'permission denied');
+  c := pg_temp.pl_card('l:720000000000000000000000000000a1');
+  if c is null or (c ->> 'stage')::int <> 2 or c ->> 'sub' <> 'contacted' or c ->> 'stuck' is not null then raise exception 'FAIL: cold contacted lead is stuck %', c; end if;
+  c := pg_temp.pl_card('l:720000000000000000000000000000a2');
+  if c is null or c ->> 'stuck' is not null then raise exception 'FAIL: cold lead with a passed follow-up is stuck %', c; end if;
+  c := pg_temp.pl_card('l:720000000000000000000000000000a3');
+  if c is null or c ->> 'sub' <> 'replied' or c ->> 'stuck' <> 'Follow-up was due yesterday' then raise exception 'FAIL: replied lead, follow-up passed %', c; end if;
+  c := pg_temp.pl_card('l:720000000000000000000000000000a4');
+  if c is null or (c ->> 'stage')::int <> 3 or c ->> 'stuck' is not null then raise exception 'FAIL: fresh quote is stuck %', c; end if;
+  c := pg_temp.pl_card('l:720000000000000000000000000000a5');
+  if c is null or c ->> 'stuck' <> 'Quote sent, quiet 8 days' then raise exception 'FAIL: quiet quote %', c; end if;
+  if pg_temp.pl_card('l:720000000000000000000000000000a6') is not null then raise exception 'FAIL: a Lost lead is on the board'; end if;
+  c := pg_temp.pl_card('l:720000000000000000000000000000a7');
+  if c is null or (c ->> 'stage')::int <> 1 or c ->> 'stuck' is not null then raise exception 'FAIL: Status New at Stage 4 is not Research %', c; end if;
+  c := pg_temp.pl_card('q:720000000000000000000000000000b1');
+  if c is null or (c ->> 'stage')::int <> 1 or c ->> 'niche' <> 'Dental' or c ->> 'stuck' is not null or c ->> 'act' <> 'notion' then raise exception 'FAIL: research card %', c; end if;
+  b := public.pipeline_board('{}');
+  if (b -> 'stages' -> 0 ->> 'count')::int < 1 or (b -> 'stages' -> 0 ->> 'stuck')::int <> 0 then raise exception 'FAIL: research count %', b -> 'stages' -> 0; end if;
+  -- Start: a dry run is recorded (here the server functions aren't set up, so it ends at once).
+  rid := public.lead_cleanup_start(true);
+  if not exists (select 1 from public.lead_cleanup_runs where id = rid and dry) then raise exception 'FAIL: dry run not recorded'; end if;
+  perform pg_temp.rls_expect($q$select public.lead_cleanup_start(true)$q$, 'TOO_SOON');
+  if public.lead_cleanup_state() -> 'dry' ->> 'id' <> rid::text or public.lead_cleanup_state() -> 'switch' ->> 'key' <> 'lead_cleanup'
+     or (public.lead_cleanup_state() -> 'changed' ->> 'stale')::int < 1 then raise exception 'FAIL: cleanup state %', public.lead_cleanup_state(); end if;
+end $$;
+reset role;
+
+-- Onboarding: active crew only. Working crew (hours, a past shoot crew spot, setup_done) read 100%;
+-- Zuhayr, Huzaifa and inactive people never show; a new person shows the steps they really did.
+reset role;
+insert into public.people (id, name, role, active, setup_done) values
+  ('00000000-0000-0000-0000-0000007200f1', 'Rls72 Veteran Hours', 'crew', true, false),
+  ('00000000-0000-0000-0000-0000007200f2', 'Rls72 Veteran Shoot', 'crew', true, false),
+  ('00000000-0000-0000-0000-0000007200f3', 'Rls72 Setup Done', 'crew', true, true),
+  ('00000000-0000-0000-0000-0000007200f4', 'Rls72 Gone', 'crew', false, false),
+  ('00000000-0000-0000-0000-0000007200f5', 'Rls72 Newbie', 'crew', true, false)
+on conflict (id) do nothing;
+insert into public.hours (person_id, date, hours) values ('00000000-0000-0000-0000-0000007200f1', public.central_today() - 20, 3);
+insert into public.shoots (id, title, day, status, crew_ids) values
+  ('00000000-0000-0000-0000-0000007200f9', 'Rls72 old shoot', public.central_today() - 10, 'done', '{00000000-0000-0000-0000-0000007200f2}')
+on conflict (id) do nothing;
+insert into public.onboarding_steps (person_id, step) values ('00000000-0000-0000-0000-0000007200f5', 'rules_read') on conflict do nothing;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare n int; d int;
+begin
+  if exists (select 1 from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f4') then raise exception 'FAIL: inactive crew on the Onboarding list'; end if;
+  if (select count(*) filter (where o.done) from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3')) <> 27
+     or exists (select 1 from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3') and not o.done) then raise exception 'FAIL: working crew not at 100%%'; end if;
+  if exists (select 1 from public.onboarding_progress() o join public.people p on p.id = o.person_id where p.role <> 'crew') then
+    raise exception 'FAIL: owner or partner on the Onboarding list'; end if;
+  select count(*), count(*) filter (where o.done) into n, d from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f5';
+  if n <> 9 or d <> 1 then raise exception 'FAIL: new crew member steps % done of %', d, n; end if;
+end $$;
+reset role;
+
+-- Huzaifa and crew: nothing (test rows by fixed id). Anon: no access.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.lead_cleanup_log where id = '00000000-0000-0000-0000-0000007200d1')
+     or exists (select 1 from public.lead_cleanup_runs where id = '00000000-0000-0000-0000-0000007200c1')
+     or exists (select 1 from public.lead_research where notion_id = '72000000-0000-0000-0000-0000000000b1') then raise exception 'FAIL: partner reads cleanup tables'; end if;
+  if public.lead_cleanup_state() is not null then raise exception 'FAIL: partner gets cleanup state'; end if;
+  perform pg_temp.rls_expect($q$select public.lead_cleanup_start(true)$q$, 'OWNER_ONLY');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.lead_cleanup_log where id = '00000000-0000-0000-0000-0000007200d1')
+     or exists (select 1 from public.lead_research where notion_id = '72000000-0000-0000-0000-0000000000b1') then raise exception 'FAIL: crew reads cleanup tables'; end if;
+  if public.lead_cleanup_state() is not null then raise exception 'FAIL: crew gets cleanup state'; end if;
+  perform pg_temp.rls_expect($q$select public.lead_cleanup_start(false)$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$update public.lead_cleanup_runs set status = 'ok'$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.lead_cleanup_log$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.lead_cleanup_state()$q$, 'permission denied');
+end $$;
+reset role;
 
 reset role;
 

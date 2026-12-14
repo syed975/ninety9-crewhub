@@ -6611,7 +6611,10 @@ begin
   -- What the runner is sent: the open press, no amounts, no handoff text.
   j := public.remote_fire_text((select c.id from public.remote_commands c where c.kind = 'remind' and c.target = 'rls65-owe' order by c.created_at desc limit 1));
   if j ->> 'kind' <> 'remind' or j -> 'agents' <> '["Deal Desk"]'::jsonb or jsonb_array_length(j -> 'handoffs') <> 1 then raise exception 'FAIL: fire text %', j; end if;
-  if j::text like '%175%' or j::text like '%_body%' then raise exception 'FAIL: fire text carries amounts or the handoff body'; end if;
+  -- Strip uuids and timestamps first: a random uuid can contain "175". "_" is a LIKE wildcard, so check the key literally.
+  if regexp_replace(regexp_replace(j::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', '', 'gi'),
+       '[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.+-]+', '', 'g') ~ '(^|[^0-9])175([^0-9]|$)'
+     or strpos(j::text, '"_body"') > 0 then raise exception 'FAIL: fire text carries amounts or the handoff body'; end if;
   if public.remote_fire_text(rid) is not null then raise exception 'FAIL: fire text for a press that is not queued'; end if;
   -- remote-fire's answer: picked with the run link, or failed with why. Only a queued press.
   perform public.remote_fired(rid2, true, 'https://claude.ai/code/session_x');

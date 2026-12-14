@@ -5,6 +5,9 @@
 //   POST                 dry run: lists what it would delete, deletes nothing
 //   POST ?apply=1        deletes those posts (chat.delete; the bot can delete only its own posts)
 //   &oldest=<unix ts>    optional: only look at posts after this time
+//   ?ts=a,b,c&apply=1    when the bot lacks channels:history: delete exactly these post ts (read
+//                        from Slack by hand). A ts any ticket points to is refused; chat.delete
+//                        only works on the bot's own posts, so a person's message can't be removed.
 // Rules (pickDuplicates): only posts by our bot, only when another bot post shows the same job,
 // never a post a ticket points to (tickets.slack_ts); if no copy is referenced, the oldest stays.
 // Reads #tickets history (needs channels:history; reports the Slack error if missing).
@@ -18,6 +21,25 @@ Deno.serve(async (req) => {
   const q = new URL(req.url).searchParams;
   const apply = q.get('apply') === '1';
   const oldest = q.get('oldest') ?? undefined;
+
+  // Explicit list mode (no history scope needed).
+  const list = (q.get('ts') ?? '').split(',').map((t) => t.trim()).filter((t) => /^\d+\.\d+$/.test(t));
+  if (list.length) {
+    const { data: refs2, error: e2 } = await admin().from('tickets').select('slack_ts').in('slack_ts', list);
+    if (e2) return json({ ok: false, error: e2.message }, 500);
+    const keep = new Set((refs2 ?? []).map((r) => r.slack_ts as string));
+    const todo = list.filter((t) => !keep.has(t));
+    if (!apply) return json({ ok: true, dry: true, would_delete: todo.length, refused: [...keep] });
+    let n = 0;
+    const bad: { ts: string; error: string }[] = [];
+    for (const ts of todo) {
+      const r = await slack('chat.delete', { channel: CHANNELS.tickets, ts });
+      if (r.ok || r.error === 'message_not_found') n++;
+      else bad.push({ ts, error: r.error });
+    }
+    await logSync('slack', bad.length === 0, `dedupe (list): deleted ${n} duplicate #tickets post(s)${bad.length ? `, ${bad.length} failed` : ''}`);
+    return json({ ok: bad.length === 0, dry: false, deleted: n, failed: bad, refused: [...keep] });
+  }
 
   const me = await slack('auth.test', {});
   if (!me.ok || !me.bot_id) return json({ ok: false, error: `auth.test: ${me.error ?? 'no bot_id'}` }, 500);

@@ -187,7 +187,7 @@ function to24(t: string | null | undefined): string {
 }
 
 /** Confirm a retainer: how often, which day, time, start, hours, deliverables, monthly (Zuhayr only). */
-function retainerSheet(g: Grey, reload: () => void): void {
+export function retainerSheet(g: Grey, reload: () => void): void {
   const cad = h('select', { 'aria-label': 'How often' }, ...([['weekly', 'Every week'], ['biweekly', 'Every 2 weeks'], ['monthly', 'Every month']] as [Cadence, string][])
     .map(([v, l]) => h('option', { value: v }, l))) as HTMLSelectElement;
   cad.value = g.cadence ?? 'weekly';
@@ -214,7 +214,7 @@ function retainerSheet(g: Grey, reload: () => void): void {
 }
 
 /** Confirm a meeting: date, time, length, place, link. No crew, no money. */
-function meetingSheet(g: Grey, today: string, reload: () => void): void {
+export function meetingSheet(g: Grey, today: string, reload: () => void): void {
   const date = h('input', { type: 'date', min: today, 'aria-label': 'Date' }) as HTMLInputElement; date.value = g.day && g.day >= today ? g.day : '';
   const time = h('input', { type: 'time', step: '300', 'aria-label': 'Time' }) as HTMLInputElement; time.value = to24(g.start_time);
   const len = h('input', { type: 'number', min: '5', max: '600', step: '5', inputmode: 'numeric' }) as HTMLInputElement; len.value = String(g.minutes ?? 30);

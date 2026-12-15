@@ -308,3 +308,47 @@ Deno.test('two crew, prod state before 0038: Abdullah holds one part, one part o
   assertEquals([u!.fields.status, u!.fields.person_id], ['grabbed', 'p-ebrahim']);
   assertEquals(plan.assignedPeople, ['p-ebrahim']);
 });
+
+// ---------------------------------------------------------------- spots (F62, 0074)
+
+const ms = (names: string[]) => ({ type: 'multi_select', multi_select: names.map((name) => ({ name })) });
+const shootT = (id: string, person: string | null, status = person ? 'grabbed' : 'open'): ExistingTicket =>
+  ({ id, part: 'shoot', status, person_id: person, title: 'Acme promo', day: '2026-12-12', start_time: '6 PM', end_time: '9 PM', place: 'Dallas', kind: 'Video', est_hours: 3 });
+
+Deno.test('spots 1: two crew named in Notion, only the first gets the spot (Elevation)', () => {
+  const plan = planTickets(shootFacts(page({ Crew: ms(['Julian', 'Maya']) })), [], people, undefined, 1);
+  const shoots = plan.create.filter((t) => t.part === 'shoot');
+  assertEquals(shoots.map((t) => [t.status, t.person_id]), [['grabbed', 'p-julian']]);
+  assertEquals(plan.assignedPeople, ['p-julian']);
+});
+
+Deno.test('spots 1, no crew: one open spot, and a re-sync makes none twice', () => {
+  const f = shootFacts(page({}));
+  const plan = planTickets(f, [], people, undefined, 1);
+  assertEquals(plan.create.filter((t) => t.part === 'shoot').map((t) => t.status), ['open']);
+  const again = planTickets(f, [shootT('s1', null)], people, undefined, 1);
+  assertEquals(again.create.filter((t) => t.part === 'shoot'), []);
+  assertEquals(again.cancel, []);
+});
+
+Deno.test('spots 3 with one crew in Notion: theirs + two open', () => {
+  const plan = planTickets(shootFacts(page({ Crew: ms(['Maya']) })), [], people, undefined, 3);
+  assertEquals(plan.create.filter((t) => t.part === 'shoot').map((t) => [t.status, t.person_id]),
+    [['grabbed', 'p-maya'], ['open', null], ['open', null]]);
+});
+
+Deno.test('spots down to 1: extra open spots cancelled, a held spot is never taken', () => {
+  const plan = planTickets(shootFacts(page({})), [shootT('s1', 'p-maya'), shootT('s2', null), shootT('s3', null)], people, undefined, 1);
+  assertEquals(plan.cancel.sort(), ['s2', 's3']);
+  assert(!plan.update.some((u) => u.fields.status === 'cancelled'));
+});
+
+Deno.test('spots: a Notion name that is not a CrewHub person still takes a spot', () => {
+  const plan = planTickets(shootFacts(page({ Crew: ms(['Ebrahim']) })), [], people, undefined, 2);
+  assertEquals(plan.create.filter((t) => t.part === 'shoot').map((t) => t.status), ['open']);
+});
+
+Deno.test('spots null keeps the old rule (one spot per Notion crew name)', () => {
+  const plan = planTickets(shootFacts(page({ Crew: ms(['Julian', 'Maya']) })), [], people, undefined, null);
+  assertEquals(plan.create.filter((t) => t.part === 'shoot').length, 2);
+});

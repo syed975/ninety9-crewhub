@@ -467,8 +467,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
       })),
       // Grey tickets the scan (and agents, intake) put on Schedule.
       st!.grey ? h('button', { type: 'button', class: 'linkbtn ck-grey', onclick: (() => {
-        void import('../lib/schedgrey').then((m) => { m.askGreyOnly(); ctx.go('schedule'); });
-      }) as EventListener }, `${st!.grey} from texts on Schedule, not confirmed →`) : null,
+        ctx.go('tickets', 'toticket'); // F62: the To-ticket inbox has every one, whatever its date
+      }) as EventListener }, `${st!.grey} from texts, not tickets yet →`) : null,
       system());
   }
   const riskyText = (k: string) => k === 'follow' ? 'Sends follow-ups to leads who went quiet. This reaches clients.'
@@ -626,6 +626,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     return h('header', { class: 'ck-head' },
       h('div', { class: 'ck-head1' },
         h('div', {}, h('span', { class: 'ck-k' }, 'NINETY9 // MISSION CONTROL'), h('h1', {}, 'REMOTE')),
+        // F62: the Tickets screen, one tap.
+        h('button', { type: 'button', class: 'ck-mute', onclick: (() => { click(); ctx.go('tickets'); }) as EventListener }, 'TICKETS'),
         mute),
       h('div', { class: 'ck-tiles' },
         tile('AGENTS', loaded && st ? `${on}/${ag.length} ON` : '–', on === ag.length ? 'ok' : 'warn', `${on} of ${ag.length} agents on`),

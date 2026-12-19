@@ -1,15 +1,23 @@
-# Builds the site in GitHub Actions and deploys it to Netlify with the Netlify CLI.
-# Why: Netlify's free plan won't build commits from authors who aren't Netlify team
-# members (our build runs commit as "CrewHub App Builder"). Building here avoids that,
-# and Netlify's own Git builds are switched off ("stop builds") for this site.
-# Needs repo secret NETLIFY_AUTH_TOKEN. The Supabase URL and public key come from the
-# site's Netlify environment variables (netlify build reads them), not from this repo.
+# Production deploy of crewhub.ninety9studios.com. MANUAL ONLY.
+#
+# Why manual: each production deploy costs 15 Netlify credits on the free plan, and those
+# credits are shared with the main website. Zuhayr's rule (12/10): nothing goes live until the
+# staging pipeline (staging.yml: E2E three full runs) has passed, and then only on purpose.
+# So there is no push trigger. Run it from Actions → deploy → Run workflow, and type
+# deploy-crewhub in the confirm box. Anything else stops the run before it builds.
+#
+# Builds in GitHub Actions and deploys with the Netlify CLI: Netlify's free plan won't build
+# commits from authors who aren't Netlify team members, and Netlify's own Git builds are
+# switched off ("stop builds") for this site. Needs repo secret NETLIFY_AUTH_TOKEN. The Supabase
+# URL and public key come from the site's Netlify environment variables (netlify build reads them).
 name: deploy
 on:
-  push:
-    branches: [main]
-    paths: ['src/**', 'public/**', 'index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json', 'netlify.toml']
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Production deploy costs 15 Netlify credits. Type deploy-crewhub to go ahead.'
+        required: true
+        default: ''
 concurrency: { group: deploy-prod, cancel-in-progress: false }
 jobs:
   deploy:
@@ -18,9 +26,16 @@ jobs:
       NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
       NETLIFY_SITE_ID: 05d5336d-cfcb-44fe-8fd7-a54cbc7787d7   # ninety9-crewhub only. Never the main website.
     steps:
+      - name: Check confirm
+        env: { CONFIRM: '${{ inputs.confirm }}' }
+        run: |
+          if [ "$CONFIRM" != "deploy-crewhub" ]; then
+            echo "Not deployed: confirm must be exactly deploy-crewhub (got '$CONFIRM')."; exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx --yes netlify-cli@latest build --context production
-      - run: npx --yes netlify-cli@latest deploy --prod --dir dist --message "main@${GITHUB_SHA::7}"
+      # --no-build: deploy what was just built (the CLI would otherwise build again).
+      - run: npx --yes netlify-cli@latest deploy --prod --no-build --dir dist --message "manual ${GITHUB_REF_NAME}@${GITHUB_SHA::7}"

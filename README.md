@@ -13,7 +13,7 @@ This is v2. It replaces the v1 crew app, which was a Claude artifact.
 | Piece | What | Why |
 |---|---|---|
 | App | Vite + plain TypeScript, no framework | Small, fast on phones, easy to read |
-| Hosting | Netlify site `ninety9-crewhub` (separate from the main website) | Push to `main` deploys live; branches get preview links |
+| Hosting | Netlify site `ninety9-crewhub` (separate from the main website) | Live deploys are manual (`deploy.yml`, confirm `deploy-crewhub`); `next` and its PRs get free staging previews |
 | Database + login | Supabase: Postgres, Auth, row-level security | Real accounts, real database, rules enforced in the database |
 | Install | PWA (manifest + service worker in M3) | Add to Home Screen on iPhone and Android |
 
@@ -66,9 +66,7 @@ Add `http://localhost:5173` to the Supabase project's Auth → URL Configuration
 
 ## Deploys
 
-- Push to `main` = live at crewhub.ninety9studios.com.
-- Open a pull request = a free preview at **https://preview--ninety9-crewhub.netlify.app** (`preview.yml`, Netlify draft deploy, alias `preview`). One fixed address for every PR, so it's allow-listed once in Supabase Auth redirect URLs; the newest PR push is what it shows. Previews use the site's deploy-preview environment variables (the **staging** Supabase project, `crewhub-staging`), so nothing is tested on live crew.
-- Live deploys cost Netlify credits shared with the main website (15 each), so batch changes and merge to `main` about twice a week.
+See **Testing and releasing** below. In short: work goes to `next` (staging, free), production is a manual run of `deploy.yml` (15 Netlify credits, shared with the main website).
 
 ## Database changes
 
@@ -83,6 +81,9 @@ Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply
 | Workflow | When | What | Secrets |
 |---|---|---|---|
 | `ci` | every push / PR | typecheck + build, check scripts parse, API smoke scanner (`--list`) | none |
+| `staging` | push to `next`, PR into `next` | typecheck + build → migrations (staging only) → RLS test → Edge Functions (staging) → API smoke → seed fake data → Playwright E2E × 3 | `SUPABASE_ACCESS_TOKEN` |
+| `preview` | push to `next`, PR into `next` (app files) | staging build → Netlify draft deploy (`preview--` / `pr--`), never `--prod` | `NETLIFY_AUTH_TOKEN`, `SUPABASE_ACCESS_TOKEN` |
+| `deploy` | manual only, confirm `deploy-crewhub` | production build → Netlify `--prod` (15 credits) | `NETLIFY_AUTH_TOKEN` |
 | `migrate` | push to `main` touching migrations | staging → RLS test → API smoke → prod → RLS test | `SUPABASE_ACCESS_TOKEN` |
 | `functions` | push to `main` touching `supabase/functions` | deploy Edge Functions to staging, then prod (`supabase/config.toml` sets which skip JWT) | `SUPABASE_ACCESS_TOKEN` |
 | `backup` | nightly 3:17 AM Central | dump prod (schema + data) to `syed975/ninety9-crewhub-backups`, keep 30 | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `BRAIN_TOKEN` |
@@ -100,7 +101,26 @@ Secrets are set in GitHub → Settings → Secrets → Actions (names only shown
 - `scripts/test-rls-local.sh`: no keys needed. Starts a throwaway local Postgres, fakes the Supabase pieces (`supabase/tests/local/stubs.sql`: auth.users, auth.uid(), roles, vault, cron, net), applies every migration **twice** (proves they're safe to re-run), then runs `rls.sql` and checks for `RLS OK`. Needs Postgres 16 binaries (`PG_BIN`, default `/usr/lib/postgresql/16/bin`). Staging is still the real test before production.
 - `supabase/tests/rls.sql`: paste into the SQL editor. It runs in a transaction and rolls back, and fails loudly if crew can read money or someone else's row.
 - `deno test --node-modules-dir=none _shared/` (run inside `supabase/functions`): Slack signature check, Notion Shoot → ticket mapping, calendar feed. CI runs it.
-- Playwright tests for owner / partner / crew come in M5.
+- Playwright E2E (`e2e/`): see **Testing and releasing**.
+
+## Testing and releasing
+
+Three stages. Only the last one costs anything.
+
+1. **`next` → staging (automatic, free).** Feature branches open PRs into `next`. Every PR into `next` and every push to `next` runs `staging.yml` in GitHub Actions:
+   typecheck + build → new migrations applied to **staging only** → `rls.sql` must print `RLS OK` → every Edge Function deployed to staging → API smoke on staging → `scripts/seed-staging.mjs` → Playwright E2E, **three full runs**, phone (390×844) and laptop (1280×800).
+   The Playwright report and screenshots are attached to the run (Artifacts), and the pass counts are on the run's summary page.
+   Staging only: the scripts get `CREWHUB_ONLY=staging` and refuse prod; the seed script only knows the staging ref.
+2. **Previews (automatic, free).** `preview.yml` builds against **staging** and publishes a Netlify draft deploy: PRs into `next` at https://pr--ninety9-crewhub.netlify.app (link commented on the PR), pushes to `next` at https://preview--ninety9-crewhub.netlify.app. Draft deploys use no credits. Never production data.
+3. **Production (manual, 15 Netlify credits).** Only after `staging` is green on `next`: merge `next` → `main` (that runs `migrate.yml` and `functions.yml` for prod), then Actions → **deploy** → Run workflow, confirm `deploy-crewhub`. Any other text stops it before it builds.
+
+**Staging test data** (`scripts/seed-staging.mjs`, safe to re-run): 6 fake clients (one private, Thumbtack-style), 6 fake crew at $25/h, 25 shoots from 10 days ago to 30 days out (one today, held by E2E Crew One) with tickets in every state, edits in every step, availability, hours (pending / approved / paid), requests, board posts, gear, deliverables, two Resources pages and one Booking intake request (its budget and contact in the owner-only table). Every email is `@example.test`; no real client or crew names. It also makes the E2E logins (owner, partner, two crew, one unlinked) with new random passwords each run, written to `e2e/.auth/accounts.json` (git-ignored, never printed).
+
+**Staging and Slack / Notion:** staging has no `NOTION_TOKEN`, `SLACK_BOT_TOKEN` or `SLACK_SIGNING_SECRET` (the `health` function reports them missing), so nothing on staging can post to the real Slack or touch Notion. Second guard anyway: seeded tickets are marked as already posted, every trigger that calls `notify()` is paused while the seed writes, and `notify-send` and claim alerts never push or DM an `@example.test` person (the in-app Inbox row is still made).
+
+**What E2E covers** (`e2e/*.spec.ts`, 66 tests × phone and laptop, each repeated E2E_REPEAT times (default 1); the main ones): owner lands on Command and every "Needs you" row opens the right screen; every owner tab loads (Office and Booking intake included); claim flow (new login picks a name → owner approves on Crew hub → setup → Hub); crew grab a ticket, log hours and send Ask Zuhayr; owner replies on Crew hub (crew get it in Inbox) and approves the hours on Pay; crew open today's shoot page from the Hub and check in; owner offers an open part on a shoot page and crew accept it from the Hub; clock in/out makes a pending timesheet entry; owner closes a pay period on Payroll and crew see only their own statement; Team cards show crew no phone or email; Resources are readable but not editable by crew (RLS checked directly too); partner lands on Creative and sees no `$` or pay wording on any screen or team page, no Quotes, Payroll or Office, and Booking intake without budget, Deal Desk notes or contact details; crew never see Command, Crew hub, Office, Booking intake, Pay, Payroll, Quotes, People or Settings, and see `$` only on their own Hours; Command task ticks (Undo sends nothing; without Undo it saves) on two fixed fixture tasks; MEGA folders: owner "Make folders now" queues the shoot and "MEGA has not run yet" shows to Zuhayr only (the sorter never runs for staging: no MEGA secrets), crew get the team folder link only for shoots they hold and the client link only while Zuhayr has it shared; crew tasks (New task sheet → crew Needs you → Done, Undo, Done; crew B can't see or tick it); crew get Raw / Delivery links only for their own tickets; Delivered on an edit moves it to In review with the Delivery link and tells Zuhayr; only Zuhayr changes a client's kind, and only he sees MEGA last run (empty on staging); Done uploading changes the chip and Home's button moves to Log hours; All tickets keeps its sort through a reload, Move to client only on _Inbox folders and only for Zuhayr; crew never see Tentative-shoot tickets and see private clients only as "Private clients"; the login page has no console errors under the live CSP; Agents (0042): #/command/agents opens Sales desk on Agents, grouped by kind, Tell everyone lists the active agents, crew and partner never get it; Availability (0044): a preset fills 14 days, nothing saved until Save, Save keeps exactly it; owner assigns from the picker, crew tap Got it on Home, owner sees "seen"; Connect MEGA (0043): email → Shared → accept steps → Done, crew one never sees the email; job brief (0048): owner edits, crew on the shoot get What to do with the contact and "Brief updated", crew not on it and open jobs never get the contact; Autopilot (0046) owner only; bottom bar on phones, sidebar on laptops; no console errors (a failed request shows its path); no sideways scrolling on phones. Each test makes its own rows (`E2E job/request/hours/period/Claim <tag>`) or resets the seeded row it uses, and cleans up.
+
+Run E2E yourself (needs `SUPABASE_ACCESS_TOKEN`): `node scripts/seed-staging.mjs`, build with the staging URL + publishable key and `VITE_E2E=1`, then `npx playwright test`. `VITE_E2E=1` exposes the Supabase client on `window` so tests can sign in with a password; production builds never set it.
 
 ## Live sync (M4)
 
@@ -125,7 +145,7 @@ The schedule (`0008_sync_cron.sql`) uses pg_cron + pg_net inside Supabase. pg_cr
 
 ### Setup after the first deploy
 
-1. Supabase secrets (staging and prod): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER` (each dashboard key at least 16 random characters).
+1. Supabase secrets (prod; staging deliberately has no Notion or Slack secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER` (each dashboard key at least 16 random characters).
 2. Notion webhook: in the CrewHub integration, add a webhook subscription to `https://<ref>.supabase.co/functions/v1/notion-webhook` for page events. Notion sends a verification token; read it as owner with `select value from app_config where key = 'notion_webhook_verification_token'` and paste it into Notion.
 3. Slack app → Interactivity → Request URL: `https://<ref>.supabase.co/functions/v1/slack-actions`. Bot scopes: `chat:write`, `im:write`, `users:read`, `users:read.email`.
 4. Optional: add a text property named `CrewHub` to the Shoots database. Until it exists the sync skips writing back to Notion.
@@ -141,7 +161,7 @@ Keys and tokens live **only** in Netlify (Site settings → Environment variable
 Edge Function secrets (Supabase → Edge Functions → Secrets): `NOTION_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `DASHBOARD_KEY_OWNER`, `DASHBOARD_KEY_PARTNER`, and `GH_DISPATCH_TOKEN` (starts the MEGA sorter workflow, 0037). `MEGA_EMAIL` / `MEGA_PASSWORD` live in GitHub Actions secrets, not Supabase. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
 
 ### Deploys
-`deploy.yml` builds `main` in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`). Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`. Pull requests get the preview address above from `preview.yml` (same Netlify site, never `--prod`).
+`deploy.yml` builds in GitHub Actions and publishes to Netlify with the CLI (secret `NETLIFY_AUTH_TOKEN`), only when run by hand with confirm `deploy-crewhub`. Netlify's own Git builds are stopped for this site because the free plan only builds commits by Netlify team members. Branches are checked by `ci.yml`. `next` and PRs into it get the staging previews from `preview.yml` (same Netlify site, never `--prod`).
 
 ## HUB System (M5)
 

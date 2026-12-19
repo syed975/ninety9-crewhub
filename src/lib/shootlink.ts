@@ -49,6 +49,7 @@ function scrollWhenDrawn(elId: string): void {
 export function closeShoot(ctx: Ctx): void {
   const to = backTo;
   backTo = 'shoots';
-  clearShootLink();
-  if (to === 'shoots') ctx.refresh(); else ctx.go(to);
+  // go() clears ?shoot= itself. Leaving it set until then lets go() tell "Back from a shoot
+  // page" from "tapped the open tab", so Back to Schedule keeps the list's scroll position.
+  if (to === 'shoots') { clearShootLink(); ctx.refresh(); } else ctx.go(to);
 }

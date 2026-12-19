@@ -104,7 +104,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     me,
     partnerMoney: false,
     refresh: (m) => { void draw(m); },
-    go: (key, section) => { if (key === current && !viewing && !section) scrollMemo.delete(current); clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); if (section) askSeg(current, section); saveTab(me.id, current); void draw(undefined, section); },
+    // Tapping the open tab goes to its top; Back from a shoot page (?shoot= still set) keeps the scroll.
+    go: (key, section) => { if (key === current && !viewing && !section && !shootParam()) scrollMemo.delete(current); clearShootLink(); viewing = null; key = resolveTab(key); current = has(key) ? key : homeTab(navRole, tabs.map((t) => t.key)); if (section) askSeg(current, section); saveTab(me.id, current); void draw(undefined, section); },
     back: () => { viewing = null; void draw(); },
     openPerson: (id) => { viewing = id; void draw(); },
     editSetup: () => { void editSetup(); },
@@ -413,10 +414,16 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   let t: number | undefined;
   unsubscribe = onChanges(['tickets', 'edits', 'hours', 'board', 'rsvps', 'shot_list', 'gear', 'needs', 'deliverables', 'hub_blocks'], () => {
     if (viewing || tabs.find((x) => x.key === current)?.def.noLiveRedraw) return;
-    // Someone is typing in this tab: don't wipe it. The next change or tab switch redraws.
-    const typing = document.activeElement;
-    if (typing && pane.contains(typing) && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)) return;
-    clearTimeout(t); t = window.setTimeout(() => whenSettled(() => { void draw(); }), 400);
+    // Someone is typing in this tab, or has a fold with a form open (Request changes, Approve,
+    // Send for review): don't wipe it. Checked again when the redraw is due, since the change
+    // can land a moment before they start typing. The next change or tab switch redraws.
+    const busy = () => {
+      const a = document.activeElement;
+      if (a && pane.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+      return !!pane.querySelector('details[open] :is(textarea, input:not([type=checkbox]):not([type=radio]), select)');
+    };
+    if (busy()) return;
+    clearTimeout(t); t = window.setTimeout(() => whenSettled(() => { if (!busy()) void draw(); }), 400);
   });
 }
 

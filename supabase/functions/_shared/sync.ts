@@ -29,6 +29,7 @@ import { megaFolders } from './mega_step.ts';
 import { runAutopilot } from './autopilot.ts';
 import { type Lease, sendOnce, withLease } from './slack_once.ts';
 import { shootWrites, writePending } from './shoot_writes.ts';
+import { keyFromLine } from './shoot_writes_map.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -115,7 +116,15 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
   // F62 (0074): Slate's own fields on the shoot (spot count, a client Zuhayr picked) and the
   // write-back queue. A change made on the Tickets screen that hasn't reached Notion yet: leave the
   // page alone this round, or this sync would undo it. Before 0074 the columns don't exist: old rules.
-  const { data: mine } = await db.from('shoots').select('id, spots, client_locked, client_id').eq('notion_id', f.notionId).maybeSingle();
+  let { data: mine } = await db.from('shoots').select('id, spots, client_locked, client_id').eq('notion_id', f.notionId).maybeSingle();
+  // A page Slate made whose notion_id save didn't land yet (its CrewHub line has the key): link it to
+  // that shoot, never add a twin shoot for it (finding 5, shoot_writes_map.ts pageOnce).
+  const key = mine ? null : keyFromLine(plain(page.properties[SHOOT_PROPS.crewhub]));
+  if (key) {
+    const { data: linked } = await db.from('shoots').update({ notion_id: f.notionId }).eq('id', key).is('notion_id', null)
+      .select('id, spots, client_locked, client_id').maybeSingle();
+    if (linked) mine = linked;
+  }
   if (mine && await writePending(mine.id)) return `${f.title}: waiting on a Slate change`;
   // "<title> · <day> <time> · <place>" for DMs and notifications.
   const facts = `${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`;

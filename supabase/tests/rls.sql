@@ -7989,6 +7989,11 @@ do $$ declare n int; begin
   if n <> 1 then raise exception 'FAIL: claim %', n; end if;
   select count(*) into n from public.shoot_writes_claim() w where w.shoot_id = '00000000-0000-0000-0000-0000007400a1';
   if n <> 0 then raise exception 'FAIL: claimed twice'; end if;
+  -- Died on its 3rd try: the next claim marks it error instead of leaving it working forever.
+  update public.shoot_writes set tries = 3, locked_at = now() - interval '6 minutes' where shoot_id = '00000000-0000-0000-0000-0000007400a1';
+  perform public.shoot_writes_claim();
+  if not exists (select 1 from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status = 'error' and tries = 3) then
+    raise exception 'FAIL: dead write still working'; end if;
 end $$;
 reset role;
 

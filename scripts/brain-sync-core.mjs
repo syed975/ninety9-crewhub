@@ -222,6 +222,8 @@ export async function syncOnce(o) {
   const branchFiles = writeBackFrom && o.git ? listBranchFiles(o.git) : [];
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
     commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, calendar,
+    // Changes every 2 h, so a quiet day still gets past the hash stop below and refreshes calendar-sync.json.
+    calTick: calendar ? Math.floor(now / 7200e3) : null,
     ...(branchFiles.length ? { branch: branchFiles.map((f) => f.sha) } : {}) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
@@ -240,9 +242,11 @@ export async function syncOnce(o) {
   // ------------------------------------------------------------ 2. write-back (prod only)
   const changed = [];
   if (writeBackFrom) {
-    const writeIfChanged = async (rel, obj) => {
+    // maxAgeH: rewrite an unchanged file once its as_of is this old (the reader skips stale files).
+    const writeIfChanged = async (rel, obj, maxAgeH = Infinity) => {
       const old = await readJson(join(brain, rel));
-      if (old && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...obj, as_of: null })) return;
+      const fresh = !(now - new Date(old?.as_of ?? 0) >= maxAgeH * 3600e3);
+      if (old && fresh && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...obj, as_of: null })) return;
       await mkdir(join(brain, '.tools', 'state'), { recursive: true });
       await writeFile(join(brain, rel), JSON.stringify(obj, null, 2) + '\n');
       changed.push(rel);
@@ -353,7 +357,7 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
     });
 
     // F57: the Remote helper's Google Calendar list.
-    if (calendar) await writeIfChanged('.tools/state/calendar-sync.json', calendarFile(calendar, now));
+    if (calendar) await writeIfChanged('.tools/state/calendar-sync.json', calendarFile(calendar, now), 2); // the Remote helper skips it after 6 h
 
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),

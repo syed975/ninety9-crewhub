@@ -577,6 +577,9 @@ grant execute on function public.tm_dismiss(text, uuid, text) to authenticated, 
 create or replace function public.shoot_writes_claim() returns setof public.shoot_writes
 language plpgsql security definer set search_path = public as $$
 begin
+  -- A write whose function died on its 3rd try: give up, so the shoot syncs from Notion again.
+  update shoot_writes set status = 'error', error = coalesce(error, 'Stopped after 3 tries'), locked_at = null
+   where status = 'working' and tries >= 3 and locked_at < now() - interval '5 minutes';
   return query
     update shoot_writes w set status = 'working', tries = w.tries + 1, locked_at = now()
      where w.id in (

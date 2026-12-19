@@ -156,3 +156,15 @@ Deno.test('Sales desk: an exported note missing from the brain is written again'
   assert((await readFile(join(brain, rel), 'utf8')).includes('to: Deal Desk'));
   await Deno.remove(brain, { recursive: true });
 });
+
+Deno.test('calendar file: unchanged events still refresh as_of after 2 h (the Remote helper skips it after 6 h)', async () => {
+  const brain = await copyBrain();
+  const db = fakeDb();
+  const query = (project: string, sql: string) => sql.includes("'public.cal_events'") ? Promise.resolve([{ ok: true }])
+    : sql.includes('cal_events(60)') ? Promise.resolve([{ e: [] }]) : db.query(project, sql);
+  const file = '.tools/state/calendar-sync.json';
+  const run = async (hours: number) => (await syncOnce({ brain, sha: 'abc1234', target: 'prod', query,
+    now: new Date(now.getTime() + hours * 3600e3), log: quiet })).changed.includes(file);
+  assertEquals([await run(0), await run(1), await run(3)], [true, false, true]);
+  await Deno.remove(brain, { recursive: true });
+});

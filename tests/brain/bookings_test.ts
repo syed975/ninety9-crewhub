@@ -7,7 +7,8 @@ const today = '2026-12-11';
 Deno.test('dates: explicit only, next one from today', () => {
   assertEquals(findDate('Sat 12/12 7 PM', today), '2026-12-12');
   assertEquals(findDate('Jan 4', today), '2027-01-04');
-  assertEquals(findDate('12/1', today), '2027-12-01');
+  assertEquals(findDate('12/1', today), '2026-12-01'); // recent past stays this year (dropped later)
+  assertEquals(findDate('9/1', today), '2027-09-01'); // more than 60 days ago: next year
   assertEquals(findDate('2027-02-03', today), '2027-02-03');
   assertEquals(findDate('2/30', today), null);
   assertEquals(findDate('next Friday', today), null);

@@ -5,10 +5,10 @@
 // A failure goes back to queued (3 tries), then error: the sync stops waiting on it (Notion wins again)
 // and the Tickets screen shows the reason.
 import { admin, logSync } from './db.ts';
-import { createPage, DS, getDataSource, updatePage } from './notion.ts';
+import { createPage, DS, getDataSource, queryAll, updatePage } from './notion.ts';
 import type { PersonLite } from './mapping.ts';
 import type { Schema } from './sales_desk.ts';
-import { shootWriteProps, type PartNow, type ShootNow } from './shoot_writes_map.ts';
+import { pageOnce, shootWriteProps, type PartNow, type ShootNow } from './shoot_writes_map.ts';
 
 type Claimed = { id: string; shoot_id: string; tries: number };
 
@@ -41,13 +41,18 @@ export async function shootWrites(): Promise<string> {
           ok++;
           continue;
         }
-        const page = await createPage(DS.shoots, props);
+        // A retry after a lost notion_id save finds the page it made last time (pageOnce, finding 5).
+        const page = await pageOnce(w.shoot_id, s as ShootNow, props, schema,
+          (filter) => queryAll(DS.shoots, filter), (p) => createPage(DS.shoots, p));
         notionId = page.id;
+        if (page.found) await updatePage(notionId, props);
       } else {
         await updatePage(notionId, props);
       }
       // notion_crew = what Notion now says, so the #tickets posting rule (shouldPost) agrees at once.
-      await db.from('shoots').update({ notion_id: notionId, ...(crew ? { notion_crew: crew } : {}) }).eq('id', w.shoot_id);
+      // A failed save fails the write (it retries and pageOnce finds the page), never a silent second page.
+      const { error: saveErr } = await db.from('shoots').update({ notion_id: notionId, ...(crew ? { notion_crew: crew } : {}) }).eq('id', w.shoot_id);
+      if (saveErr) throw new Error(`save notion_id ${notionId}: ${saveErr.message}`);
       await db.from('shoot_writes').update({ status: 'done', done_at: new Date().toISOString(), error: null }).eq('id', w.id);
       ok++;
     } catch (e) {

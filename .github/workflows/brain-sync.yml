@@ -2,7 +2,7 @@
 # scripts/brain-sync.mjs does the work; see its header for exactly which brain files it may write
 # (.tools/state/crewhub-task-done.json, .tools/state/crewhub-answers.json, new Handoffs/ notes).
 #
-# Kept cheap (private repo, free Actions minutes): hourly 8 AM–11 PM Central only, no npm install
+# Kept cheap: every 20 min 7 AM–midnight Central only (R63, plus the 0075 pg_cron kick), no npm install
 # (the runner's own Node, no dependencies), sparse checkouts, 3-minute cap, and no database or
 # brain write when nothing changed (same brain commit, day, ticks and answers).
 # The cron is in UTC and covers both CST (UTC-6) and CDT (UTC-5); the first step skips the one
@@ -38,7 +38,9 @@ on:
   repository_dispatch:
     types: [brain-sync]
   schedule:
-    - cron: '17 1,4,13,16,19,22 * * *'  # every 3 h while awake (was hourly), to stay in free minutes
+    # Every 20 min, 7 AM–midnight Central (repo is public, minutes are free). GitHub runs short crons
+    # late, so prod's pg_cron (0075 brain_sync_tick) also dispatches it every 20 min; this is the backup.
+    - cron: '7,27,47 0-5,13-23 * * *'
   workflow_dispatch:
     inputs:
       target:
@@ -54,14 +56,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Only 8 AM–11 PM Central
+      - name: Only 7 AM–midnight Central
         id: gate
         run: |
           H=$(TZ=America/Chicago date +%-H)
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "repository_dispatch" ] || { [ "$H" -ge 8 ] && [ "$H" -le 23 ]; }; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "repository_dispatch" ] || { [ "$H" -ge 7 ] && [ "$H" -le 23 ]; }; then
             echo "run=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "Outside 8 AM–11 PM Central ($H:xx); skipping."
+            echo "Outside 7 AM–midnight Central ($H:xx); skipping."
           fi
       # Only the scripts folder of this repo (brain-sync.mjs, brain-sync-core.mjs, brain-snapshot.mjs).
       - uses: actions/checkout@v4

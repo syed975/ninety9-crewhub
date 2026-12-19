@@ -104,3 +104,48 @@ export function shootWriteProps(s: ShootNow, parts: PartNow[], people: PersonLit
   }
   return { props, crew, skipped };
 }
+
+// ---------------------------------------------------------------- one Notion page per shoot (finding 5)
+// A new Shoots page carries a hidden key in its CrewHub line ("slate:<shoot id>") until the sync's
+// writeBack replaces that line with the ticket summary. A retry (the notion_id save failed, or the
+// function died after createPage) finds the page by that key instead of making a second one, and
+// the sync (syncShootPage) links a page with the key to the Slate shoot instead of adding a twin.
+
+/** The key written into the CrewHub line of a page Slate creates. */
+export const slateKey = (shootId: string) => `slate:${shootId}`;
+
+/** The Slate shoot id in a CrewHub line, or null. */
+export function keyFromLine(line: string | null | undefined): string | null {
+  const m = /\bslate:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(line ?? '');
+  return m ? m[1].toLowerCase() : null;
+}
+
+/**
+ * The Notion query filter that finds an earlier page for this shoot: by key when the CrewHub text
+ * property exists, else by exact title + day (older schema). null: no safe way to look.
+ */
+export function findFilter(shootId: string, s: Pick<ShootNow, 'title' | 'day'>, schema: Schema): unknown | null {
+  const P = SHOOT_PROPS;
+  if (schema[P.crewhub]?.type === 'rich_text') return { property: P.crewhub, rich_text: { contains: slateKey(shootId) } };
+  const titleName = Object.entries(schema).find(([, p]) => p.type === 'title')?.[0];
+  if (!titleName || !s.day || schema[P.date]?.type !== 'date') return null;
+  return { and: [{ property: titleName, title: { equals: s.title.slice(0, 1900) } }, { property: P.date, date: { equals: s.day } }] };
+}
+
+/**
+ * The page id for this shoot: an earlier page found with findFilter, else a new one (with the key in
+ * its CrewHub line). find/create are the Notion calls, passed in so this is tested without network.
+ */
+export async function pageOnce(shootId: string, s: Pick<ShootNow, 'title' | 'day'>, props: Record<string, unknown>, schema: Schema,
+  find: (filter: unknown) => Promise<{ id: string }[]>, create: (props: Record<string, unknown>) => Promise<{ id: string }>,
+): Promise<{ id: string; found: boolean }> {
+  const filter = findFilter(shootId, s, schema);
+  if (filter) {
+    const hit = (await find(filter))[0];
+    if (hit) return { id: hit.id, found: true };
+  }
+  const withKey = schema[SHOOT_PROPS.crewhub]?.type === 'rich_text'
+    ? { ...props, [SHOOT_PROPS.crewhub]: { rich_text: [{ type: 'text', text: { content: `CrewHub · new from Slate · ${slateKey(shootId)}` } }] } }
+    : props;
+  return { id: (await create(withKey)).id, found: false };
+}

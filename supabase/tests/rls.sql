@@ -7989,6 +7989,11 @@ do $$ declare n int; begin
   if n <> 1 then raise exception 'FAIL: claim %', n; end if;
   select count(*) into n from public.shoot_writes_claim() w where w.shoot_id = '00000000-0000-0000-0000-0000007400a1';
   if n <> 0 then raise exception 'FAIL: claimed twice'; end if;
+  -- Died on its 3rd try: the next claim marks it error instead of leaving it working forever.
+  update public.shoot_writes set tries = 3, locked_at = now() - interval '6 minutes' where shoot_id = '00000000-0000-0000-0000-0000007400a1';
+  perform public.shoot_writes_claim();
+  if not exists (select 1 from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status = 'error' and tries = 3) then
+    raise exception 'FAIL: dead write still working'; end if;
 end $$;
 reset role;
 
@@ -8021,6 +8026,30 @@ select set_config('request.jwt.claims', '{"role":"anon"}', true);
 do $$ begin
   perform pg_temp.rls_expect($q$select * from public.shoot_writes$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.tm_list()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- ================================================================ 75 brain-sync tick (R63)
+-- pg_cron kicks the full brain-sync every 20 min, 7 AM–midnight Central, prod only, 15-min gap.
+do $$ begin
+  if has_function_privilege('authenticated', 'public.brain_sync_tick()', 'execute')
+     or has_function_privilege('anon', 'public.brain_sync_tick()', 'execute')
+     or has_function_privilege('authenticated', 'public.brain_sync_tick_due(timestamptz, timestamptz)', 'execute') then raise exception 'FAIL: brain_sync_tick grants'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-brain-sync-tick' and command like '%brain_sync_tick()%') then
+    raise exception 'FAIL: no crewhub-brain-sync-tick cron job'; end if;
+  -- 7:02 AM and 11:42 PM CST run; 6:42 AM and 12:02 AM don't; summer time too; 10 min after a kick doesn't.
+  if not public.brain_sync_tick_due('2026-12-18 13:02+00', null) or not public.brain_sync_tick_due('2026-12-19 05:42+00', null)
+     or public.brain_sync_tick_due('2026-12-18 12:42+00', null) or public.brain_sync_tick_due('2026-12-19 06:02+00', null)
+     or not public.brain_sync_tick_due('2026-07-01 12:02+00', null) or public.brain_sync_tick_due('2026-07-01 11:42+00', null)
+     or public.brain_sync_tick_due('2026-12-18 18:00+00', '2026-12-18 17:50+00')
+     or not public.brain_sync_tick_due('2026-12-18 18:00+00', '2026-12-18 17:44+00') then raise exception 'FAIL: brain_sync_tick_due rule'; end if;
+end $$;
+-- Not prod (local / staging functions_url): never kicks.
+set local role service_role;
+do $$ begin
+  if (select value from public.app_config where key = 'functions_url') not like '%oghbznqrrsslqutkgsaz%' or not exists (select 1 from public.app_config where key = 'functions_url') then
+    if public.brain_sync_tick() then raise exception 'FAIL: brain_sync_tick kicked off prod'; end if;
+  end if;
 end $$;
 reset role;
 

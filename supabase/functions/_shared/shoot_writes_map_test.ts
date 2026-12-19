@@ -1,6 +1,6 @@
 // deno test supabase/functions — Tickets screen edits → Notion Shoots properties (F62).
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { crewTags, shootWriteProps, to24, type PartNow, type ShootNow } from './shoot_writes_map.ts';
+import { crewTags, findFilter, keyFromLine, pageOnce, shootWriteProps, slateKey, to24, type PartNow, type ShootNow } from './shoot_writes_map.ts';
 import { matchCrew, planTickets, shootFacts, type PersonLite } from './mapping.ts';
 import type { NotionPage } from './notion.ts';
 import type { Schema } from './sales_desk.ts';
@@ -80,4 +80,45 @@ Deno.test('round trip: what we write, the next sync plans the same (assign survi
   assertEquals(plan.cancel, []);
   assertEquals(plan.create.filter((t) => t.part === 'shoot'), []);
   assertEquals(plan.update.filter((u) => 'person_id' in u.fields || 'status' in u.fields), []);
+});
+
+// Finding 5: a retry after a lost notion_id save must not make a second Notion page.
+const SID = '00000000-0000-0000-0000-0000007400a1';
+const withHub: Schema = { ...schema, CrewHub: { type: 'rich_text' } };
+
+Deno.test('slate key: written and read back from the CrewHub line', () => {
+  assertEquals(keyFromLine(`CrewHub · new from Slate · ${slateKey(SID)}`), SID);
+  assertEquals([keyFromLine('CrewHub · Shoot: open'), keyFromLine(null), keyFromLine('slate:not-a-uuid')], [null, null, null]);
+});
+
+Deno.test('pageOnce: first run creates one page with the key; a retry finds it and creates nothing', async () => {
+  const pages: { id: string; props: Record<string, unknown> }[] = [];
+  const line = (p: Record<string, unknown>) => ((p.CrewHub as any)?.rich_text?.[0]?.text?.content ?? '') as string;
+  const find = (f: any) => Promise.resolve(pages.filter((p) => line(p.props).includes(f.rich_text.contains)));
+  const create = (props: Record<string, unknown>) => { const pg = { id: `page-${pages.length + 1}`, props }; pages.push(pg); return Promise.resolve(pg); };
+  const { props } = shootWriteProps(shoot(), [], people, withHub);
+  const a = await pageOnce(SID, shoot(), props, withHub, find, create);
+  // The notion_id save failed here; the write retries.
+  const b = await pageOnce(SID, shoot(), props, withHub, find, create);
+  assertEquals([a, b, pages.length], [{ id: 'page-1', found: false }, { id: 'page-1', found: true }, 1]);
+  assertEquals(keyFromLine(line(pages[0].props)), SID);
+  // Another shoot still gets its own page.
+  const c = await pageOnce('00000000-0000-0000-0000-0000007400a2', shoot(), props, withHub, find, create);
+  assertEquals([c.found, pages.length], [false, 2]);
+});
+
+Deno.test('findFilter: by key, else by title + day, else no lookup', () => {
+  assertEquals(findFilter(SID, shoot(), withHub), { property: 'CrewHub', rich_text: { contains: slateKey(SID) } });
+  assertEquals(findFilter(SID, shoot(), schema), { and: [{ property: 'Shoot', title: { equals: 'Elevation – Thursday service' } }, { property: 'Date', date: { equals: '2026-12-17' } }] });
+  assertEquals(findFilter(SID, shoot({ day: null }), schema), null);
+});
+
+Deno.test('pageOnce without a CrewHub property: no key written, title + day lookup still stops a twin', async () => {
+  const made: Record<string, unknown>[] = [];
+  let found: { id: string }[] = [];
+  const create = (p: Record<string, unknown>) => { made.push(p); found = [{ id: 'page-x' }]; return Promise.resolve({ id: 'page-x' }); };
+  const { props } = shootWriteProps(shoot(), [], people, schema);
+  await pageOnce(SID, shoot(), props, schema, () => Promise.resolve(found), create);
+  const again = await pageOnce(SID, shoot(), props, schema, () => Promise.resolve(found), create);
+  assertEquals([made.length, 'CrewHub' in made[0], again.found], [1, false, true]);
 });

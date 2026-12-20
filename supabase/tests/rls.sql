@@ -8203,5 +8203,25 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 78 Stats speed (F66)
+-- money_one_offs() is money: server only, like money_booked(). Its rows follow 0071's rules
+-- (section 71's test leads: the deposit lead counts on its shoot's day; plans and Yes don't count).
+reset role;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.money_one_offs()', 'execute')
+     or has_function_privilege('anon', 'public.money_one_offs()', 'execute') then
+    raise exception 'FAIL: money_one_offs is callable by app users'; end if;
+  if not exists (select 1 from public.money_one_offs() where notion_id = 'rls71-deposit' and value = 300 and day = '2002-02-28') then
+    raise exception 'FAIL: money_one_offs: deposit lead not on its shoot day'; end if;
+  if exists (select 1 from public.money_one_offs() where notion_id in ('rls71-plan', 'rls71-yes', 'rls71-lost')) then
+    raise exception 'FAIL: money_one_offs counts a plan, a Yes or a Lost deal'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.money_one_offs()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

@@ -2,7 +2,9 @@
 //   Close it      hot leads (a client said yes / agreed), above everything while one is open: wake
 //                 the owner chat (once per deal per hour)
 //   01 Today      next shoot: time, client, address, crew, NAVIGATE
-//   02 Agents     Run now per agent; long-press (or ⋯) for Pause / Resume / last result
+//   Health        F65: each server check green / red with since (healthcard.ts, 0077)
+//   02 Agents     F70: the Agents board (agentboard.ts): value, wins, Running / Waiting / Up next /
+//                 Done today / Failed, tap an agent for its timeline and Run now / Pause / Resume
 //   03 Approve    every client text an agent drafted, $2,000+ quotes and monthly plans, the audits
 //   04 Money      booked and collected this month against the $12K goal, who owes us
 //   05 Master     PAUSE ALL (everything) / PAUSE OUTREACH (flip cover + confirm), REFRESH
@@ -15,18 +17,24 @@
 // Every button is a 64 px pad with an LED: grey idle, blue ready, amber pulsing in progress,
 // green done, red failed. A press only writes a remote_commands row; the server fires the Remote
 // runner and the agents. Live state comes from Realtime, plus a 10 s re-read only while a press is
-// open. One call loads the screen (cockpit_panel).
+// open. One call loads the screen (cockpit_view, 0071: cockpit_panel with Booked and Today fixed).
 import '../styles/cockpit.css';
+import '../styles/remotefinish.css'; // F59
 import { h } from '../lib/dom';
 import { ask } from '../lib/ask';
 import { toast } from '../lib/undo';
-import { ago, clock, day } from '../lib/when';
+import { ago, day } from '../lib/when';
 import {
-  cockpitPanel, hotSeen, isOpen, mapsLink, money, onPress, openPresses, press, route,
-  type AgentCard, type Card, type CmdKind, type Cockpit, type Decision, type Press,
+  cockpitPanel, hotSeen, isOpen, macLine, mapsLink, money, onPress, openPresses, press, route,
+  type Card, type CmdKind, type Cockpit, type Decision, type Press,
 } from '../lib/cockpit';
 import type { Ctx } from '../modules/types';
 import { dropSheet } from './drop';
+import { healthCard } from './healthcard'; // F65
+import { ckGroup, crewLinks, officeLinks } from './remotegroups'; // F68
+import { weekGlance } from './glance'; // F68
+import { mountBoard } from './agentboard'; // F70
+import { takeSeg } from '../lib/nav';
 
 type Led = 'idle' | 'ready' | 'run' | 'done' | 'fail';
 const MUTE_KEY = 'crewhub-cockpit-mute';
@@ -34,12 +42,13 @@ const SEEN_KEY = 'crewhub-cockpit-hot-seen';
 const POLL_MS = 10000;
 const DONE_FOR_MS = 30 * 60e3; // a pad stays green this long after its press finished
 const OUTREACH = ['closer', 'email', 'linkedin'];
-// Mac-bound agents (scheduled tasks on Zuhayr's Mac): "Mac offline" shows on these.
-const MAC_BOUND = ['closer', 'deal', 'email', 'linkedin', 'research', 'systems'];
 const ACTION_SUB: Record<string, string> = {
-  scan: 'Booking Scanner · all chats, 7 days', pdf: 'Today + addresses', leads: 'Runs the Researcher', follow: 'Emails + Thumbtack',
-  deposits: 'Polite reminders', audits: '5 per run', owes: 'Money check', callsheet: 'Posts to #shoots', brief: 'To your phone', usage: 'Limits + spend',
+  scan: 'Booking Scanner · all chats, 7 days', pdf: 'Printable · next 14 days', leads: 'Runs the Researcher', follow: 'Emails + Thumbtack',
+  deposits: 'Polite reminders', audits: '5 per run', owes: 'Money check', callsheet: 'Posts to #shoots', brief: 'Today, from Slate', usage: 'What Slate knows',
 };
+// F59 (0070): answered by Slate in the same tap (no agent). Their pad shows the answer's first line.
+const INSTANT = ['owes', 'pdf', 'brief', 'usage'];
+const firstLine = (t: string | null | undefined) => (t ?? '').split('\n')[0];
 const CARD_NAME: Record<Card['type'], string> = { client_text: 'Client text', quote: 'Quote', plan: 'Monthly plan', audit: 'Audit', task: 'Task' };
 
 function muted(): boolean { try { return localStorage.getItem(MUTE_KEY) === '1'; } catch { return false; } }
@@ -104,6 +113,23 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   let routed: { agent: string; why: string | null } | null = null;
   let routeTimer: number | undefined;
   const hotKnown = seenHot();
+  // F65: loads itself once per visit; draw() moves the same element. F70: Agents row → the board.
+  const health = healthCard(() => {
+    const g = host.querySelector<HTMLDetailsElement>('#ck-g-agents');
+    if (g) g.open = true;
+    host.querySelector('#ck-agents')?.scrollIntoView({ block: 'start' });
+  });
+  const week = weekGlance(ctx); // F68: This week at a glance, loads itself once per visit like Health
+  // F70: the Agents board, loads itself and stays live; its line goes in the AGENTS tile.
+  let agentLine: string | null = null;
+  const board = mountBoard(ctx, (l) => {
+    agentLine = l;
+    const t = host.querySelector('#ck-tile-agents .ck-num');
+    if (t) t.textContent = l.toUpperCase();
+    const g = host.querySelector('#ck-g-agents .ck-tag');
+    if (g) g.textContent = l;
+  });
+  let wantAgents = takeSeg('remote') === 'agents'; // #/command/agents, Command's Agents chip, Home's line
 
   const log = () => st?.log ?? [];
   /** The latest press for a pad (kind + target). */
@@ -120,6 +146,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     alarm();
     draw();
     schedulePoll();
+    if (wantAgents && st) { wantAgents = false; board.el.scrollIntoView({ block: 'start' }); }
   }
   /** Reload soon (a press finished: agents and money may have moved). */
   function soon(ms = 2500): void { window.clearTimeout(reload); reload = window.setTimeout(() => void load(), ms); }
@@ -180,6 +207,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     watched.add(r.row.id);
     const row = { steps: [], label: target, ...r.row } as Partial<Press> & { id: string };
     if (!isOpen(row.status as Press['status'])) { result = row as Press; buzz([30, 60, 30]); }
+    // F59: a helper press says when the helper runs (Queued · helper runs at 10:07 PM).
+    else if (row.status === 'queued' && row.steps?.[0]?.startsWith('Queued')) toast(row.steps[0]);
     apply(row);
     soon(1200); // the row's label and agents from the server
     return true;
@@ -189,6 +218,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   function ledFor(p: Press | undefined, idle: string, paused = false): { led: Led; sub: string; cls: string } {
     if (p && isOpen(p.status)) {
       const step = p.steps?.length ? p.steps[p.steps.length - 1] : p.status === 'queued' ? 'Sending…' : 'Started';
+      // F59: a press waiting for the helper says when it runs, not IN PROGRESS.
+      if (p.status === 'queued') return { led: 'run', sub: step.startsWith('Queued') ? step : 'Sending…', cls: 'run queued' };
       return { led: 'run', sub: 'IN PROGRESS · ' + step, cls: 'run' };
     }
     if (p && p.status === 'failed' && Date.now() - Date.parse(p.done_at ?? p.created_at) < DONE_FOR_MS) return { led: 'fail', sub: 'FAILED · ' + (p.error ?? 'Tap to retry'), cls: 'fail' };
@@ -210,7 +241,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
 
   function panel(n: string, title: string, id: string, extra: HTMLElement | null, ...body: (HTMLElement | null)[]): HTMLElement {
     return h('section', { class: 'ck-panel', id, 'aria-labelledby': id + '-h' },
-      h('div', { class: 'ck-ph' }, h('h2', { id: id + '-h' }, `${n} · ${title}`), extra),
+      // F68: no "01 ·" numbers; the panels sit in named groups now.
+      h('div', { class: 'ck-ph' }, h('h2', { id: id + '-h', 'data-n': n }, title), extra),
       ...body);
   }
 
@@ -218,9 +250,9 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
 
   function today(): HTMLElement {
     const s = st!.next;
-    if (!s) return panel('01', 'TODAY', 'ck-today', null, h('p', { class: 'empty' }, 'No shoots on the schedule in the next 30 days.'));
+    if (!s) return panel('01', 'NEXT SHOOT', 'ck-today', null, h('p', { class: 'empty' }, 'No shoots on the schedule in the next 30 days.'));
     const when = s.day === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) ? 'Today' : day(s.day);
-    return panel('01', 'TODAY', 'ck-today', h('span', { class: 'ck-tag' }, when),
+    return panel('01', 'NEXT SHOOT', 'ck-today', h('span', { class: 'ck-tag' }, when),
       h('div', { class: 'ck-next' },
         h('div', { class: 'ck-time' }, s.time ?? 'Time TBD'),
         h('div', { class: 'ck-nt' },
@@ -329,6 +361,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         h('div', {}, h('span', { class: 'ck-k' }, 'COLLECTED'), h('b', { class: 'ck-num coll' }, money(m.collected))),
         h('div', {}, h('span', { class: 'ck-k' }, 'GOAL'), h('b', { class: 'ck-num' }, `${money(m.goal / 1000)}K`))),
       h('p', { class: 'ck-sub ck-togo' }, m.collected >= m.goal ? 'Goal hit this month.' : `${money(m.goal - m.collected)} to go this month`),
+      // 0071: what Booked is made of (retainers this month + confirmed one-off jobs this month).
+      m.booked_retainers != null ? h('p', { class: 'ck-sub' }, `Retainers ${money(m.booked_retainers)} · one-off jobs ${money(m.booked_one_offs ?? 0)}`) : null,
       svg as unknown as HTMLElement,
       h('p', { class: 'ck-k ck-owes-h' }, owes.length ? `WHO OWES US · ${money(owes.reduce((a, o) => a + Number(o.owed), 0))}` : 'WHO OWES US'),
       owes.length ? h('div', { class: 'ck-owes' }, ...owes.map((o) => {
@@ -373,71 +407,13 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
       return b;
     };
     const r = latest('refresh', 'all');
+    const rl = ledFor(r, 'Agents + Mac, now');
+    if (r && r.status === 'done' && rl.led === 'done') rl.sub = firstLine(r.result);
     return panel('05', 'MASTER', 'ck-master', h('span', { class: 'ck-tag danger' }, 'GUARDED'),
       h('div', { class: 'ck-grid3' },
         coverPad('all', allPaused, 'ALL', 'everything', 'Pause everything?', 'Every agent and the scanner stop until you resume.'),
         coverPad('outreach', outPaused, 'OUTREACH', 'Closer, Email, LinkedIn', 'Pause outreach?', 'The Closer, Email and LinkedIn stop messaging anyone.'),
-        pad({ id: 'ck-m-refresh', name: 'REFRESH', led: ledFor(r, 'agent status'), onTap: () => { void go('ck-m-refresh', 'refresh', 'all'); soon(300); } })));
-  }
-
-  // ------------------------------------------------------------ 06 agents
-
-  function agentSub(a: AgentCard): { text: string; tone: string } {
-    const mac = st!.mac.state === 'offline' && MAC_BOUND.includes(a.key);
-    const bits: string[] = [];
-    if (a.last_run) bits.push('Last ' + clock(a.last_run));
-    if (a.next_run) bits.push('Next ' + (Date.parse(a.next_run) - Date.now() > 20 * 3600e3 ? day(a.next_run.slice(0, 10)) : clock(a.next_run)));
-    if (mac) return { text: 'MAC OFFLINE' + (bits.length ? ' · ' + bits.join(' · ') : ''), tone: 'fail' };
-    if (a.state === 'paused') return { text: 'PAUSED' + (a.last_run ? ' · Last ' + clock(a.last_run) : ''), tone: 'paused' };
-    if (a.state === 'failed') return { text: 'FAILED · ' + (a.last_result ?? 'see last result'), tone: 'fail' };
-    if (a.state === 'running') return { text: 'RUNNING' + (bits.length ? ' · ' + bits.join(' · ') : ''), tone: 'run' };
-    if (bits.length) return { text: bits.join(' · '), tone: '' };
-    return { text: a.report_at ? 'Reported ' + ago(a.report_at) : 'No report yet', tone: '' };
-  }
-
-  function agents(): HTMLElement {
-    return panel('02', 'AGENTS', 'ck-agents', h('span', { class: 'ck-tag' }, 'hold for more'),
-      h('div', { class: 'ck-grid2' }, ...st!.agents.map((a) => {
-        const id = 'ck-a-' + a.key;
-        const s = agentSub(a);
-        const p = latest('run', a.key);
-        let l = ledFor(p, s.text, a.state === 'paused');
-        if (!p || !isOpen(p.status)) {
-          if (s.tone === 'fail' && l.led === 'ready') l = { led: 'fail', sub: s.text, cls: 'fail' };
-          if (s.tone === 'run' && l.led === 'ready') l = { led: 'run', sub: s.text, cls: 'run' };
-        }
-        const b = pad({ id, name: a.label, led: l, disabled: !a.id, onTap: () => void go(id, 'run', a.key) });
-        // Long-press (phone) or right-click: Pause / Resume / last result.
-        let t: number | undefined; let held = false;
-        b.addEventListener('pointerdown', () => { held = false; t = window.setTimeout(() => { held = true; buzz([12]); void agentSheet(a); }, 550); });
-        for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => window.clearTimeout(t));
-        b.addEventListener('click', (e) => { if (held) { e.stopImmediatePropagation(); e.preventDefault(); held = false; } }, true);
-        b.addEventListener('contextmenu', (e) => { e.preventDefault(); void agentSheet(a); });
-        const more = h('button', { type: 'button', class: 'ck-more', 'aria-label': `More for ${a.label}: pause, resume, last result`,
-          onclick: (() => void agentSheet(a)) as EventListener }, '⋯');
-        return h('div', { class: 'ck-agent' }, b, more);
-      })));
-  }
-
-  async function agentSheet(a: AgentCard): Promise<void> {
-    click();
-    const last = latest(['run', 'pause', 'resume'], a.key);
-    const pause = h('button', { type: 'button', class: 'btn big' }, 'Pause ' + a.label) as HTMLButtonElement;
-    const resume = h('button', { type: 'button', class: 'btn big' }, 'Resume ' + a.label) as HTMLButtonElement;
-    const close = h('button', { type: 'button', class: 'btn' }, 'Close') as HTMLButtonElement;
-    const dlg = h('dialog', { class: 'sheet ask', 'aria-label': a.label }, h('div', { class: 'sheet-body' },
-      h('div', { class: 'grip', 'aria-hidden': 'true' }), h('p', { class: 'ask-q' }, a.label),
-      h('p', { class: 'meta' }, a.last_result ? 'Last result: ' + a.last_result : 'No result reported yet.'),
-      h('p', { class: 'meta muted' }, [a.last_run ? 'Last run ' + ago(a.last_run) : null, a.next_run ? 'next ' + clock(a.next_run) : null, a.state ? 'now ' + a.state : null].filter(Boolean).join(' · ') || 'No status from the runner yet.'),
-      last?.session_url ? h('a', { class: 'linkbtn', href: last.session_url, target: '_blank', rel: 'noopener' }, 'Open last run') : null,
-      h('div', { class: 'stack mt10' }, a.state === 'paused' ? resume : pause, close))) as HTMLDialogElement;
-    pause.onclick = () => { dlg.close(); void go('ck-a-' + a.key, 'pause', a.key, {}, { q: `Pause ${a.label}?`, yes: 'Pause', detail: 'It stops until you resume it.' }); };
-    resume.onclick = () => { dlg.close(); void go('ck-a-' + a.key, 'resume', a.key); };
-    close.onclick = () => dlg.close();
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener('close', () => dlg.remove());
-    document.body.append(dlg);
-    dlg.showModal();
+        pad({ id: 'ck-m-refresh', name: 'REFRESH', led: rl, onTap: () => { void go('ck-m-refresh', 'refresh', 'all'); soon(300); } })));
   }
 
   // ------------------------------------------------------------ 07 actions
@@ -448,15 +424,15 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         const id = 'ck-x-' + x.key;
         const p = latest('action', x.key);
         const l = ledFor(p, ACTION_SUB[x.key] ?? '');
-        if (p && p.status === 'done' && x.key === 'owes' && p.result) l.sub = p.result;
+        if (p && p.status === 'done' && INSTANT.includes(x.key) && p.result && l.led === 'done') l.sub = firstLine(p.result);
         if (x.key === 'scan' && p && p.status === 'done') l.sub = `${st!.scan_new} new on Schedule`;
         return pad({ id, name: x.label + (x.risky ? ' *' : ''), led: l, risky: x.risky,
           onTap: () => void go(id, 'action', x.key, {}, x.risky ? { q: x.label + '?', yes: 'Do it', detail: riskyText(x.key) } : undefined) });
       })),
       // Grey tickets the scan (and agents, intake) put on Schedule.
       st!.grey ? h('button', { type: 'button', class: 'linkbtn ck-grey', onclick: (() => {
-        void import('../lib/schedgrey').then((m) => { m.askGreyOnly(); ctx.go('schedule'); });
-      }) as EventListener }, `${st!.grey} from texts on Schedule, not confirmed →`) : null,
+        ctx.go('tickets', 'toticket'); // F62: the To-ticket inbox has every one, whatever its date
+      }) as EventListener }, `${st!.grey} from texts, not tickets yet →`) : null,
       system());
   }
   const riskyText = (k: string) => k === 'follow' ? 'Sends follow-ups to leads who went quiet. This reaches clients.'
@@ -517,12 +493,12 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
       h('label', { for: 'ck-cmd', class: 'sr-only' }, 'Command'),
       h('div', { class: 'ck-cmdrow' }, box, send),
       h('div', { class: 'ck-cmdto' }, line, sel),
-      status && p ? h('p', { class: 'ck-status ' + status.cls }, ledEl(status.led), `${p.label}: ${p.status === 'done' ? 'DONE · ' + (p.result ?? '') : status.sub}`) : null);
+      status && p ? h('p', { class: 'ck-status ' + status.cls }, ledEl(status.led), `${p.label}: ${p.status === 'done' ? 'DONE · ' + firstLine(p.result) : status.sub}`) : null);
   }
 
   // ------------------------------------------------------------ 09 log
 
-  const WORD: Record<Press['status'], string> = { queued: 'Sending', picked: 'Started', running: 'In progress', done: 'Done', failed: 'Failed' };
+  const WORD: Record<Press['status'], string> = { queued: 'Queued', picked: 'Started', running: 'In progress', done: 'Done', failed: 'Failed' };
   const LED_OF: Record<Press['status'], Led> = { queued: 'run', picked: 'run', running: 'run', done: 'done', failed: 'fail' };
   function activity(): HTMLElement {
     const rows = logAll ? log() : log().slice(0, 8);
@@ -531,7 +507,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         ledEl(LED_OF[p.status]),
         h('div', { class: 'ck-l-m' },
           h('div', { class: 'ck-l-t' }, h('b', {}, p.label), h('span', { class: 'ck-when' }, ago(p.created_at))),
-          h('span', { class: 'ck-sub' }, `${WORD[p.status]}${p.status === 'failed' && p.error ? ' · ' + p.error : p.status === 'done' && p.result ? ' · ' + p.result
+          h('span', { class: 'ck-sub' }, p.status === 'queued' && p.steps?.[0]?.startsWith('Queued') ? p.steps[0] : `${WORD[p.status]}${p.status === 'failed' && p.error ? ' · ' + p.error : p.status === 'done' && p.result ? ' · ' + firstLine(p.result)
             : p.steps?.length ? ' · ' + p.steps[p.steps.length - 1] : ''}`),
           p.session_url ? h('a', { class: 'linkbtn ck-run', href: p.session_url, target: '_blank', rel: 'noopener' }, 'Open run') : null))))
         : h('p', { class: 'empty' }, 'No presses yet.'),
@@ -569,7 +545,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     const p = latest('drop', 'runner');
     const k = 'ck-drop';
     return panel('10', 'DROP', 'ck-drop-p', h('span', { class: 'ck-tag' }, 'to Schedule'),
-      h('p', { class: 'ck-sub' }, 'Paste a chat or attach screenshots, PDF, CSV or a calendar file. Bookings, retainers and meetings in it show up grey on the Schedule.'),
+      h('p', { class: 'ck-sub' }, 'Paste a chat or attach screenshots, PDF, CSV or a calendar file. Bookings, retainers and meetings in it show up on the Schedule as Not confirmed.'),
       h('div', { class: 'ck-grid1' }, pad({ id: k, name: 'DROP', led: ledFor(p, 'Text or files'), onTap: () => {
         click();
         dropSheet((row) => { watched.add(row.id); apply({ steps: [], label: 'Drop', ...row } as Partial<Press> & { id: string }); soon(1200); });
@@ -587,9 +563,12 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     return h('div', { class: 'ck-result ' + (ok ? 'ok' : 'bad'), role: 'status' },
       h('div', { class: 'ck-result-h' }, h('span', {}, `${ok ? 'DONE' : 'FAILED'} · ${r.label.toUpperCase()}`),
         h('button', { type: 'button', class: 'ck-x', 'aria-label': 'Close result', onclick: (() => { result = null; draw(); }) as EventListener }, '×')),
-      h('p', {}, ok ? r.result ?? 'Done.' : r.error ?? 'It did not work.'),
-      ...(r.steps ?? []).slice(-3).map((s) => h('p', { class: 'ck-sub' }, s)),
+      // F59: an answer is one line per item; the first is the summary.
+      ...(ok ? (r.result ?? 'Done.').split('\n') : [r.error ?? 'It did not work.']).slice(0, 12)
+        .map((line, i) => h('p', { class: i === 0 ? 'ck-res1' : 'ck-resl' }, line)),
+      ...(r.steps ?? []).filter((s) => s !== 'Answered from Slate').slice(-3).map((s) => h('p', { class: 'ck-sub' }, s)),
       h('div', { class: 'ck-row2' },
+        ok && r.link ? h('a', { class: 'btn small primary', href: r.link, target: '_blank', rel: 'noopener' }, 'Open schedule') : null,
         r.session_url ? h('a', { class: 'btn small', href: r.session_url, target: '_blank', rel: 'noopener' }, 'Open run') : null,
         !ok && again ? h('button', { type: 'button', class: 'btn small primary', onclick: (() => {
           result = null; const [k, t, pl] = again; void go('ck-retry', k, t, pl);
@@ -599,23 +578,48 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   // ------------------------------------------------------------ frame
 
   function head(): HTMLElement {
-    const ag = st?.agents ?? [];
-    const on = ag.filter((a) => a.state !== 'paused').length;
     const running = log().filter((p) => isOpen(p.status)).length;
-    const mac = st?.mac.state ?? 'unknown';
-    const tile = (k: string, v: string, tone: string, label: string) =>
-      h('div', { class: 'ck-tile ' + tone, role: 'group', 'aria-label': label }, h('span', { class: 'ck-k' }, k), h('b', { class: 'ck-num' }, v));
-    const mute = h('button', { type: 'button', class: 'ck-mute', 'aria-pressed': String(muted()), 'aria-label': muted() ? 'Click sound off. Turn on.' : 'Click sound on. Turn off.' },
-      muted() ? 'MUTE' : 'SND') as HTMLButtonElement;
-    mute.onclick = () => { setMuted(!muted()); click(); draw(); };
+    const mac = macLine(st?.mac); // F59: online / offline with the time / not seen yet
+    const tile = (k: string, v: string, tone: string, label: string, id?: string) =>
+      h('div', { class: 'ck-tile ' + tone, role: 'group', 'aria-label': label, ...(id ? { id } : {}) }, h('span', { class: 'ck-k' }, k), h('b', { class: 'ck-num' }, v));
+    // F70: title + three tiles. No tagline, no buttons (Tickets and the click sound are under Office).
     return h('header', { class: 'ck-head' },
-      h('div', { class: 'ck-head1' },
-        h('div', {}, h('span', { class: 'ck-k' }, 'NINETY9 // MISSION CONTROL'), h('h1', {}, 'REMOTE')),
-        mute),
+      h('div', { class: 'ck-head1' }, h('h1', {}, 'REMOTE')),
       h('div', { class: 'ck-tiles' },
-        tile('AGENTS', loaded && st ? `${on}/${ag.length} ON` : '–', on === ag.length ? 'ok' : 'warn', `${on} of ${ag.length} agents on`),
-        tile('MAC', mac === 'online' ? 'ONLINE' : mac === 'offline' ? 'OFFLINE' : 'UNKNOWN', mac === 'online' ? 'ok' : mac === 'offline' ? 'bad' : '', `Mac ${mac}`),
-        tile('RUNNING', String(running), running ? 'warn' : '', `${running} running`)));
+        tile('AGENTS', agentLine ? agentLine.toUpperCase() : '–', '', agentLine ? `Agents: ${agentLine}` : 'Agents', 'ck-tile-agents'),
+        tile('MAC', !loaded || !st ? '–' : mac.state === 'online' ? 'ONLINE' : mac.state === 'offline' ? 'OFFLINE' : 'NOT SEEN', mac.state === 'online' ? 'ok' : mac.state === 'offline' ? 'bad' : '', mac.text),
+        tile('PRESSES', running ? `${running} OPEN` : 'NONE OPEN', running ? 'warn' : '', `${running} presses in progress`)),
+      loaded && st ? h('p', { class: 'ck-sub ck-macline ' + mac.state }, mac.text) : null);
+  }
+
+  /** Office group extras: Tickets (was in the header) and the click sound switch (was SND / MUTE). */
+  function officeExtras(): HTMLElement {
+    const on = !muted();
+    const snd = h('button', { type: 'button', class: 'ap-switch' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on),
+      'aria-label': `Click sound on presses: ${on ? 'on' : 'off'}`, id: 'ck-sound' }, h('span', {})) as HTMLButtonElement;
+    snd.onclick = () => { setMuted(on); click(); draw(); };
+    return h('div', { class: 'list ck-links' },
+      h('button', { type: 'button', class: 'row tap ck-link', 'data-tab': 'tickets', onclick: (() => ctx.go('tickets')) as EventListener },
+        h('span', { class: 'grow' }, h('b', {}, 'Tickets'), h('span', { class: 'meta block' }, 'Every ticket, to assign or fix'))),
+      h('div', { class: 'row ck-link ck-soundrow' },
+        h('span', { class: 'grow' }, h('b', {}, 'Click sound'), h('span', { class: 'meta block' }, 'A short click and buzz on every press')), snd));
+  }
+
+  // F68: the panels in folding groups, most used first (remotegroups.ts). Hot leads stay on top.
+  function groups(): HTMLElement[] {
+    const nApprove = st!.approve.length + st!.decisions.length;
+    const red = !!health.querySelector('.ck-tag.danger');
+    const owes = st!.money.owes.length;
+    return [
+      ckGroup('schedule', 'Schedule', null, '', [today(), drop()]),
+      ckGroup('sales', 'Sales', nApprove ? `${nApprove} waiting` : null, nApprove ? 'warn' : '', [approve(), decisions()]),
+      ckGroup('money', 'Money', owes ? `${owes} owe us` : null, '', [gauge()]),
+      ckGroup('agents', 'Agents', agentLine, agentLine && /failed/.test(agentLine) ? 'danger' : agentLine && /need/.test(agentLine) ? 'warn' : '',
+        [board.el, command(), actions(), master(), activity()], wantAgents),
+      ckGroup('crew', 'Crew', null, '', [crewLinks(ctx)]),
+      ckGroup('health', 'Health', red ? 'Broken' : null, red ? 'danger' : '', [health], red),
+      ckGroup('office', 'Office', null, '', [officeLinks(ctx), officeExtras()]),
+    ];
   }
 
   function draw(): void {
@@ -626,7 +630,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     if (!loaded) body = [h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel tall' })];
     else if (!st) body = [h('div', { class: 'ck-panel' }, h('p', { class: 'empty' }, "Remote didn't load."),
       h('button', { type: 'button', class: 'btn', onclick: (() => { loaded = false; draw(); void load(); }) as EventListener }, 'Try again'))];
-    else body = [hot(), today(), agents(), approve(), gauge(), master(), actions(), command(), activity(), decisions(), drop()];
+    else body = [hot(), week, ...groups()];
     host.replaceChildren(h('div', { class: 'ck', id: 'sec-remote', 'aria-busy': loaded ? 'false' : 'true' }, head(), h('div', { class: 'ck-body' }, ...body), resultCard()));
     if (typing) { const b = host.querySelector<HTMLInputElement>('#ck-cmd'); b?.focus(); if (b && pos != null) b.setSelectionRange(pos, pos); }
   }

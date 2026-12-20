@@ -47,6 +47,9 @@ export interface ModuleDef {
   off?: boolean;
   /** Extra check on top of roles, e.g. Pay for the partner only with partner_money. */
   visible?: (ctx: Ctx) => boolean;
+  /** F68: not in the bar, sidebar or Me's list (a duplicate entry point). The route still works:
+   *  links, search and its hub's row open it. */
+  navHidden?: boolean;
   /** Don't redraw this tab on live updates (it has a form people may be halfway through). */
   noLiveRedraw?: boolean;
   /** Draws the screen. */

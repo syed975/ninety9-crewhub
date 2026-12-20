@@ -76,10 +76,76 @@ function free(): void {
 /** For tests: requests out now and waiting. */
 export const lineState = () => ({ inFlight, waiting: line.length });
 
-/** fetch() with the slow notice and one retry for reads (see the top of this file). */
+// ---------------------------------------------------------------- shared reads + saved copies (F69)
+
+// The same read asked twice while the first is still out (two screens, a redraw racing a
+// Realtime event) shares one request: same method, URL, body, token and headers that shape the
+// answer. Each caller gets its own copy of the response. Writes are never shared.
+const sharing = new Map<string, Promise<Response>>();
+function shareKey(url: string, method: string, init?: RequestInit): string | null {
+  if (!canRetry(url, method) || init?.signal) return null;
+  const body = init?.body == null ? '' : typeof init.body === 'string' ? init.body : null;
+  if (body === null) return null;
+  const hd = new Headers(init?.headers);
+  return [method.toUpperCase(), url, body, hd.get('authorization'), hd.get('accept'), hd.get('prefer'), hd.get('range')].join('\n');
+}
+
+/** Where read answers are saved for offline (offline.ts gives it IndexedDB; none in tests). */
+export interface ReadCache {
+  put(key: string, body: string, status: number, headers: Record<string, string>): void;
+  get(key: string): Promise<{ body: string; status: number; headers: Record<string, string>; at: number } | null>;
+  /** Called when a saved answer was used because the network failed. */
+  used(at: number): void;
+}
+let cache: ReadCache | null = null;
+export function setReadCache(c: ReadCache | null): void { cache = c; }
+const SAVE_MAX = 512 * 1024; // bigger answers aren't kept
+// Key without the token (it changes every hour); sign-out clears the whole store (offline.ts).
+const cacheKey = (url: string, method: string, body: unknown) => `${method.toUpperCase()} ${url} ${typeof body === 'string' ? body : ''}`;
+
+/**
+ * fetch() for every Supabase request: the slow notice, one retry for reads, identical reads
+ * shared, and (F69) for reads: each good answer saved; when the network fails, the last saved
+ * answer comes back instead, so every screen still opens read only with no signal.
+ */
 export async function netFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   const method = init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET');
+  const key = typeof input === 'string' ? shareKey(url, method, init) : null;
+  if (!key) return send(input, init, url, method);
+  let p = sharing.get(key);
+  if (!p) {
+    p = readWithCache(input, init, url, method);
+    sharing.set(key, p);
+    const done = () => { if (sharing.get(key) === p) sharing.delete(key); };
+    p.then(done, done);
+  }
+  return (await p).clone();
+}
+
+async function readWithCache(input: RequestInfo | URL, init: RequestInit | undefined, url: string, method: string): Promise<Response> {
+  const ck = cacheKey(url, method, init?.body);
+  try {
+    const res = await send(input, init, url, method);
+    if (cache && (res.status === 200 || res.status === 206)) {
+      const c = cache;
+      // content-range carries PostgREST's row counts (count: 'exact'), so it's kept with the body.
+      const hd: Record<string, string> = {};
+      for (const h of ['content-type', 'content-range']) { const v = res.headers.get(h); if (v) hd[h] = v; }
+      void res.clone().text().then((t) => { if (t.length <= SAVE_MAX) c.put(ck, t, res.status, hd); }, () => {});
+    }
+    return res;
+  } catch (e) {
+    if ((e as Error).name === 'AbortError' || !cache) throw e;
+    const saved = await cache.get(ck);
+    if (!saved) throw e;
+    cache.used(saved.at);
+    return new Response(saved.body, { status: saved.status, headers: saved.headers });
+  }
+}
+
+/** One request: the line, the slow notice and one retry for reads (see the top of this file). */
+async function send(input: RequestInfo | URL, init: RequestInit | undefined, url: string, method: string): Promise<Response> {
   let slow = false;
   // The slow notice counts from the tap, so time spent waiting in the line counts too.
   const t = setTimeout(() => { slow = true; slowNow++; tell(); }, SLOW_MS);

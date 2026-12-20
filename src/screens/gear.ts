@@ -134,5 +134,5 @@ export async function gearSection(me: Person, _refresh: (msg?: string) => void):
       h('div', { class: 'grow' }, h('b', {}, g.name), g.due_back ? h('div', { class: g.overdue ? 'meta warn' : 'meta' }, (g.overdue ? 'Overdue, was due ' : 'Back by ') + shortDate(g.due_back)) : null),
       h('span', { class: g.holder_id === me.id ? 'chip on' : 'meta' }, g.holder_id === me.id ? 'You' : g.holder ?? 'Someone'))))
       : h('p', { class: 'empty' }, items.length ? 'All gear is in the studio.' : 'No gear listed.'),
-    h('p', { class: 'meta muted' }, 'Check gear out and back in under Me, then Gear.'));
+    h('p', { class: 'meta muted' }, 'Check gear out and back in on the Gear page.'));
 }

@@ -6,7 +6,7 @@
 //   Sync everything  Notion, leads, brain + agent feed and Autopilot in one tap (remote_run_all)
 //   Data / Crew / Sales  one 44px row per button: status dot, name, last run, result (2 lines, tap for all)
 //   Autopilot     every job's switch, grouped Money / Leads / Crew / Reminders / Reports, Run Autopilot now
-//   Agents        picker with each agent's last report, Run agent, Tell everyone, Agents → Feed
+//   (Agents moved to the Agents board, Remote → Agents, F70; Tell everyone is on Sales desk → Agents)
 //   Run log       folded, newest 25
 // Groups fold; open/closed is saved on this phone. A group with a failed or running job opens
 // itself unless Zuhayr closed it on this visit. The server refuses the same job within 2 minutes
@@ -18,18 +18,18 @@ import '../styles/feed.css';
 import '../styles/pipeline.css';
 import { h } from '../lib/dom';
 import { remotePreview, remoteRun, remoteRunAll, type RemoteAction, type RemoteRun } from '../lib/remote';
-import { leadsTone, remoteAgent, remotePanel, setAutoBook, healthText, type Panel } from '../lib/feed';
+import { leadsTone, remotePanel, setAutoBook, type Panel } from '../lib/feed';
 import { JOBS, setJob, type JobKey } from '../lib/autopilot';
 import { setStageTags, setSwitch } from '../lib/stagetags';
-import { askAgentFeed } from '../lib/agentslink';
 import { pipelineStuck } from '../lib/pipeline';
 import { ask } from '../lib/ask';
+import { cleanState, dryText, startClean, waitRun, type CleanState } from '../lib/leadcleanup';
 import { toast } from '../lib/undo';
 import { ago } from '../lib/when';
 import type { Ctx } from '../modules/types';
 
-type Group = 'data' | 'crew' | 'sales' | 'autopilot' | 'agents';
-type Key = RemoteAction | 'fill';
+type Group = 'data' | 'crew' | 'sales' | 'autopilot';
+type Key = RemoteAction | 'fill' | 'cleanleads';
 interface Btn { key: Key; label: string; hint: string; confirm?: 'remind' | 'nudge' }
 const BUTTONS: Record<'data' | 'crew' | 'sales', Btn[]> = {
   data: [
@@ -48,32 +48,42 @@ const BUTTONS: Record<'data' | 'crew' | 'sales', Btn[]> = {
     { key: 'scan', label: 'Scan for bookings', hint: 'Leads, intake, Deal Desk, messages' },
     { key: 'dealclock', label: 'Re-check deal clock', hint: 'Deposits, balances, follow-through' },
     { key: 'brief', label: 'Send 7:30 brief now', hint: 'To you only' },
+    // F61 (0072): dry run, then asks with the counts.
+    { key: 'cleanleads', label: 'Clean leads', hint: 'No reply in 30+ days → Lost, duplicates folded' },
   ],
 };
 const GROUPS: { key: Group; label: string }[] = [
   { key: 'data', label: 'Data' }, { key: 'crew', label: 'Crew' }, { key: 'sales', label: 'Sales' },
-  { key: 'autopilot', label: 'Autopilot' }, { key: 'agents', label: 'Agents' },
+  { key: 'autopilot', label: 'Autopilot' },
 ];
 // Autopilot switches by what they touch. stage_from_tags is in autopilot_switches (0059), the
 // rest in autopilot_jobs; auto_book is settings.auto_book. Any job not listed goes in Reports.
 const AP: { label: string; keys: string[] }[] = [
   { label: 'Money', keys: ['deal_clock', 'paid_to_notion', 'pay_status'] },
-  { label: 'Leads', keys: ['intake_match', 'stalled_writes', 'followup_list', 'stage_from_tags', 'auto_book'] },
+  { label: 'Leads', keys: ['intake_match', 'stalled_writes', 'followup_list', 'stage_from_tags', 'auto_book', 'lead_cleanup'] },
   { label: 'Crew', keys: ['ticket_escalation', 'recurring_shoots'] },
   // F57 (0068): reminders to Zuhayr's phone, autopilot_switches rows.
-  { label: 'Reminders', keys: ['night_before', 'unassigned_alarm', 'grey_nudge', 'call_time'] },
+  // F67 (0079): crew pushes + the Sunday scorecard (Autopilot → Crew reminders shows what's coming).
+  { label: 'Reminders', keys: ['night_before', 'unassigned_alarm', 'grey_nudge', 'call_time', 'crew_call', 'raw_nudge', 'edit_nudge', 'sunday_scorecard'] },
   { label: 'Reports', keys: ['owner_brief', 'ops_digest', 'team_last_log'] },
 ];
 const SWITCH_NAMES: Record<string, string> = {
   stage_from_tags: 'Stage from tags', auto_book: 'Auto-book confirmed texts',
-  night_before: 'Night-before list', unassigned_alarm: 'No crew alarm', grey_nudge: 'Grey ticket nudge', call_time: 'Call time reminder',
+  lead_cleanup: 'Lead cleanup (nightly)',
+  night_before: 'Night-before list', unassigned_alarm: 'No crew alarm', grey_nudge: 'Not confirmed nudge', call_time: 'Call time reminder',
+  crew_call: 'Crew call time', raw_nudge: 'Raw upload nudge', edit_nudge: 'Edit due nudge', sunday_scorecard: 'Sunday scorecard',
 };
 // What each reminder does, shown until it has run once.
 const SWITCH_WHAT: Record<string, string> = {
+  lead_cleanup: '3:20 AM: no reply in 30+ days → Lost, duplicates folded',
   night_before: "8 PM: tomorrow's shoots and meetings, and what's missing",
-  unassigned_alarm: 'Shoot within 48 h with an open spot. Once a day, again at 24 h',
+  unassigned_alarm: 'Shoot within 48 h with an open ticket. Once a day, again at 24 h',
   grey_nudge: 'Bookings waiting over 12 h. 10 AM and 6 PM',
   call_time: '2 h before call time: client, address, crew',
+  crew_call: '2 h before call time, to the crew on the shoot',
+  raw_nudge: "11 PM if raws aren't uploaded, again 10 AM",
+  edit_nudge: '10 AM the day before and on the due date',
+  sunday_scorecard: 'Sunday 6 PM: your week in numbers',
 };
 // Sync everything: the four jobs remote_run_all() starts, with the words for the combined line.
 const ALL: [RemoteAction, string][] = [['sync', 'Notion'], ['leads', 'Leads'], ['brain', 'Brain'], ['autopilot', 'Autopilot']];
@@ -98,6 +108,7 @@ const WORD: Record<Tone, string> = { ok: 'Done', wn: 'Running', dg: 'Failed', no
 export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   if (ctx.me.role !== 'owner') return;
   let st: Panel | null = null;
+  let clean: CleanState | null = null; // F61 lead cleanup: last runs
   let loaded = false;
   let timer: number | undefined;
   let quick = false; // a tap just happened: look again in 5 s, not 30
@@ -105,13 +116,12 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   const open = savedOpen();
   const closed = new Set<Group>(); // closed by hand on this visit: don't auto-open again
   const wide = new Set<string>(); // results tapped open
-  let pick = ''; // the agent picked for Run agent
 
   const runs = () => st?.runs ?? {};
-  const running = () => Object.values(runs()).some((r) => r?.status === 'running');
+  const running = () => Object.values(runs()).some((r) => r?.status === 'running') || clean?.real?.status === 'running';
 
   async function load(): Promise<void> {
-    st = await remotePanel();
+    [st, clean] = await Promise.all([remotePanel(), cleanState()]);
     if (st && st.stuck === undefined) st.stuck = await pipelineStuck(); // server before 0062
     loaded = true;
     if (!host.isConnected) return;
@@ -134,6 +144,7 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
 
   async function tap(b: Btn): Promise<void> {
     if (b.key === 'fill') { void import('./whosfree').then((m) => { m.askUnfilled(); ctx.go('free'); }); return; }
+    if (b.key === 'cleanleads') { await cleanLeads(); return; }
     if (b.confirm) {
       const who = await remotePreview(b.confirm);
       if (!who) { toast("Couldn't load who gets it. Try again."); return; }
@@ -144,6 +155,24 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
         `Send to ${n}`, names))) return;
     }
     await go(b.key, () => remoteRun(b.key as RemoteAction));
+  }
+
+  /** Clean leads: a dry run, then ask with its counts, then the real run. */
+  async function cleanLeads(): Promise<void> {
+    busy.add('cleanleads');
+    draw();
+    const s = await startClean(true);
+    const r = 'error' in s ? null : await waitRun(s.id);
+    busy.delete('cleanleads');
+    draw();
+    if ('error' in s) { toast(s.error); return; }
+    if (!r) { toast('Still counting. Try again in a minute.'); return; }
+    if (r.status === 'error') { toast(r.result ?? "Didn't work."); return; }
+    const t = dryText(r);
+    if (t.nothing) { toast(t.question); return; }
+    if (!(await ask(t.question, 'Clean them', t.detail))) return;
+    await go('cleanleads', async () => { const x = await startClean(false); return 'error' in x ? x.error : null; },
+      'Cleaning. About 2 leads a second.');
   }
 
   // ------------------------------------------------------------ pieces
@@ -160,7 +189,8 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   }
 
   function row(b: Btn): HTMLElement {
-    const r = b.key === 'fill' ? undefined : runs()[b.key as RemoteAction];
+    const r = b.key === 'fill' ? undefined
+      : b.key === 'cleanleads' ? (clean?.real ?? undefined) as RemoteRun | undefined : runs()[b.key as RemoteAction];
     const t = tone(r);
     const off = busy.has(b.key) || r?.status === 'running';
     const when = !loaded || r?.status === 'running' ? '' : r ? ago(r.done_at ?? r.started_at) : ''; // the Run button says Running
@@ -192,7 +222,7 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
     const name = SWITCH_NAMES[key] ?? JOBS[key as JobKey]?.name ?? key;
     if (key === 'auto_book') {
       on = st.auto_book; flip = () => setAutoBook(!on);
-      res = on ? 'Confirmed texts go straight on the schedule, with Undo for 24 h' : 'Off: every booking arrives grey for you to confirm';
+      res = on ? 'Confirmed texts go straight on the schedule, with Undo for 24 h' : 'Off: every booking arrives as Not confirmed for you to confirm';
     } else if (key === 'stage_from_tags' || key in SWITCH_WHAT) {
       const s = st.switches?.find((x) => x.key === key);
       if (!s) return null; // server before 0062 / 0068
@@ -229,59 +259,9 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
     }).filter((x): x is HTMLElement => !!x)];
   }
 
-  function agentsBody(): HTMLElement[] {
-    const list = st?.agents ?? [];
-    if (!loaded) return [h('div', { class: 'skel-row' })];
-    if (!st) return [];
-    const feed = h('button', { type: 'button', class: 'linkbtn', onclick: (() => { askAgentFeed(); ctx.go('salesdesk'); }) as EventListener }, 'Agents → Feed');
-    if (!list.length) return [h('p', { class: 'empty' }, 'No agents are on. Add one under Sales desk → Agents.'), feed];
-    if (!list.some((a) => a.id === pick)) pick = list[0].id;
-    const sel = h('select', { 'aria-label': 'Agent to run' }, ...list.map((a) => {
-      const o = h('option', { value: a.id }, `${a.name} · ${healthText(a.last_at).replace('Last report', 'last report')}`) as HTMLOptionElement;
-      o.selected = a.id === pick;
-      return o;
-    })) as HTMLSelectElement;
-    sel.onchange = () => { pick = sel.value; draw(); };
-    const cur = list.find((a) => a.id === pick)!;
-    const last = st.agent_runs?.[pick];
-    const all = st.agent_runs?.all;
-    const run = h('button', { type: 'button', class: 'btn primary small', disabled: busy.has('agent'),
-      onclick: (() => void go('agent', () => remoteAgent(pick), `Queued for ${cur.name}'s next run.`)) as EventListener }, 'Run agent');
-    const tell = h('button', { type: 'button', class: 'btn small', onclick: (() => void tellSheet()) as EventListener }, 'Tell everyone');
-    return [
-      h('div', { class: 'rc-agent' }, dot(cur.health, healthText(cur.last_at)), sel, run),
-      h('p', { class: 'rc-note' }, last ? `${last.result} ${ago(last.started_at)}.` : 'Runs at its next scheduled time. Run agent puts it first in line.'),
-      h('div', { class: 'rc-acts' }, tell, feed),
-      all ? h('p', { class: 'rc-note' }, `Tell everyone: ${all.result} ${ago(all.started_at)}.`) : null,
-    ].filter((x): x is HTMLElement => !!x);
-  }
-
-  async function tellSheet(): Promise<void> {
-    // The Sales desk box lists who gets it; this is the quick version from the remote.
-    const box = h('textarea', { rows: '3', maxlength: '2000', placeholder: 'One command for every agent', 'aria-label': 'Command for every agent' }) as HTMLTextAreaElement;
-    const send = h('button', { type: 'button', class: 'btn primary big' }, `Send to ${st?.agents.length ?? 0} agents`) as HTMLButtonElement;
-    const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel') as HTMLButtonElement;
-    const dlg = h('dialog', { class: 'sheet ask', 'aria-label': 'Tell everyone' }, h('div', { class: 'sheet-body' },
-      h('div', { class: 'grip', 'aria-hidden': 'true' }), h('p', { class: 'ask-q' }, 'Tell everyone'), box,
-      h('p', { class: 'meta muted' }, 'Each agent gets it as a note at its next run.'),
-      h('div', { class: 'stack mt10' }, send, cancel))) as HTMLDialogElement;
-    send.onclick = () => {
-      if (!box.value.trim()) { toast('Write what every agent should do.'); return; }
-      const body = box.value;
-      dlg.close();
-      void go('tell', () => remoteAgent(null, body), 'Queued for every agent. Each gets it at its next run.');
-    };
-    cancel.onclick = () => dlg.close();
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener('close', () => dlg.remove());
-    document.body.append(dlg);
-    dlg.showModal();
-    box.focus();
-  }
-
   /** Failed and running jobs in a group, for its header and auto-open. */
   function issues(g: Group): { bad: number; on: number } {
-    const keys: string[] = g === 'autopilot' ? ['autopilot'] : g === 'agents' ? [] : BUTTONS[g].map((b) => b.key);
+    const keys: string[] = g === 'autopilot' ? ['autopilot'] : BUTTONS[g].map((b) => b.key);
     const rs = keys.map((k) => runs()[k as RemoteAction]);
     return { bad: rs.filter((r) => r?.status === 'error').length, on: rs.filter((r) => r?.status === 'running').length };
   }
@@ -300,8 +280,8 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
     else if (g.key === 'autopilot' && st) {
       const n = st.jobs.filter((j) => j.enabled).length + (st.switches ?? []).filter((s) => s.enabled).length + (st.auto_book ? 1 : 0);
       meta = h('span', { class: 'rc-gmeta' }, `${n} on`);
-    } else if (g.key === 'agents' && st) meta = h('span', { class: 'rc-gmeta' }, `${st.agents.length} on`);
-    const body: HTMLElement[] = g.key === 'autopilot' ? autopilotBody() : g.key === 'agents' ? agentsBody()
+    }
+    const body: HTMLElement[] = g.key === 'autopilot' ? autopilotBody()
       : [h('div', { class: 'rc-rows' }, ...BUTTONS[g.key].map(row))];
     if (g.key === 'data') { const hl = healthList(); if (hl) body.push(hl); }
     d.append(h('summary', {}, h('span', { class: 'klbl' }, g.label), meta), ...body);

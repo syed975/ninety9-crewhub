@@ -12,7 +12,7 @@ import type { Ctx } from '../modules/types';
 
 // Shown on Me itself (profile block) rather than in the hub list.
 const ON_ME = ['me', 'inbox', 'hours', 'home'];
-const HUBS = ['Shoots', 'Edits', 'Crew', 'Money', 'Office'];
+const HUBS = ['Shoots', 'Edits', 'Crew', 'Sales', 'Money', 'Office'];
 
 /** One tappable page row: label, count words, chevron. */
 export function pageRow(ctx: Ctx, key: string, label: string, count: string | null, section?: string): HTMLElement {

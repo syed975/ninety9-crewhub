@@ -7868,5 +7868,656 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 74 Ticket manager (F62)
+-- tm_*: Zuhayr edits, assigns, removes (cancelled, never deleted; hours kept; Undo), makes tickets from
+-- the To-ticket inbox (source marked done) and every change queues a Notion write. Spots fill / trim open
+-- shoot parts and never take a held one. Partner: tm_list only (no writes, no inbox). Crew: nothing.
+-- Test rows by fixed id / Rls74 titles.
+reset role;
+insert into public.shoots (id, notion_id, title, kind, day, start_time, place, status, est_hours, notion_crew) values
+  ('00000000-0000-0000-0000-0000007400a1', 'rls74-notion-page', 'Rls74 Elevation', 'Video', public.central_today() + 3, '6 PM', 'Frisco', 'scheduled', 2, '{}')
+on conflict (id) do nothing;
+insert into public.tickets (id, group_id, shoot_id, part, kind, title, day, start_time, place, est_hours, status) values
+  ('00000000-0000-0000-0000-0000007400b1', '00000000-0000-0000-0000-0000007400ee', '00000000-0000-0000-0000-0000007400a1', 'shoot', 'Video', 'Rls74 Elevation', public.central_today() + 3, '6 PM', 'Frisco', 2, 'open'),
+  ('00000000-0000-0000-0000-0000007400b2', '00000000-0000-0000-0000-0000007400ee', '00000000-0000-0000-0000-0000007400a1', 'edit', 'Video editing', 'Rls74 Elevation – edit', public.central_today() + 3, '6 PM', 'Frisco', 0, 'open')
+on conflict (id) do nothing;
+insert into public.booking_proposals (id, source, source_id, client, day, start_time, place, kind, who, quote) values
+  ('00000000-0000-0000-0000-0000007400c1', 'Messages', 'rls74:1', 'Rls74 Texter', public.central_today() + 5, '2 PM', 'Plano', 'Video', 'Sam', 'yes book us'),
+  ('00000000-0000-0000-0000-0000007400c2', 'Gmail', 'rls74:2', 'Rls74 Far Away', public.central_today() + 360, null, null, null, null, null),
+  ('00000000-0000-0000-0000-0000007400c3', 'Slack', 'rls74:3', 'Rls74 Old Shoot', public.central_today() - 2, null, null, null, null, null)
+on conflict (source, source_id) do nothing;
+insert into public.sales_finalizations (id, lead_notion_id, business, service, day, hours, price, status, error) values
+  ('00000000-0000-0000-0000-0000007400d1', null, 'Rls74 Stuck Win', 'Photo', public.central_today() + 8, 2, 500, 'error', 'Notion said no')
+on conflict (id) do nothing;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.shoot_writes_claim()', 'execute')
+     or has_function_privilege('authenticated', 'public.tm_queue_write(uuid)', 'execute')
+     or has_function_privilege('authenticated', 'public.tm_fit_spots(uuid)', 'execute')
+     or has_function_privilege('anon', 'public.tm_list(date, date)', 'execute')
+     or has_function_privilege('anon', 'public.tm_save(jsonb)', 'execute') then raise exception 'FAIL: tm grants'; end if;
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare
+  l jsonb; ib jsonb; r jsonb; sid uuid; g uuid; rid uuid; n int; hid uuid;
+begin
+  -- List + inbox.
+  l := public.tm_list();
+  if not exists (select 1 from jsonb_array_elements(l) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400b1') then raise exception 'FAIL: owner tm_list misses the ticket'; end if;
+  ib := public.tm_inbox();
+  if not exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400c1' and not (e ->> 'check_year')::boolean) then raise exception 'FAIL: inbox misses the texted booking'; end if;
+  if not exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400c2' and (e ->> 'check_year')::boolean) then raise exception 'FAIL: far date without check_year'; end if;
+  if exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400c3') then raise exception 'FAIL: a past shoot is in the inbox'; end if;
+  if not exists (select 1 from jsonb_array_elements(ib) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400d1' and e ->> 'from' = 'win') then raise exception 'FAIL: stuck win not in the inbox'; end if;
+  if exists (select 1 from jsonb_array_elements(ib) e where e ? 'price') then raise exception 'FAIL: inbox carries a price'; end if;
+
+  -- Edit: spots 2 → two live shoot parts, facts on every part, Notion write queued.
+  r := public.tm_save(jsonb_build_object('group_id', '00000000-0000-0000-0000-0000007400ee', 'kind', 'Video', 'title', 'Rls74 Elevation Thu',
+         'client', 'Rls74 Elevation Church', 'day', public.central_today() + 4, 'start_time', '7 PM', 'place', 'Allen', 'hours', 3, 'spots', 2,
+         'due', public.central_today() + 9, 'note', 'Side door'));
+  if (select count(*) from public.tickets where shoot_id = '00000000-0000-0000-0000-0000007400a1' and part = 'shoot' and status <> 'cancelled') <> 2 then raise exception 'FAIL: spots 2 not filled'; end if;
+  if (select count(*) from public.tickets where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status <> 'cancelled'
+        and day = public.central_today() + 4 and place = 'Allen' and start_time = '7 PM') <> 3 then raise exception 'FAIL: edit not on every part'; end if;
+  if (select title from public.tickets where id = '00000000-0000-0000-0000-0000007400b2') <> 'Rls74 Elevation Thu – edit'
+     or (select due from public.tickets where id = '00000000-0000-0000-0000-0000007400b2') <> public.central_today() + 9 then raise exception 'FAIL: edit part title / due'; end if;
+  if not (select client_locked and spots = 2 and title = 'Rls74 Elevation Thu' from public.shoots where id = '00000000-0000-0000-0000-0000007400a1') then raise exception 'FAIL: shoot not saved'; end if;
+  if not exists (select 1 from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status = 'queued') then raise exception 'FAIL: no Notion write queued'; end if;
+
+  -- Assign: held + write queued once (one waiting write per shoot). Spots down to 1 never takes the held one.
+  perform public.tm_assign('00000000-0000-0000-0000-0000007400b1', '00000000-0000-0000-0000-0000000000c1');
+  if (select person_id from public.tickets where id = '00000000-0000-0000-0000-0000007400b1') <> '00000000-0000-0000-0000-0000000000c1' then raise exception 'FAIL: assign'; end if;
+  if (select count(*) from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status = 'queued') <> 1 then raise exception 'FAIL: writes not merged'; end if;
+  r := public.tm_save(jsonb_build_object('group_id', '00000000-0000-0000-0000-0000007400ee', 'kind', 'Video', 'title', 'Rls74 Elevation Thu',
+         'day', public.central_today() + 4, 'hours', 3, 'spots', 1));
+  if (select count(*) from public.tickets where shoot_id = '00000000-0000-0000-0000-0000007400a1' and part = 'shoot' and status <> 'cancelled') <> 1
+     or (select status from public.tickets where id = '00000000-0000-0000-0000-0000007400b1') <> 'grabbed' then raise exception 'FAIL: spots 1 trimmed the held spot'; end if;
+  perform public.tm_unassign('00000000-0000-0000-0000-0000007400b1');
+  if (select status from public.tickets where id = '00000000-0000-0000-0000-0000007400b1') <> 'open' then raise exception 'FAIL: unassign'; end if;
+
+  -- Make ticket from the texted booking: shoot + 2 spots + edit part, crew A on spot 1, proposal done.
+  r := public.tm_save(jsonb_build_object('kind', 'Video', 'title', 'Rls74 Texter – video', 'client', 'Rls74 Texter', 'day', public.central_today() + 5,
+         'start_time', '2 PM', 'place', 'Plano', 'hours', 2, 'spots', 2, 'crew', jsonb_build_array('00000000-0000-0000-0000-0000000000c1'),
+         'source', jsonb_build_object('from', 'proposal', 'id', '00000000-0000-0000-0000-0000007400c1')));
+  sid := (r ->> 'shoot_id')::uuid; g := (r ->> 'group_id')::uuid;
+  if (select status from public.booking_proposals where id = '00000000-0000-0000-0000-0000007400c1') <> 'added'
+     or (select shoot_id from public.booking_proposals where id = '00000000-0000-0000-0000-0000007400c1') <> sid then raise exception 'FAIL: source not marked done'; end if;
+  if (select count(*) from public.tickets where group_id = g and part = 'shoot') <> 2 or (select count(*) from public.tickets where group_id = g and part = 'edit') <> 1
+     or (select count(*) from public.tickets where group_id = g and person_id = '00000000-0000-0000-0000-0000000000c1') <> 1 then raise exception 'FAIL: made tickets'; end if;
+  if not exists (select 1 from public.shoot_writes where shoot_id = sid and status = 'queued') then raise exception 'FAIL: no Notion page queued'; end if;
+  perform pg_temp.rls_expect(format($q$select public.tm_save('{"kind":"Video","day":"%s","source":{"from":"proposal","id":"00000000-0000-0000-0000-0000007400c1"}}')$q$, public.central_today() + 5), 'NOT_FOUND');
+  perform pg_temp.rls_expect(format($q$select public.tm_save('{"kind":"Video","day":"%s"}')$q$, public.central_today() - 1), 'PAST_DATE');
+  perform pg_temp.rls_expect($q$select public.tm_save('{"kind":"Video","day":"2099-01-01","spots":9}')$q$, 'BAD_SPOTS');
+
+  -- Remove both spots (keep the edit): rows stay cancelled, hours stay, shoot Cancelled, edit taken off the shoot.
+  insert into public.hours (person_id, ticket_id, date, hours) values ('00000000-0000-0000-0000-0000000000a1', (select id from public.tickets where group_id = g and person_id is not null), public.central_today(), 1) returning id into hid;
+  rid := public.tm_remove(array(select id from public.tickets where group_id = g and part = 'shoot'), 'Client cancelled', false);
+  if (select count(*) from public.tickets where group_id = g and part = 'shoot' and status = 'cancelled') <> 2 then raise exception 'FAIL: remove did not cancel'; end if;
+  if not exists (select 1 from public.hours where id = hid) then raise exception 'FAIL: remove lost hours'; end if;
+  if (select status from public.shoots where id = sid) <> 'cancelled' then raise exception 'FAIL: shoot not cancelled'; end if;
+  if (select shoot_id from public.tickets where group_id = g and part = 'edit') is not null
+     or (select status from public.tickets where group_id = g and part = 'edit') <> 'open' then raise exception 'FAIL: kept edit should be open and off the shoot'; end if;
+  l := public.tm_list();
+  if not exists (select 1 from jsonb_array_elements(l) e where e -> 'removal' ->> 'id' = rid::text) then raise exception 'FAIL: removal not offered for Undo'; end if;
+  n := public.tm_undo(rid);
+  if n <> 2 or (select status from public.shoots where id = sid) <> 'scheduled'
+     or (select count(*) from public.tickets where group_id = g and status <> 'cancelled' and shoot_id = sid) <> 3
+     or (select person_id from public.tickets where group_id = g and part = 'shoot' and person_id is not null) <> '00000000-0000-0000-0000-0000000000c1' then raise exception 'FAIL: undo'; end if;
+  perform pg_temp.rls_expect(format('select public.tm_undo(%L)', rid), 'NOT_FOUND');
+  -- Remove with the edit too.
+  rid := public.tm_remove(array(select id from public.tickets where group_id = g and part = 'shoot'), null, true);
+  if exists (select 1 from public.tickets where group_id = g and status <> 'cancelled') then raise exception 'FAIL: also_edit left a part'; end if;
+
+  -- Repost and dismiss.
+  perform public.tm_repost('00000000-0000-0000-0000-0000007400b1');
+  perform public.tm_dismiss('win', '00000000-0000-0000-0000-0000007400d1', 'Already booked by hand');
+  if exists (select 1 from jsonb_array_elements(public.tm_inbox()) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400d1') then raise exception 'FAIL: dismissed win still in the inbox'; end if;
+  perform public.tm_dismiss('proposal', '00000000-0000-0000-0000-0000007400c2', 'Spam');
+  if (select status from public.booking_proposals where id = '00000000-0000-0000-0000-0000007400c2') <> 'not_shoot' then raise exception 'FAIL: dismiss proposal'; end if;
+  -- The owner reads the queue and the removals; nobody writes them from the app.
+  if not exists (select 1 from public.ticket_removals where id = rid) then raise exception 'FAIL: owner cannot read removals'; end if;
+  perform pg_temp.rls_expect($q$delete from public.ticket_removals$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.shoot_writes set status = 'done'$q$, 'permission denied');
+end $$;
+reset role;
+
+-- The server: claims each waiting write once.
+set local role service_role;
+do $$ declare n int; begin
+  select count(*) into n from public.shoot_writes_claim() w where w.shoot_id = '00000000-0000-0000-0000-0000007400a1';
+  if n <> 1 then raise exception 'FAIL: claim %', n; end if;
+  select count(*) into n from public.shoot_writes_claim() w where w.shoot_id = '00000000-0000-0000-0000-0000007400a1';
+  if n <> 0 then raise exception 'FAIL: claimed twice'; end if;
+  -- Died on its 3rd try: the next claim marks it error instead of leaving it working forever.
+  update public.shoot_writes set tries = 3, locked_at = now() - interval '6 minutes' where shoot_id = '00000000-0000-0000-0000-0000007400a1';
+  perform public.shoot_writes_claim();
+  if not exists (select 1 from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1' and status = 'error' and tries = 3) then
+    raise exception 'FAIL: dead write still working'; end if;
+end $$;
+reset role;
+
+-- Huzaifa: reads the list (no money in it), changes nothing, no inbox. Crew and anon: nothing.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from jsonb_array_elements(public.tm_list()) e where e ->> 'id' = '00000000-0000-0000-0000-0000007400b1') then raise exception 'FAIL: partner tm_list'; end if;
+  if public.tm_inbox() <> '[]'::jsonb then raise exception 'FAIL: partner gets the inbox'; end if;
+  if exists (select 1 from public.shoot_writes where shoot_id = '00000000-0000-0000-0000-0000007400a1')
+     or exists (select 1 from public.ticket_removals) then raise exception 'FAIL: partner reads tm tables'; end if;
+  perform pg_temp.rls_expect($q$select public.tm_save('{"group_id":"00000000-0000-0000-0000-0000007400ee","spots":3}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_remove(array['00000000-0000-0000-0000-0000007400b1']::uuid[])$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_assign('00000000-0000-0000-0000-0000007400b1', '00000000-0000-0000-0000-0000000000c1')$q$, 'OWNER_ONLY');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if public.tm_list() is not null then raise exception 'FAIL: crew gets tm_list'; end if;
+  if public.tm_inbox() <> '[]'::jsonb then raise exception 'FAIL: crew gets the inbox'; end if;
+  if exists (select 1 from public.shoot_writes) or exists (select 1 from public.ticket_removals) then raise exception 'FAIL: crew reads tm tables'; end if;
+  perform pg_temp.rls_expect($q$select public.tm_save('{"kind":"Video","day":"2099-01-01"}')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_remove(array['00000000-0000-0000-0000-0000007400b1']::uuid[])$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_unassign('00000000-0000-0000-0000-0000007400b1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_dismiss('proposal', '00000000-0000-0000-0000-0000007400c1')$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.tm_repost('00000000-0000-0000-0000-0000007400b1')$q$, 'OWNER_ONLY');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.shoot_writes$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.tm_list()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- ================================================================ 75 brain-sync tick (R63)
+-- pg_cron kicks the full brain-sync every 20 min, 7 AM–midnight Central, prod only, 15-min gap.
+do $$ begin
+  if has_function_privilege('authenticated', 'public.brain_sync_tick()', 'execute')
+     or has_function_privilege('anon', 'public.brain_sync_tick()', 'execute')
+     or has_function_privilege('authenticated', 'public.brain_sync_tick_due(timestamptz, timestamptz)', 'execute') then raise exception 'FAIL: brain_sync_tick grants'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-brain-sync-tick' and command like '%brain_sync_tick()%') then
+    raise exception 'FAIL: no crewhub-brain-sync-tick cron job'; end if;
+  -- 7:02 AM and 11:42 PM CST run; 6:42 AM and 12:02 AM don't; summer time too; 10 min after a kick doesn't.
+  if not public.brain_sync_tick_due('2026-12-18 13:02+00', null) or not public.brain_sync_tick_due('2026-12-19 05:42+00', null)
+     or public.brain_sync_tick_due('2026-12-18 12:42+00', null) or public.brain_sync_tick_due('2026-12-19 06:02+00', null)
+     or not public.brain_sync_tick_due('2026-07-01 12:02+00', null) or public.brain_sync_tick_due('2026-07-01 11:42+00', null)
+     or public.brain_sync_tick_due('2026-12-18 18:00+00', '2026-12-18 17:50+00')
+     or not public.brain_sync_tick_due('2026-12-18 18:00+00', '2026-12-18 17:44+00') then raise exception 'FAIL: brain_sync_tick_due rule'; end if;
+end $$;
+-- Not prod (local / staging functions_url): never kicks.
+set local role service_role;
+do $$ begin
+  if (select value from public.app_config where key = 'functions_url') not like '%oghbznqrrsslqutkgsaz%' or not exists (select 1 from public.app_config where key = 'functions_url') then
+    if public.brain_sync_tick() then raise exception 'FAIL: brain_sync_tick kicked off prod'; end if;
+  end if;
+end $$;
+reset role;
+
+-- ================================================================ 76 Polish (F64)
+-- Agent asks: older than 7 days expire (still in the feed), Later hides one from Needs you, feed_needs
+-- counts open + not snoozed only; snooze is owner only, expire is server only. Who owes us: short names
+-- (Lead Contact, else "– Name,", else 40 characters), never the raw title. Pipeline functions run jit off.
+-- Test rows by fixed id / Rls76 names.
+reset role;
+insert into public.sales_agents (id, name, kind, owner_chat_match, sort) values
+  ('00000000-0000-0000-0000-0000007600a0', 'Rls76 Agent', 'sales', '{}', 900) on conflict (id) do nothing;
+insert into public.agent_reports (id, agent_id, kind, title, src_key, at, state) values
+  ('00000000-0000-0000-0000-0000007600a1', '00000000-0000-0000-0000-0000007600a0', 'task', 'Rls76 fresh ask', 'rls76:1', now() - interval '1 day', 'open'),
+  ('00000000-0000-0000-0000-0000007600a2', '00000000-0000-0000-0000-0000007600a0', 'task', 'Rls76 old ask', 'rls76:2', now() - interval '8 days', 'open'),
+  ('00000000-0000-0000-0000-0000007600a3', '00000000-0000-0000-0000-0000007600a0', 'task', 'Rls76 later ask', 'rls76:3', now() - interval '2 days', 'open')
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, pay_status, deposit, pay_due, deal_stage, lead_contact) values
+  ('rls76-owe-a', 'Rls76 Birthday shoot – Dana Fixture, Dallas 12/12 extra words', 'Deposit overdue', 150, public.central_today() - 2, 'Booked', null),
+  ('rls76-owe-b', 'Rls76 Wedding – Someone, Frisco', 'Deposit due', 200, public.central_today() + 3, 'Booked', 'Rls76 Contact Person')
+on conflict (notion_id) do nothing;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.agent_reports_expire()', 'execute')
+     or has_function_privilege('anon', 'public.agent_report_snooze(uuid, int)', 'execute') then raise exception 'FAIL: 76 grants'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-agent-asks-expire' and command like '%agent_reports_expire()%') then
+    raise exception 'FAIL: no crewhub-agent-asks-expire cron job'; end if;
+  if public.owe_name('Rls76 Birthday shoot – Dana Fixture, Dallas', null) <> 'Dana Fixture'
+     or public.owe_name('Whatever – Dana, Plano', 'Rls76 Contact') <> 'Rls76 Contact'
+     or public.owe_name(repeat('x', 60), null) <> repeat('x', 40)
+     or public.owe_line('A – Bo, C', null, 1500, '2026-12-21', 'Deposit due') <> 'Bo $1,500 · due Dec 21 · Deposit due' then raise exception 'FAIL: owe_name / owe_line'; end if;
+  if not exists (select 1 from pg_proc where oid = 'public.pipeline_rows(timestamptz)'::regprocedure and 'jit=off' = any (proconfig))
+     or not exists (select 1 from pg_proc where oid = 'public.pipeline_board(jsonb)'::regprocedure and 'jit=off' = any (proconfig)) then
+    raise exception 'FAIL: pipeline jit not off'; end if;
+end $$;
+set local role service_role;
+do $$ begin
+  perform public.agent_reports_expire();
+  if (select state from public.agent_reports where id = '00000000-0000-0000-0000-0000007600a2') <> 'expired' then raise exception 'FAIL: 8-day ask not expired'; end if;
+  if (select state from public.agent_reports where id = '00000000-0000-0000-0000-0000007600a1') <> 'open' then raise exception 'FAIL: fresh ask expired'; end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb; c jsonb; s jsonb; a jsonb;
+begin
+  perform public.agent_report_snooze('00000000-0000-0000-0000-0000007600a3', 24);
+  f := public.feed_needs();
+  if not exists (select 1 from jsonb_array_elements(f) e where e ->> 'id' = '00000000-0000-0000-0000-0000007600a1') then raise exception 'FAIL: fresh ask not on Needs you'; end if;
+  if exists (select 1 from jsonb_array_elements(f) e where e ->> 'id' in ('00000000-0000-0000-0000-0000007600a2', '00000000-0000-0000-0000-0000007600a3')) then
+    raise exception 'FAIL: expired or snoozed ask on Needs you'; end if;
+  -- Expired stays in the agent's history.
+  a := public.agent_feed('00000000-0000-0000-0000-0000007600a0', 'task', 60);
+  if not exists (select 1 from jsonb_array_elements(a -> 'reports') e where e ->> 'id' = '00000000-0000-0000-0000-0000007600a2' and e ->> 'state' = 'expired') then
+    raise exception 'FAIL: expired ask gone from the feed'; end if;
+  perform pg_temp.rls_expect($q$select public.agent_report_snooze('00000000-0000-0000-0000-0000007600a2', 24)$q$, 'NOT_FOUND');
+  -- Short names on the Remote money panel and Stats; never the raw title.
+  c := public.cockpit_panel() -> 'money' -> 'owes';
+  if not exists (select 1 from jsonb_array_elements(c) e where e ->> 'id' = 'rls76-owe-a' and e ->> 'client' = 'Dana Fixture')
+     or not exists (select 1 from jsonb_array_elements(c) e where e ->> 'id' = 'rls76-owe-b' and e ->> 'client' = 'Rls76 Contact Person') then
+    raise exception 'FAIL: cockpit owes not by short name: %', c; end if;
+  if c::text like '%Rls76 Birthday shoot%' then raise exception 'FAIL: raw title in cockpit owes'; end if;
+  s := public.stats_board('{"period":"month"}') -> 'now' -> 'outstanding' -> 'rows';
+  if s::text like '%Rls76 Birthday shoot%' then raise exception 'FAIL: raw title in stats outstanding'; end if;
+end $$;
+reset role;
+set local role service_role;
+do $$ declare r text; begin
+  r := public.remote_instant_answer('action', 'owes', null, null) ->> 'result';
+  if r not like '%Dana Fixture $150 · due % · Deposit overdue%' or r like '%Rls76 Birthday shoot%' then raise exception 'FAIL: Who Owes Us line: %', r; end if;
+  r := public.remote_instant_answer('action', 'brief', null, null) ->> 'result';
+  if r like '%Rls76 Birthday shoot%' then raise exception 'FAIL: raw title in Morning Brief'; end if;
+end $$;
+reset role;
+
+-- Crew and Huzaifa (no money): no snooze, no owes.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select public.agent_report_snooze('00000000-0000-0000-0000-0000007600a1', 24)$q$, 'OWNER_ONLY');
+  if public.feed_needs() <> '[]'::jsonb then raise exception 'FAIL: crew feed_needs'; end if;
+  if public.cockpit_panel() is not null then raise exception 'FAIL: crew cockpit'; end if;
+  if exists (select 1 from public.agent_reports) or exists (select 1 from public.leads_mirror) then raise exception 'FAIL: crew reads 76 tables'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select public.agent_report_snooze('00000000-0000-0000-0000-0000007600a1', 24)$q$, 'OWNER_ONLY');
+  if public.cockpit_panel() is not null then raise exception 'FAIL: partner cockpit'; end if;
+end $$;
+reset role;
+
+-- ================================================================ 77 Health alerts (F65)
+-- health_checks: Zuhayr reads, nobody writes from the app. health_beat / health_inputs /
+-- health_alerts_tick: server only. Beats never move backwards. The rules live in
+-- supabase/functions/_shared/health_rules.ts (deno tests).
+do $$ begin
+  if has_function_privilege('authenticated', 'public.health_beat(text, timestamptz)', 'execute')
+     or has_function_privilege('anon', 'public.health_beat(text, timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.health_inputs()', 'execute')
+     or has_function_privilege('anon', 'public.health_inputs()', 'execute')
+     or has_function_privilege('authenticated', 'public.health_alerts_tick()', 'execute') then raise exception 'FAIL: health function grants'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-health-alerts' and command like '%health_alerts_tick()%') then
+    raise exception 'FAIL: no crewhub-health-alerts cron job'; end if;
+  if (select count(*) from public.health_checks where key in ('notion', 'brain', 'helper', 'slack', 'scanner', 'agents', 'calendar')) <> 7 then
+    raise exception 'FAIL: the seven health checks are not seeded'; end if;
+end $$;
+set local role service_role;
+do $$
+declare j jsonb;
+begin
+  delete from public.app_config where key in ('health_beat:rls77', 'health_beat:brain_sync');
+  perform public.health_beat('rls77', '2026-12-18 18:00+00');
+  perform public.health_beat('rls77', '2026-12-18 17:00+00'); -- older: ignored
+  if (select value::timestamptz from public.app_config where key = 'health_beat:rls77') <> '2026-12-18 18:00+00' then raise exception 'FAIL: health_beat moved backwards'; end if;
+  perform public.health_beat('rls77', now() + interval '1 day'); -- future: capped at now
+  if (select value::timestamptz from public.app_config where key = 'health_beat:rls77') > now() then raise exception 'FAIL: health_beat took a future time'; end if;
+  perform public.health_beat('Bad Name!', now());
+  if exists (select 1 from public.app_config where key = 'health_beat:Bad Name!') then raise exception 'FAIL: health_beat took a bad source'; end if;
+  perform public.health_beat('brain_sync', '2026-12-18 18:00+00');
+  j := public.health_inputs();
+  if not (j ? 'now' and j ? 'notion' and j ? 'helper' and j ? 'slack' and j ? 'agents' and j ? 'calendar' and j ? 'scanner')
+     or jsonb_typeof(j -> 'slack') <> 'array' or jsonb_typeof(j -> 'agents') <> 'array' or jsonb_typeof(j -> 'helper' -> 'late') <> 'array' then
+    raise exception 'FAIL: health_inputs shape %', j; end if;
+  if (j -> 'brain' ->> 'beat_at')::timestamptz < '2026-12-18 18:00+00' then raise exception 'FAIL: health_inputs brain beat'; end if;
+  update public.health_checks set state = 'bad', detail = 'rls77 test', fails = 2 where key = 'slack';
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.health_checks where key = 'slack' and detail = 'rls77 test') then raise exception 'FAIL: owner cannot read health_checks'; end if;
+  perform pg_temp.rls_expect($q$insert into public.health_checks (key, label) values ('rls77', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.health_checks set state = 'ok' where key = 'slack'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.health_inputs()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.health_beat('brain_sync', now())$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.health_checks) then raise exception 'FAIL: partner reads health_checks'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.health_checks) then raise exception 'FAIL: crew reads health_checks'; end if;
+  perform pg_temp.rls_expect($q$delete from public.health_checks$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.health_checks$q$, 'permission denied');
+end $$;
+reset role;
+
+-- ================================================================ 78 Stats speed (F66)
+-- money_one_offs() is money: server only, like money_booked(). Its rows follow 0071's rules
+-- (section 71's test leads: the deposit lead counts on its shoot's day; plans and Yes don't count).
+reset role;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.money_one_offs()', 'execute')
+     or has_function_privilege('anon', 'public.money_one_offs()', 'execute') then
+    raise exception 'FAIL: money_one_offs is callable by app users'; end if;
+  if not exists (select 1 from public.money_one_offs() where notion_id = 'rls71-deposit' and value = 300 and day = '2002-02-28') then
+    raise exception 'FAIL: money_one_offs: deposit lead not on its shoot day'; end if;
+  if exists (select 1 from public.money_one_offs() where notion_id in ('rls71-plan', 'rls71-yes', 'rls71-lost')) then
+    raise exception 'FAIL: money_one_offs counts a plan, a Yes or a Lost deal'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.money_one_offs()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- 79. Crew reminders + Sunday scorecard (0079, F67). Each push fires once per key, respects its hours
+-- (no crew push midnight–6 AM; early calls go at 9 PM the night before), re-sends when the call time
+-- moves, stops once uploaded / delivered; crew see only their own; the scorecard goes to the owner
+-- only (never partner or crew) and puts the caller's claims back. Test shoots sit 400+ days out.
+reset role;
+update public.autopilot_switches set enabled = true where key in ('crew_call', 'raw_nudge', 'edit_nudge', 'sunday_scorecard', 'call_time');
+insert into public.shoots (id, client_id, title, kind, day, start_time, call_time, place, status) values
+  ('00000000-0000-0000-0000-0000007905a1', '00000000-0000-0000-0000-00000000c11e', 'Rls79 day', 'Video', public.central_today() + 401, '2 PM', '1 PM', '1 Main St, Plano TX', 'scheduled'),
+  ('00000000-0000-0000-0000-0000007905a2', '00000000-0000-0000-0000-00000000c11e', 'Rls79 early', 'Photo', public.central_today() + 410, '6 AM', null, null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000007905a3', '00000000-0000-0000-0000-00000000c11e', 'Rls79 uploaded', 'Video', public.central_today() + 412, '2 PM', null, null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000007905a4', '00000000-0000-0000-0000-00000000c12e', 'Private Person – Rls79 portraits', 'Photo', public.central_today() + 430, '2 PM', null, '9 Hidden Ln', 'scheduled')
+on conflict (id) do nothing;
+insert into public.tickets (id, shoot_id, client_id, part, title, day, due, status, person_id) values
+  ('00000000-0000-0000-0000-0000007908f1', '00000000-0000-0000-0000-0000007905a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 day', public.central_today() + 401, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f2', '00000000-0000-0000-0000-0000007905a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 day', public.central_today() + 401, null, 'grabbed', '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000007908f3', '00000000-0000-0000-0000-0000007905a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 early', public.central_today() + 410, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f4', '00000000-0000-0000-0000-0000007905a3', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 uploaded', public.central_today() + 412, null, 'done', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f6', '00000000-0000-0000-0000-0000007905a4', '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Private Person – Rls79 portraits', public.central_today() + 430, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f5', null, '00000000-0000-0000-0000-00000000c11e', 'edit', 'Rls79 reel', null, public.central_today() + 420, 'grabbed', '00000000-0000-0000-0000-0000000000c2')
+on conflict (id) do nothing;
+update public.tickets set uploaded_at = now() where id = '00000000-0000-0000-0000-0000007908f4';
+do $$
+declare
+  d1 date := public.central_today() + 401;
+  d2 date := public.central_today() + 410;
+  d3 date := public.central_today() + 412;
+  de date := public.central_today() + 420;
+  sun date := public.central_today() + 500 + ((7 - extract(dow from public.central_today() + 500)::int) % 7);
+  ct timestamptz := (d1 + time '13:00') at time zone 'America/Chicago';
+  c text;
+  m record;
+  j jsonb;
+  cl text;
+  f text := '00000000-0000-0000-0000-';
+  n int;
+begin
+  -- Server only, and the cron job.
+  if has_function_privilege('authenticated', 'public.crew_reminders(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.sunday_scorecard(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.sc_numbers(date)', 'execute')
+     or has_function_privilege('authenticated', 'public.sc_moves(date)', 'execute')
+     or has_function_privilege('authenticated', 'public.cn_plan(timestamptz, timestamptz)', 'execute')
+     or has_function_privilege('anon', 'public.crew_reminders_panel()', 'execute') then
+    raise exception 'FAIL: the app (or anon) can run a server-only F67 function'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-crew-reminders' and command like '%crew_reminders()%') then
+    raise exception 'FAIL: F67 cron job missing'; end if;
+  if (select count(*) from public.autopilot_switches where key in ('crew_call', 'raw_nudge', 'edit_nudge', 'sunday_scorecard')) <> 4 then
+    raise exception 'FAIL: F67 switches missing'; end if;
+
+  -- Text and time rules (same cases as _shared/crew_reminders_test.ts).
+  select * into m from public.cn_call_text('ICF', '13:00', true, false, '1 Main St, Plano TX');
+  if m.title <> 'ICF · call 1 PM' or m.body <> '1 Main St, Plano TX · https://www.google.com/maps/search/?api=1&query=1%20Main%20St%2C%20Plano%20TX · Brief in Slate' then
+    raise exception 'FAIL: call text % / %', m.title, m.body; end if;
+  select * into m from public.cn_call_text('ICF', '06:30', false, true, null);
+  if m.title <> 'ICF · start 6:30 AM tomorrow' or m.body <> 'No address yet · Brief in Slate' then raise exception 'FAIL: early call text % / %', m.title, m.body; end if;
+  select * into m from public.cn_raw_text('ICF', false);
+  if m.title <> 'Raws not uploaded: ICF' or m.body <> 'Upload ur raws for ICF tn, the edit''s waiting' then raise exception 'FAIL: raw text %', m.body; end if;
+  select * into m from public.cn_edit_text('ICF', 'Recap reel', false);
+  if m.title <> 'Edit due tomorrow: ICF' or m.body <> 'Recap reel · Deliver it in Slate when it''s done' then raise exception 'FAIL: edit text %', m.title; end if;
+  if public.cn_send_at(timestamptz '2026-12-20 14:00 America/Chicago') <> timestamptz '2026-12-20 12:00 America/Chicago'
+     or public.cn_send_at(timestamptz '2026-12-20 07:30 America/Chicago') <> timestamptz '2026-12-19 21:00 America/Chicago'
+     or public.cn_send_at(timestamptz '2026-12-20 08:00 America/Chicago') <> timestamptz '2026-12-20 06:00 America/Chicago' then
+    raise exception 'FAIL: cn_send_at'; end if;
+  select * into m from public.sc_text('{"wk":{"booked":3200,"collected":2100},"lw":{"booked":1800,"collected":2500},"mtd":6400,"goal":12000,"quotes":{"n":6,"value":9000},"win_rate":40,"moves":["Acme deposit $500 overdue","Kim quote $2,000 stuck 9 days","ICF Tue 12/22 has no crew"]}');
+  if m.title <> 'Week: $3,200 booked · $2,100 collected'
+     or m.body <> 'Last week $1,800 · $2,500. Month: $6,400 of $12K (53%). Pipeline: 6 quotes, $9,000 · win rate 40%. Moves: 1) Acme deposit $500 overdue 2) Kim quote $2,000 stuck 9 days 3) ICF Tue 12/22 has no crew.' then
+    raise exception 'FAIL: scorecard text % / %', m.title, m.body; end if;
+
+  -- Call time: off → nothing; too early → nothing; 2 h before → crew A only (Zuhayr has his own); once; a
+  -- moved call time sends again.
+  update public.autopilot_switches set enabled = false where key = 'crew_call';
+  if (public.crew_reminders(ct - interval '115 minutes') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew call ran while off'; end if;
+  update public.autopilot_switches set enabled = true where key = 'crew_call';
+  if (public.crew_reminders(ct - interval '125 minutes') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew call too early'; end if;
+  if (public.crew_reminders(ct - interval '115 minutes') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: crew call not sent (or sent to Zuhayr too)'; end if;
+  if (public.crew_reminders(ct - interval '100 minutes') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew call sent twice'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and kind = 'nudge' and ref = 'crewcall:' || f || '0000007905a1'
+                   and title = 'RLS Test Client · call 1 PM' and link = '?tab=schedule&shoot=' || f || '0000007905a1' and body like '1 Main St, Plano TX · https://www.google.com/maps/%') then
+    raise exception 'FAIL: crew call push text or link'; end if;
+  if exists (select 1 from public.notifications where person_id = (f || '0000000000a1')::uuid and ref = 'crewcall:' || f || '0000007905a1') then
+    raise exception 'FAIL: Zuhayr got the crew call push while his own reminder is on'; end if;
+  update public.shoots set call_time = '3 PM' where id = (f || '0000007905a1')::uuid;
+  if (public.crew_reminders(ct + interval '5 minutes') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: moved call time not sent again'; end if;
+  update public.shoots set call_time = '1 PM' where id = (f || '0000007905a1')::uuid;
+
+  -- Early call (6 AM): nothing at 2 AM / 4 AM, nothing at 8:55 PM, sent at 9:05 PM the night before.
+  if (public.crew_reminders((d2 + time '04:00') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew push at 4 AM'; end if;
+  if (public.crew_reminders((d2 - 1 + time '20:55') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call before 9 PM'; end if;
+  if (public.crew_reminders((d2 - 1 + time '21:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: early call not sent at 9 PM'; end if;
+  if (public.crew_reminders((d2 - 1 + time '22:00') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call sent twice'; end if;
+
+  -- A private client's name never reaches crew.
+  if (public.crew_reminders((public.central_today() + 430 + time '12:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: private shoot call push not sent'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and ref = 'crewcall:' || f || '0000007905a4' and title = 'Rls79 portraits · start 2 PM')
+     or exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and kind = 'nudge' and (title || coalesce(body, '')) like '%Private Person%') then
+    raise exception 'FAIL: crew push shows a private client name'; end if;
+
+  -- Raw: 11 PM on the day to both holders, once; one more next morning at 10; then stop. Uploaded → never.
+  if (public.crew_reminders((d1 + time '22:55') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge before 11 PM'; end if;
+  if (public.crew_reminders((d1 + time '23:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 2 then raise exception 'FAIL: raw nudge not sent to the shoot crew'; end if;
+  if (public.crew_reminders((d1 + time '23:35') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge twice'; end if;
+  if (public.crew_reminders((d1 + 1 + time '09:55') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw follow-up before 10 AM'; end if;
+  if (public.crew_reminders((d1 + 1 + time '10:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 2 then raise exception 'FAIL: raw follow-up not sent'; end if;
+  if (public.crew_reminders((d1 + 2 + time '10:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0
+     or (public.crew_reminders((d1 + 1 + time '23:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge did not stop'; end if;
+  if (public.crew_reminders((d3 + time '23:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge for an uploaded shoot'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and kind = 'nudge' and ref = 'raw:' || f || '0000007905a1'
+                   and body like 'Upload ur raws for RLS Test Client %, the edit''s waiting') then raise exception 'FAIL: raw nudge text'; end if;
+
+  -- Edit due: 10 AM the day before and on the day, once each; delivered → nothing.
+  if (public.crew_reminders((de - 1 + time '09:55') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge before 10 AM'; end if;
+  if (public.crew_reminders((de - 1 + time '10:05') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 1 then raise exception 'FAIL: edit nudge (day before) not sent'; end if;
+  if (public.crew_reminders((de - 1 + time '10:35') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge twice'; end if;
+  if (public.crew_reminders((de + time '10:05') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 1 then raise exception 'FAIL: edit nudge (due day) not sent'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c2')::uuid and kind = 'nudge' and ref = 'editdue:' || f || '0000007908f5'
+                   and link = '?tab=jobs&section=edit&ticket=' || f || '0000007908f5' and title like 'Edit due % RLS Test Client') then raise exception 'FAIL: edit nudge text or link'; end if;
+  delete from public.autopilot_marks where key like 'ed0:' || f || '0000007908f5:%';
+  update public.tickets set delivered_at = now() where id = (f || '0000007908f5')::uuid;
+  if (public.crew_reminders((de + time '10:15') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge after delivery'; end if;
+
+  -- Scorecard: Sunday 6 PM only, once, owner only; the caller's claims come back unchanged.
+  if public.sunday_scorecard((sun + time '17:05') at time zone 'America/Chicago') <> 0
+     or public.sunday_scorecard((sun - 1 + time '18:05') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: scorecard at the wrong time'; end if;
+  update public.autopilot_switches set enabled = false where key = 'sunday_scorecard';
+  if public.sunday_scorecard((sun + time '18:05') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: scorecard ran while off'; end if;
+  update public.autopilot_switches set enabled = true where key = 'sunday_scorecard';
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  if public.sunday_scorecard((sun + time '18:05') at time zone 'America/Chicago') <> 1 then raise exception 'FAIL: scorecard not sent'; end if;
+  if current_setting('request.jwt.claims', true) <> '{"role":"service_role"}' then raise exception 'FAIL: scorecard left the owner claims set'; end if;
+  if public.sunday_scorecard((sun + time '18:35') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: scorecard twice'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000a1')::uuid and kind = 'scorecard' and ref = 'scorecard:' || sun
+                   and link = '?tab=stats' and title like 'Week: $% booked · $% collected' and body like 'Last week $%Month: $%Pipeline: %Moves: %') then
+    raise exception 'FAIL: scorecard Inbox item'; end if;
+  if exists (select 1 from public.notifications x join public.people p on p.id = x.person_id where x.kind = 'scorecard' and p.role <> 'owner') then
+    raise exception 'FAIL: the scorecard (money) went to someone who is not the owner'; end if;
+end $$;
+
+-- Crew see only their own pushes; the panel is Zuhayr's.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.notifications where kind = 'nudge' and ref = 'crewcall:00000000-0000-0000-0000-0000007905a1') then
+    raise exception 'FAIL: crew A cannot read their own call push'; end if;
+  if exists (select 1 from public.notifications where ref like 'editdue:%' or kind = 'scorecard') then raise exception 'FAIL: crew A reads someone else''s push'; end if;
+  perform pg_temp.rls_expect($q$select public.crew_reminders_panel()$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.crew_reminders()$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.notifications where kind = 'nudge' and ref = 'editdue:00000000-0000-0000-0000-0000007908f5') then
+    raise exception 'FAIL: crew B cannot read their edit push'; end if;
+  if exists (select 1 from public.notifications where ref like 'crewcall:00000000-0000-0000-0000-0000007905%' or ref like 'raw:%' or kind = 'scorecard') then
+    raise exception 'FAIL: crew B reads crew A''s pushes'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.notifications where kind = 'scorecard') then raise exception 'FAIL: partner reads the scorecard'; end if;
+  perform pg_temp.rls_expect($q$select public.crew_reminders_panel()$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.sc_numbers()$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb;
+begin
+  j := public.crew_reminders_panel();
+  if jsonb_array_length(j -> 'switches') <> 4 or jsonb_typeof(j -> 'next') <> 'array' then raise exception 'FAIL: crew_reminders_panel shape %', j; end if;
+  if exists (select 1 from jsonb_array_elements(j -> 'next') e where e::text ~* '"(price|owed|deposit|collected|booked)"') then
+    raise exception 'FAIL: crew_reminders_panel carries money'; end if;
+end $$;
+reset role;
+
+-- ================================================================ 82 Agents board (F70)
+-- agent_runs / agent_wins: owner + partner read, crew and anon never, only the server writes.
+-- agent_progress_import: server only, strips $ amounts, idempotent (same file twice = no change),
+-- needs opens one Needs you ask and a later file closes it, agent_status kept in step, stuck → Health.
+reset role;
+insert into public.sales_agents (id, name, kind, active, sort) values
+  ('00000000-0000-0000-0000-0000008200a1', 'Rls82 Agent', 'sales', true, 982)
+on conflict (id) do nothing;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.agent_progress_import(jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.agent_progress_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_board_agents()', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_value(timestamptz, timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_agent(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_tick()', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_prune()', 'execute')
+     or has_function_privilege('anon', 'public.agent_board()', 'execute')
+     or has_function_privilege('anon', 'public.agent_detail(uuid)', 'execute') then
+    raise exception 'FAIL: F70 server-only function callable by the app'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-agent-progress' and command like '%agent_progress_tick()%')
+     or not exists (select 1 from cron.job where jobname = 'crewhub-agent-progress-prune' and command like '%agent_progress_prune()%') then
+    raise exception 'FAIL: F70 cron jobs missing'; end if;
+  -- Kick rule: 7 AM–midnight Central, not within 4 minutes of the last kick.
+  if not public.agent_progress_tick_due('2026-12-18 18:00+00', null)
+     or public.agent_progress_tick_due('2026-12-18 18:00+00', '2026-12-18 17:58+00')
+     or not public.agent_progress_tick_due('2026-12-18 18:00+00', '2026-12-18 17:55+00')
+     or public.agent_progress_tick_due('2026-12-18 10:00+00', null) then raise exception 'FAIL: agent_progress_tick_due'; end if;
+  if public.agent_nomoney('Quoted Kim $1,200.50 and Bo $2k (deposit $300) or 400 dollars') <> 'Quoted Kim and Bo (deposit or' then
+    raise exception 'FAIL: agent_nomoney: %', public.agent_nomoney('Quoted Kim $1,200.50 and Bo $2k (deposit $300) or 400 dollars'); end if;
+end $$;
+set local role service_role;
+do $$
+declare
+  a uuid := '00000000-0000-0000-0000-0000008200a1';
+  t1 timestamptz := now() - interval '20 minutes';
+  t2 timestamptz := now() - interval '10 minutes';
+  f1 jsonb; f2 jsonb; f3 jsonb; r jsonb; n int;
+begin
+  f1 := jsonb_build_object('at', t1, 'agent', 'rls82-agent', 'run', 'rls82-run', 'state', 'running', 'step', 'Writing follow-up 3 of 8 ($450 quote)',
+          'progress', jsonb_build_object('done', 3, 'total', 8), 'needs', '', 'next_run', null,
+          'wins', jsonb_build_array(jsonb_build_object('kind', 'email_sent', 'count', 2, 'label', 'Sent quote $1,500 to Kim'),
+                                    jsonb_build_object('kind', 'weird', 'label', 'Something else')));
+  r := public.agent_progress_import(jsonb_build_array(f1, jsonb_build_object('at', t1, 'agent', 'Nobody Rls82', 'run', 'x', 'state', 'running')));
+  if (r ->> 'runs')::int <> 1 or (r ->> 'wins')::int <> 2 or (r ->> 'skipped')::int <> 1 or not (r -> 'unknown') ? 'Nobody Rls82' then
+    raise exception 'FAIL: agent_progress_import first: %', r; end if;
+  -- Same file again: nothing changes.
+  r := public.agent_progress_import(jsonb_build_array(f1));
+  if (r ->> 'runs')::int <> 0 or (r ->> 'wins')::int <> 0 then raise exception 'FAIL: agent_progress_import not idempotent: %', r; end if;
+  if (select sum(count) from public.agent_wins where agent_id = a) <> 3 then raise exception 'FAIL: wins double counted'; end if;
+  if exists (select 1 from public.agent_wins where agent_id = a and label like '%$%')
+     or exists (select 1 from public.agent_runs where agent_id = a and (step like '%$%' or log::text like '%$%')) then
+    raise exception 'FAIL: money in agent_runs / agent_wins'; end if;
+  if not exists (select 1 from public.agent_wins where agent_id = a and kind = 'other' and label = 'Something else') then raise exception 'FAIL: unknown win kind not other'; end if;
+  if not exists (select 1 from public.agent_status where agent_id = a and state = 'running') then raise exception 'FAIL: agent_status not in step'; end if;
+  -- Waiting with a question: one open ask on Needs you.
+  f2 := jsonb_build_object('at', t2, 'agent', 'Rls82 Agent', 'run', 'rls82-run', 'state', 'waiting', 'step', 'Waiting', 'needs', 'Send Kim the $300 package?');
+  perform public.agent_progress_import(jsonb_build_array(f2));
+  if not exists (select 1 from public.agent_reports where agent_id = a and src_key = 'progress:rls82-run' and state = 'open' and kind = 'task' and title = 'Send Kim the package?') then
+    raise exception 'FAIL: needs did not open a money-free ask'; end if;
+  if not exists (select 1 from public.agent_runs where agent_id = a and run = 'rls82-run' and state = 'waiting' and jsonb_array_length(log) = 2) then
+    raise exception 'FAIL: run not at its newest file'; end if;
+  -- An older file arriving late never rolls the state back.
+  perform public.agent_progress_import(jsonb_build_array(f1 || jsonb_build_object('at', t1 - interval '1 minute', 'wins', '[]'::jsonb)));
+  if not exists (select 1 from public.agent_runs where agent_id = a and run = 'rls82-run' and state = 'waiting' and jsonb_array_length(log) = 3) then
+    raise exception 'FAIL: an older file changed the run state'; end if;
+  -- Running again without needs: the ask closes. Then it stalls for 45+ min: stuck in Health.
+  f3 := jsonb_build_object('at', now() - interval '50 minutes' + interval '45 minutes', 'agent', 'Rls82 Agent', 'run', 'rls82-run', 'state', 'running', 'step', 'Back at it');
+  perform public.agent_progress_import(jsonb_build_array(f3));
+  if not exists (select 1 from public.agent_reports where agent_id = a and src_key = 'progress:rls82-run' and state = 'done') then raise exception 'FAIL: ask not closed'; end if;
+  update public.agent_runs set updated_at = now() - interval '50 minutes' where agent_id = a and run = 'rls82-run';
+  if not exists (select 1 from jsonb_array_elements(public.health_inputs() -> 'agents') e where e ->> 'name' = 'Rls82 Agent' and (e ->> 'stuck')::boolean) then
+    raise exception 'FAIL: stuck run not in health_inputs'; end if;
+  update public.agent_runs set updated_at = now() - interval '5 minutes' where agent_id = a and run = 'rls82-run';
+  -- Prune keeps fresh rows.
+  r := public.agent_progress_prune();
+  if not exists (select 1 from public.agent_runs where agent_id = a) then raise exception 'FAIL: prune removed a fresh run'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare b jsonb; g jsonb; d jsonb;
+begin
+  if not exists (select 1 from public.agent_runs where agent_id = '00000000-0000-0000-0000-0000008200a1') then raise exception 'FAIL: owner cannot read agent_runs'; end if;
+  perform pg_temp.rls_expect($q$insert into public.agent_wins (agent_id, run, kind, at) values ('00000000-0000-0000-0000-0000008200a1', 'x', 'post', now())$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.agent_runs set state = 'done'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.agent_progress_import('[]'::jsonb)$q$, 'permission denied');
+  b := public.agent_board();
+  if b is null or not (b ->> 'money')::boolean or not (b ->> 'reported')::boolean then raise exception 'FAIL: owner agent_board %', b; end if;
+  select e into g from jsonb_array_elements(b -> 'agents') e where e ->> 'name' = 'Rls82 Agent';
+  if g is null or (g -> 'today' ->> 'email_sent')::int <> 2 or g ->> 'state' <> 'running' or (g ->> 'done')::int is not null and false then
+    raise exception 'FAIL: owner board card %', g; end if;
+  if not (g -> 'value' -> 'month' ? 'booked') then raise exception 'FAIL: owner board value has no $'; end if;
+  d := public.agent_detail('00000000-0000-0000-0000-0000008200a1');
+  if jsonb_array_length(d -> 'runs') < 1 or jsonb_array_length(d -> 'wins') <> 2 or jsonb_array_length(d -> 'per_day') <> 7 then raise exception 'FAIL: agent_detail %', d; end if;
+  if public.agent_board_line() is null then raise exception 'FAIL: owner agent_board_line'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare b jsonb;
+begin
+  if not exists (select 1 from public.agent_wins where agent_id = '00000000-0000-0000-0000-0000008200a1') then raise exception 'FAIL: partner cannot read agent_wins'; end if;
+  b := public.agent_board();
+  if b is null then raise exception 'FAIL: partner agent_board null'; end if;
+  if not public.partner_sees_money() and ((b ->> 'money')::boolean or b::text like '%"booked"%' or b::text like '%"collected"%') then
+    raise exception 'FAIL: partner without partner_money sees $ on the board'; end if;
+  perform pg_temp.rls_expect($q$select public.agent_progress_import('[]'::jsonb)$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.agent_runs) or exists (select 1 from public.agent_wins) then raise exception 'FAIL: crew reads agent_runs / agent_wins'; end if;
+  if public.agent_board() is not null or public.agent_detail('00000000-0000-0000-0000-0000008200a1') is not null or public.agent_board_line() is not null then
+    raise exception 'FAIL: crew gets the agents board'; end if;
+  perform pg_temp.rls_expect($q$delete from public.agent_runs$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.agent_runs$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.agent_wins$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.agent_board()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

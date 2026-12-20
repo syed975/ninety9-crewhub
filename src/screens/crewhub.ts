@@ -96,7 +96,7 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
     h('div', { class: 'section' }, h('h3', {}, "Everyone's pages"),
       active.length ? h('div', { class: 'list' }, ...active.map((p) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, p.role)), openBtn(p.id))))
-        : h('p', { class: 'empty' }, 'No crew yet.')),
+        : h('p', { class: 'empty' }, 'No crew yet. Add people on the People page.')),
 
     h('div', { class: 'section', id: 'sec-requests' }, h('h3', {}, `Ask Zuhayr (${openNeeds.length})`),
       openNeeds.length ? h('div', { class: 'list' }, ...openNeeds.map(needRow)) : h('p', { class: 'empty' }, 'No open requests.'),
@@ -117,7 +117,7 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
       revs.length ? h('div', { class: 'list' }, ...revs.slice(0, 10).map((r) => h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, `${name(r.person_id)} · ${r.shoots?.title ?? 'Shoot'}`), r.note ? h('div', { class: 'meta' }, r.note) : null),
         h('span', { class: 'chip on' }, `${r.stars ?? '–'} / 5`))))
-        : h('p', { class: 'empty' }, 'No reviews yet. Rate crew on past shoots in the Shoots tab.')),
+        : h('p', { class: 'empty' }, "No reviews yet. Rate crew on a past shoot's page in Schedule.")),
 
     h('div', { class: 'section' }, h('h3', {}, 'Edit queues'),
       queues.size ? h('div', { class: 'list' }, ...[...queues].map(([pid, es]) => h('div', { class: 'job' },

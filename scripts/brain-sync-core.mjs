@@ -45,6 +45,9 @@
 //  10. F57 (0068), prod only: .tools/state/calendar-sync.json (brain-calendar.mjs) = cal_events(60), confirmed
 //      shoots + Zuhayr's meetings for the hourly Remote helper's Google Calendar step. In the hash, so a
 //      schedule change starts a run.
+//  12. F65 (0077): health_beat('brain_sync') on every run that got this far (the "nothing new" ones
+//      too) and, from prod, health_beat('calendar_export', <calendar-sync.json as_of>). Slate's health
+//      check reads these. Never fails the run.
 //  11. F59 (0070): the Remote helper's files (Inbox/Slate/remote-*.json) and .tools/state/remote-queue.json
 //      are NOT handled here any more: remoteOnce() (below, the light run in remote-sync.yml) does both,
 //      every 15 minutes and on each press. (The queue query here asked for a `label` column that doesn't
@@ -56,6 +59,7 @@ import { buildSnapshot, centralDay, frontMatter, lastLogs, validateSnapshot, TZ 
 import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
 import { brainBookings } from './brain-bookings.mjs';
 import { isRemoteFile, moveOut, readInbox } from './brain-feed.mjs';
+import { agentRows, isAgentFile } from './brain-agents.mjs';
 import { queuesFile } from './brain-queues.mjs';
 import { listBranchFiles, readBranchFiles } from './brain-branches.mjs';
 import { calendarFile } from './brain-calendar.mjs';
@@ -82,6 +86,22 @@ function lit(s) {
 const iso = (col) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
 async function readJson(path) { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } }
+
+/** F65 (0077): tell Slate this run worked, and how old calendar-sync.json is (prod). Never throws. */
+async function healthBeat(brain, query, targets, writeBackFrom, log) {
+  for (const t of targets) {
+    try {
+      const [has] = await query(t, `select to_regproc('public.health_beat') is not null as ok`);
+      if (!has?.ok) continue;
+      let sql = `select public.health_beat('brain_sync')`;
+      if (t === writeBackFrom) {
+        const asOf = (await readJson(join(brain, '.tools', 'state', 'calendar-sync.json')))?.as_of;
+        if (asOf && !isNaN(Date.parse(asOf))) sql += `; select public.health_beat('calendar_export', '${new Date(asOf).toISOString()}'::timestamptz)`;
+      }
+      await query(t, sql + ';');
+    } catch (e) { log(`health beat skipped on ${t}: ${e.message}`); }
+  }
+}
 
 // ---------------------------------------------------------------- Sales desk commands (0039)
 
@@ -222,11 +242,14 @@ export async function syncOnce(o) {
   const branchFiles = writeBackFrom && o.git ? listBranchFiles(o.git) : [];
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
     commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, calendar,
+    // Changes every 2 h, so a quiet day still gets past the hash stop below and refreshes calendar-sync.json.
+    calTick: calendar ? Math.floor(now / 7200e3) : null,
     ...(branchFiles.length ? { branch: branchFiles.map((f) => f.sha) } : {}) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
     log('Nothing new (same brain commit, day, ticks and answers). No writes.');
+    await healthBeat(brain, query, targets, writeBackFrom, log);
     return { skipped: true, changed: [], snapshotTo: [], writeBack: !!writeBackFrom };
   }
 
@@ -240,9 +263,11 @@ export async function syncOnce(o) {
   // ------------------------------------------------------------ 2. write-back (prod only)
   const changed = [];
   if (writeBackFrom) {
-    const writeIfChanged = async (rel, obj) => {
+    // maxAgeH: rewrite an unchanged file once its as_of is this old (the reader skips stale files).
+    const writeIfChanged = async (rel, obj, maxAgeH = Infinity) => {
       const old = await readJson(join(brain, rel));
-      if (old && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...obj, as_of: null })) return;
+      const fresh = !(now - new Date(old?.as_of ?? 0) >= maxAgeH * 3600e3);
+      if (old && fresh && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...obj, as_of: null })) return;
       await mkdir(join(brain, '.tools', 'state'), { recursive: true });
       await writeFile(join(brain, rel), JSON.stringify(obj, null, 2) + '\n');
       changed.push(rel);
@@ -353,7 +378,7 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
     });
 
     // F57: the Remote helper's Google Calendar list.
-    if (calendar) await writeIfChanged('.tools/state/calendar-sync.json', calendarFile(calendar, now));
+    if (calendar) await writeIfChanged('.tools/state/calendar-sync.json', calendarFile(calendar, now), 2); // the Remote helper skips it after 6 h
 
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),
@@ -440,6 +465,7 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
   }
 
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
+  await healthBeat(brain, query, targets, writeBackFrom, log);
   return { skipped: false, changed, snapshotTo: targets, writeBack: !!writeBackFrom };
 }
 
@@ -451,6 +477,8 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
  *   Inbox/Slate/remote-*.json  the Remote helper's answers and status → agent_feed_import (routes them
  *                              to remote_import), then moved to Inbox/Slate/done|failed/<day>/
  *   .tools/state/remote-queue.json  the open helper presses (remote_queue_export, no money)
+ *   Inbox/Slate/agent-*.json   F70: agents' progress files → agent_progress_import (the Agents board),
+ *                              then moved to done|failed/<day>/ (left in place before 0082 is applied)
  * The full sync never touches either, so the two can run at the same time.
  * @param {{ brain: string, target: string, query: (project: string, sql: string) => Promise<any[]>, now?: Date, log?: (s: string) => void }} o
  * @returns {Promise<{ changed: string[] }>}
@@ -466,13 +494,16 @@ export async function remoteOnce(o) {
   if (!has?.ok) { log('remote: remote_queue_export not on this database yet'); return { changed }; }
 
   // 1. The helper's answers first, so finished presses drop out of the queue below.
-  const inbox = await readInbox(brain, isRemoteFile);
+  const inbox = await readInbox(brain, (n) => isRemoteFile(n) && !isAgentFile(n));
   if (inbox.rows.length) {
     const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
     log(`remote feed: ${JSON.stringify(r?.r ?? {})}`);
   }
   changed.push(...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now));
   if (inbox.bad.length) log(`remote feed: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+
+  // 1b. F70: the agents' progress files → the Agents board.
+  changed.push(...await agentsOnce(brain, query, writeBackFrom, now, log));
 
   // 2. The helper's to-do list. Written once there has been a press (or to empty an existing list).
   const [q] = await query(writeBackFrom, `select public.remote_queue_export() as q`);
@@ -493,4 +524,19 @@ export async function remoteOnce(o) {
   }
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
   return { changed };
+}
+
+/** F70: Inbox/Slate/agent-*.json → agent_progress_import(), then out of the inbox. Files stay put on a
+ *  database without the function (0082 not applied yet), so nothing is lost. Returns the changed paths. */
+export async function agentsOnce(brain, query, project, now, log) {
+  const inbox = await readInbox(brain, isAgentFile, agentRows);
+  if (!inbox.good.length && !inbox.bad.length) return [];
+  const [has] = await query(project, `select to_regproc('public.agent_progress_import') is not null as ok`);
+  if (!has?.ok) { log('agent progress: agent_progress_import not on this database yet, files left in place'); return []; }
+  if (inbox.rows.length) {
+    const [r] = await query(project, `select public.agent_progress_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
+    log(`agent progress: ${JSON.stringify(r?.r ?? {})}`);
+  }
+  if (inbox.bad.length) log(`agent progress: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+  return [...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now)];
 }

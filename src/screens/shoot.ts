@@ -92,7 +92,7 @@ export async function shootPageScreen(ctx: Ctx, id: string): Promise<HTMLElement
   if (mine) {
     const slot = p.open.find((s) => s.ticket_id === mine.ticket_id);
     root.append(h('section', { class: 'section offer' },
-      h('b', {}, `You're offered ${slot ? partName(slot.part, slot.kind).toLowerCase() : 'a spot'} on this shoot`),
+      h('b', {}, `You're offered ${slot ? partName(slot.part, slot.kind).toLowerCase() : 'a ticket'} on this shoot`),
       h('div', { class: 'meta muted' }, 'Open until ' + time(mine.expires_at) + (p.day ? ', ' + longDay(p.day) : '')),
       h('div', { class: 'actions mt8' },
         h('button', { type: 'button', class: 'btn primary', onclick: (async () => {

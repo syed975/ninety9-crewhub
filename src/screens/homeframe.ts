@@ -32,9 +32,10 @@ import { logHours } from '../lib/data';
 import { confirmCall } from '../lib/shoots';
 import { megaAppHint, megaNote } from './megastep';
 import { askRows } from './onboardasks';
-import { feedRows } from './feedneeds';
+import { feedRows, isAgentAsk } from './feedneeds';
 import '../styles/crewflow.css';
 import '../styles/megastep.css';
+import '../styles/agentasks.css';
 import { crewBriefNeeds, dayOfBrief, ownerBriefNeeds } from './briefhome';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
@@ -117,7 +118,7 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
       h('button', { type: 'button', class: 'hero-title disp', onclick: (() => ctx.go('edits')) as EventListener }, e.title),
       h('p', { class: 'hero-big disp' }, e.due ? (late ? 'Due ' + dayLabel(e.due, d.today).replace(/^(Yesterday)$/, 'yesterday') : 'Due ' + dayLabel(e.due, d.today).replace(/^(Today|Tomorrow)$/, (w) => w.toLowerCase())) : 'No due date'),
       h('p', { class: 'hero-sub muted' }, [`${d.edits?.n ?? 1} ${plural(d.edits?.n ?? 1, 'edit')} on you`, e.revisions ? `${e.revisions} ${plural(e.revisions, 'revision')}` : null].filter(Boolean).join(' · '))),
-      shortcuts([['My edits', () => ctx.go('edits')], ['To edit', () => ctx.go('jobs')], ['Hours', () => ctx.go('hours')]])];
+      shortcuts([['My edits', () => ctx.go('edits')], ['To edit', () => ctx.go('jobs', 'edit')], ['Hours', () => ctx.go('hours')]])];
   }
   if (!n) {
     return [h('section', { class: 'card hero', id: 'sec-hero' },
@@ -184,7 +185,8 @@ function ownerHero(d: HomeData, ctx: Ctx): HTMLElement[] {
     nextShoot ? h('button', { type: 'button', class: 'hero-sub hero-next', onclick: (() => openShoot(ctx, nextShoot.id, 'home')) as EventListener },
       'Next: ' + [nextShoot.title, nextShoot.day === d.today ? nextShoot.start_time : dayLabel(nextShoot.day, d.today), nextShoot.crew.join(' + ') || 'needs crew'].filter(Boolean).join(' · '))
       : h('p', { class: 'hero-sub muted' }, 'No shoots in the next 7 days.'));
-  return [hero, shortcuts([['Team map', () => ctx.go('teamhub')], ['Schedule', () => ctx.go('schedule')], ['Money', () => ctx.go('teamhub', 'money')]])];
+  // F68: Remote instead of Schedule (Schedule is already in the bar; Remote isn't).
+  return [hero, shortcuts([['Team', () => ctx.go('teamhub')], ['Remote', () => ctx.go('remote')], ['Money', () => ctx.go('teamhub', 'money')]])];
 }
 
 function partnerHero(d: HomeData, ctx: Ctx): HTMLElement[] {
@@ -215,7 +217,7 @@ function shortcuts(list: [string, () => void][]): HTMLElement {
 // ---------------------------------------------------------------- 4. Needs you
 
 // quiet: listed in Needs you, but never takes the smart button over the day's steps ("Brief updated").
-interface NeedRow { id?: string; wide?: boolean; quiet?: boolean; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[] }
+interface NeedRow { id?: string; wide?: boolean; quiet?: boolean; rank: number; chip: [string, string]; title: string; detail: string; actions: HTMLElement[]; more?: HTMLElement }
 
 function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   const out: NeedRow[] = [];
@@ -269,7 +271,8 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
         go('Change', () => ctx.go('hours'))] });
   }
   out.push(...crewBriefNeeds(d.briefs, ctx));
-  if (d.frame?.avail) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
+  // Editors (editing / design only) don't set Availability (F62: Afan hit a dead button).
+  if (d.frame?.avail && !d.editor) out.push({ rank: 2.1, chip: ['Empty', 'wn'], title: 'Set next week', detail: 'Availability is empty', actions: [go('Set', () => ctx.go('avail'))] });
   for (const p of d.posts?.list ?? []) {
     if (p.mine || p.got_it) continue;
     out.push({ rank: 2.2, chip: ['Post', 'in'], title: p.body.split('\n')[0].slice(0, 70), detail: `From ${p.by}`, actions: [laterBtn('Got it', (b) => later(ctx, b, '.nrow', 'Got it.', () => boardGotIt(p.id)))] });
@@ -331,29 +334,68 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   return out;
 }
 
+/**
+ * F64: every agent ask (tasks agents sent, "New agent: X") as one card, "Agents need you (N)". Open
+ * shows the rows under it, each with its own buttons. The server only sends open, not-snoozed asks
+ * from the last 7 days (0076: older ones expire), so N is what's really waiting.
+ */
+function agentsCard(rows: NeedRow[]): NeedRow | null {
+  if (!rows.length) return null;
+  const sub = h('div', { class: 'nlist nsub', hidden: true }, ...rows.sort((a, b) => a.rank - b.rank).map((r) => h('div', { class: 'nrow' },
+    h('span', { class: `chip ${r.chip[1]} nrow-chip` }, r.chip[0]),
+    h('div', { class: 'nrow-t' }, h('b', {}, r.title), h('span', { class: 'faint' }, r.detail)),
+    h('div', { class: 'nrow-a' }, ...r.actions))));
+  const open = h('button', { type: 'button', class: 'btn small primary', 'aria-expanded': 'false' }, 'Open') as HTMLButtonElement;
+  open.onclick = () => {
+    sub.hidden = !sub.hidden;
+    open.textContent = sub.hidden ? 'Open' : 'Hide';
+    open.setAttribute('aria-expanded', String(!sub.hidden));
+  };
+  return { rank: 1.1, wide: true, chip: ['Agents', 'in'], title: `Agents need you (${rows.length})`,
+    detail: [...new Set(rows.map((r) => r.title.replace(/^New agent: /, '')))].slice(0, 2).join(' · '), actions: [open], more: sub };
+}
+
+/** Zuhayr's Needs you lists: the main rows (agent asks as one card), onboarding steps, "not tickets yet". */
+function ownerLists(d: HomeData, ctx: Ctx): { rows: NeedRow[]; ob: NeedRow[]; bk: NeedRow[] } {
+  const feed = d.feed ?? [];
+  const agents = agentsCard(feedRows(feed.filter(isAgentAsk), ctx, later));
+  const rows = [...ownerNeeds(d, ctx), ...feedRows(feed.filter((n) => !isAgentAsk(n)), ctx, later), ...(agents ? [agents] : [])];
+  // Every onboarding step that needs him, as one group (0049).
+  const ob: NeedRow[] = askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true }));
+  // Grey tickets live on Schedule since 0065 (Zuhayr 12/13): Home keeps a count with a way there.
+  // F62: they open in the Tickets screen's To-ticket inbox, which lists every one whatever its date.
+  const nb = (d.proposals ?? []).length;
+  const bk: NeedRow[] = nb ? [{ rank: 0, wide: true, chip: ['From texts', 'wn'], title: `${nb} not tickets yet`,
+    detail: 'Make a ticket, a retainer or a meeting, or dismiss.',
+    actions: [h('button', { type: 'button', class: 'btn small primary', onclick: (() => ctx.go('tickets', 'toticket')) as EventListener }, 'Open')] }] : [];
+  return { rows, ob, bk };
+}
+
 function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = [], book: NeedRow[] = []): HTMLElement {
   rows.sort((a, b) => a.rank - b.rank);
   const row = (r: NeedRow) => h('div', { class: 'nrow' + (r.wide ? ' wide' : '') },
     h('span', { class: `chip ${r.chip[1]} nrow-chip` }, r.chip[0]),
     h('div', { class: 'nrow-t' }, h('b', {}, r.title), h('span', { class: 'faint' }, r.detail)),
-    h('div', { class: 'nrow-a' }, ...r.actions));
+    h('div', { class: 'nrow-a' }, ...r.actions), r.more ?? null);
   const fold = (list: HTMLElement, all: NeedRow[], n: number) => all.length > n ? h('button', { type: 'button', class: 'linkbtn nmore', onclick: ((e: Event) => {
     list.replaceChildren(...all.map(row)); (e.currentTarget as HTMLElement).remove();
   }) as EventListener }, `See all (${all.length})`) : null;
   const list = h('div', { class: 'nlist' }, ...rows.slice(0, 3).map(row));
   // Zuhayr's onboarding steps (0049): their own group under the rest, in the server's order.
-  const olist = h('div', { class: 'nlist' }, ...onboarding.slice(0, 4).map(row));
+  // F68: two rows on Home (each has up to four buttons), the rest behind See all.
+  const olist = h('div', { class: 'nlist' }, ...onboarding.slice(0, 2).map(row));
   const group = onboarding.length ? h('div', { class: 'ngroup', id: 'sec-onboarding-asks' },
-    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Onboarding'), h('span', { class: 'chip in' }, String(onboarding.length)), h('span', { class: 'sp' }), fold(olist, onboarding, 4)),
+    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Onboarding'), h('span', { class: 'chip in' }, String(onboarding.length)), h('span', { class: 'sp' }), fold(olist, onboarding, 2)),
     olist) : null;
   // Booking proposals (0052): "Add to schedule?", their own group, soonest first.
   const blist = h('div', { class: 'nlist' }, ...book.slice(0, 3).map(row));
   const bgroup = book.length ? h('div', { class: 'ngroup', id: 'sec-addschedule' },
     h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Add to schedule?'), h('span', { class: 'chip in' }, String(book.length)), h('span', { class: 'sp' }), fold(blist, book, 3)),
     blist) : null;
-  const total = rows.length + onboarding.length + book.length;
+  // F64: the header count and "See all (N)" count the same list: the rows above the groups. The
+  // Onboarding and Add to schedule? groups show their own counts.
   return h('section', { class: 'nblock', id: 'sec-needsyou' },
-    h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'Needs you'), total ? h('span', { class: 'chip dg' }, String(total)) : null, h('span', { class: 'sp' }), fold(list, rows, 3)),
+    h('div', { class: 'nhead' }, h('h2', { class: 'klbl' }, 'Needs you'), rows.length ? h('span', { class: 'chip dg' }, String(rows.length)) : null, h('span', { class: 'sp' }), fold(list, rows, 3)),
     rows.length ? list : onboarding.length || book.length ? null : h('p', { class: 'ncaught muted' }, 'You\'re all caught up.'),
     bgroup, group);
 }
@@ -473,25 +515,21 @@ function firstFor(rows: NeedRow[]): NeedRow | undefined {
 export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLElement {
   const role = d.role;
   const hero = role === 'owner' ? ownerHero(d, ctx) : role === 'partner' ? partnerHero(d, ctx) : crewHero(d, ctx, act);
-  const rows = role === 'owner' ? [...ownerNeeds(d, ctx), ...feedRows(d.feed ?? [], ctx, later)] : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
-  // Zuhayr: every onboarding step that needs him, as one group (0049).
-  const ob: NeedRow[] = role === 'owner' ? askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true })) : [];
-  // Grey tickets live on Schedule since 0065 (Zuhayr 12/13): Home keeps a count with a way there.
-  const nb = role === 'owner' ? (d.proposals ?? []).length : 0;
-  const bk: NeedRow[] = nb ? [{ rank: 0, wide: true, chip: ['From texts', 'wn'], title: `${nb} not confirmed on Schedule`,
-    detail: 'Confirm, edit, assign or dismiss them on their dates.',
-    actions: [h('button', { type: 'button', class: 'btn small primary', onclick: (() => {
-      void import('../lib/schedgrey').then((m) => { m.askGreyOnly(); ctx.go('schedule'); });
-    }) as EventListener }, 'Open Schedule')] }] : [];
+  const own = role === 'owner' ? ownerLists(d, ctx) : null;
+  const rows = own ? own.rows : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
+  const ob = own?.ob ?? [], bk = own?.bk ?? [];
   const needs = needsBlock(rows, ob, bk);
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
   const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));
   return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, needs, context, smartButton(smart));
 }
 
-/** Zuhayr's Needs you total (rows + onboarding + Add to schedule?), for the Remote summary on Home. */
+/** Zuhayr's Needs you total for the Remote summary on Home: the same rows and cards Needs you draws
+ *  (main list + onboarding steps + the one "not tickets yet" card). */
+/** F68: the same number as the Needs you header (its rows), so Remote's strip and the header
+ *  agree. Onboarding and Add to schedule? keep their own counts. */
 export function ownerNeedsTotal(d: HomeData, ctx: Ctx): number {
-  return ownerNeeds(d, ctx).length + feedRows(d.feed ?? [], ctx, later).length + askRows(d.asks ?? [], ctx, later).length + (d.proposals?.length ?? 0);
+  return ownerLists(d, ctx).rows.length;
 }
 
 /** Loading: the same blocks as stripe-shimmer skeletons. */

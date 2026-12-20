@@ -9,6 +9,7 @@
 //        b. Lead page: append "Finalized in Slate <date>" to Notes (never overwrite), Status Won,
 //        c. queue a 'finalize' command to Deal Desk (the desk agent) with the deal and the price.
 //      A failure marks the row 'error' with the reason; Zuhayr can retry it in the app.
+//   1a. Tickets screen write-back queue (F62, shoot_writes.ts): Slate's changes → Notion Shoots.
 //   1b. Undo of an auto-booked shoot (0054, sales_cancel_todo): the Notion Shoot's Stage → Cancelled.
 //      The 5-minute sync then takes it off the schedule and cancels its open tickets.
 //   2. Keep the Shoot Type options for the Finalize sheet (app_config shoot_types, daily).
@@ -19,6 +20,7 @@
 import { admin, isTrustedCaller, json, logSync, markOk } from '../_shared/db.ts';
 import { createPage, DS, getDataSource, getPage, updatePage } from '../_shared/notion.ts';
 import { centralParts } from '../_shared/mapping.ts';
+import { shootWrites } from '../_shared/shoot_writes.ts';
 import { brainDispatchRequest, cancelProps, dealDeskBody, type Final, leadProps, type Schema, shootProps, shouldDispatch, typeOptions } from '../_shared/sales_desk.ts';
 
 const db = () => admin();
@@ -142,9 +144,15 @@ Deno.serve(async (req) => {
     ok = false;
     await logSync('sales-desk', false, String((e as Error).message ?? e));
   }
+  // Tickets screen (F62, 0074): edits, assigns, removes and new tickets → the Notion Shoots pages.
+  let writes = '';
+  try { writes = await shootWrites(); } catch (e) {
+    ok = false; writes = String((e as Error).message ?? e);
+    await logSync('sales-desk', false, 'shoot writes: ' + writes);
+  }
   // The Deal Desk command from a finalize is queued too, so dispatch after the queue.
   let dispatch = '';
   try { dispatch = await dispatchBrain(); } catch (e) { ok = false; dispatch = String((e as Error).message ?? e); }
   if (ok && !finals.some((x) => !x.endsWith(': done')) && !cancels.some((x) => !x.endsWith(': cancelled'))) await markOk('sales-desk');
-  return json({ ok, finals, cancels, dispatch });
+  return json({ ok, finals, cancels, writes, dispatch });
 });

@@ -1,0 +1,57 @@
+/* Tickets screen (F62, 0074). Slate tokens only; a person's color comes in as --who through CSSOM. */
+.tm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.tm-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tm-head .btn { min-height: 44px; }
+
+/* To ticket inbox */
+.tm-inbox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 12px; border: var(--border-w, 1px) solid var(--border); border-radius: var(--r-card); background: var(--surface); }
+.tm-ih { display: flex; align-items: center; gap: 8px; }
+.tm-ih h3 { margin: 0; }
+.tm-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+@media (min-width: 900px) { .tm-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tm-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 12px; border: 2px dashed var(--text3); border-radius: var(--r-control); background: var(--surface2); min-width: 0; }
+.tm-ch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tm-type { font: 600 11px/1.2 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--text2); }
+.tm-ct { font: 700 16px/1.25 var(--font-body); overflow-wrap: anywhere; }
+.tm-said { font-size: 13px; color: var(--text2); font-style: italic; overflow-wrap: anywhere; }
+
+/* Filters, search, dates */
+.tm-find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.tm-find input[type='search'] { grid-column: 1 / -1; }
+.tm-find input { font-size: 16px; min-height: 44px; width: 100%; min-width: 0; box-sizing: border-box; }
+.tm-dl { display: grid; gap: 2px; font-size: 12px; color: var(--text2); }
+@media (min-width: 900px) { .tm-find { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); } .tm-find input[type='search'] { grid-column: auto; align-self: end; } }
+
+/* Bulk bar: sticks above the bottom bar while tickets are picked */
+.tm-bulk { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px;
+  border: var(--border-w, 1px) solid var(--accent); border-radius: var(--r-control); background: var(--surface); }
+.tm-bulk[hidden] { display: none; }
+.tm-bulk .btn { min-height: 44px; }
+.tm-bn { font-weight: 700; margin-right: auto; }
+
+/* Rows */
+.tm-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+@media (min-width: 1100px) { .tm-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tm-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px 12px 10px 48px; border: var(--border-w, 1px) solid var(--border);
+  border-radius: var(--r-control); background: var(--surface); min-width: 0; }
+.tm-row.off { opacity: .7; }
+.tm-pick { position: absolute; left: 10px; top: 10px; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+.tm-pick::after { content: ''; position: absolute; inset: -10px; } /* 44px tap area */
+.tm-row:not(:has(.tm-pick)) { padding-left: 12px; }
+.tm-l1 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.tm-cl { font: 700 16px/1.25 var(--font-body); overflow-wrap: anywhere; }
+.tm-part { flex: none; font: 600 11px/1.2 var(--font-mono); letter-spacing: .05em; text-transform: uppercase; color: var(--text2); }
+.tm-job { overflow-wrap: anywhere; }
+.tm-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tm-who { --who: var(--text3); display: inline-flex; align-items: center; gap: 6px; }
+.tm-who.on { border-color: var(--who); color: var(--text); }
+.tm-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--who); }
+.tm-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.tm-acts .btn { min-height: 44px; }
+
+/* Sheets */
+.tm-sheet input, .tm-sheet select, .tm-sheet textarea { font-size: 16px; }
+.tm-crew { display: grid; gap: 4px; max-height: 40vh; overflow: auto; }
+.tm-crew .cbx { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.tm-crew .chip { margin-left: auto; }
+.tm-pickl { margin-top: 6px; }

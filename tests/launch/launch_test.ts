@@ -34,7 +34,8 @@ Deno.test('Command parts, Sales desk and Agents (0042) for Zuhayr only', () => {
   assertEquals(resolveHash(['command'], owner, true), { tab: 'home' });
   assertEquals(resolveHash(['command', 'brainmap'], owner, true), { tab: 'home', part: 'brainmap' });
   assertEquals(resolveHash(['command', 'schedule'], owner, true), { tab: 'home', part: 'schedule' });
-  assertEquals(resolveHash(['command', 'agents'], owner, true), { tab: 'salesdesk', agents: true });
+  assertEquals(resolveHash(['command', 'agents'], owner, true), { tab: 'remote', section: 'agents' }); // F70
+  assertEquals(resolveHash(['agents'], owner, true), { tab: 'remote', section: 'agents' });
   assertEquals(resolveHash(['command', 'salesdesk'], owner, true), { tab: 'salesdesk' });
   assertEquals(resolveHash(['decisions'], owner, true), { tab: 'home', part: 'decisions' });
   // A module wins over a Command part of the same name.

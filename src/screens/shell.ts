@@ -15,8 +15,9 @@ import { forgetFrame } from '../lib/frame';
 import { MODULES, navFor, preloadAll, tabsFor, type Ctx, type Nav, type NavRole, type Tab } from '../modules';
 import { setToastHost, undoPending, whenSettled } from '../lib/undo';
 import { expireHome } from '../lib/home';
-import { personScreen } from './person';
-import { setupScreen } from './setup';
+// F69: the team page and the setup steps load on demand (most opens show neither).
+const personScreen = async (ctx: Ctx, id: string) => (await import('./person')).personScreen(ctx, id);
+const setupScreen = async (me: Person, done: () => void) => (await import('./setup')).setupScreen(me, done);
 import { installGuideSeen, installScreen } from './install';
 import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../lib/offline';
 import { pendingClaimCount } from '../lib/claims';
@@ -30,6 +31,9 @@ import { setupNeed } from '../lib/syncsetup';
 import { onSlow } from '../lib/net';
 import '../styles/net.css';
 import { applyTarget, askItem, hashPath, resolveHash, revealItem, takeHash } from '../lib/deeplink';
+import { healthRed } from '../lib/health'; // F65
+import { couldntLoad, isStaleChunk, updateReady } from '../lib/update'; // F69
+import { addHint } from '../lib/hints'; // F68
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -240,6 +244,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       const err = real.find((x) => x.last_error);
       const old = real.find((x) => !x.last_synced || Date.now() - new Date(x.last_synced).getTime() > 24 * 3600e3);
       syncState = err ? ['bad', `${err.source} sync error`] : old ? ['warn', `${old.source} sync is behind`] : ['ok', 'Synced'];
+      const sick = await healthRed(); // F65: a red health check (Remote → Health) turns the dot red too
+      if (sick && syncState[0] !== 'bad') syncState = ['bad', sick];
     }
     const [cls, text] = !navigator.onLine ? ['bad', 'Offline · saved'] : showingSavedSince !== null ? ['warn', 'Offline · saved'] : syncState;
     syncDot.setAttribute('class', 'sync ' + cls);
@@ -299,8 +305,12 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     let el: HTMLElement;
     try {
       el = viewing ? await personScreen(ctx, viewing) : await tab.def.load({ ...ctx, row: tab.row });
-    } catch {
-      el = h('p', { class: 'empty' }, 'This page didn\'t load. Pull down or tap the tab to try again.');
+    } catch (e) {
+      // F69: a screen that throws (or whose code can't be fetched) gets Retry, never a blank pane.
+      // A missing chunk after a release means this tab is on an old build: offer the reload.
+      if (isStaleChunk(e)) updateReady();
+      console.warn(`Screen ${viewing ? 'person' : current} failed:`, e); // warn: suites fail on the Couldn't load state itself
+      el = couldntLoad(() => { void draw(); });
     }
     if (n !== drawing) return; // ignore stale draws
     top.classList.remove('loading');
@@ -312,6 +322,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (y) window.scrollTo(0, Math.min(y, document.documentElement.scrollHeight));
     shownKey = key;
     if (!viewing && !shoot) void saveSnap(`${me.id}:${current}`, snapHtml(el));
+    if (!viewing && !shoot) addHint(el, current, navRole, me.id); // F68: after the snapshot, so saved copies don't carry it
     // No signal: the screen is showing the last saved copy. Say so, with the time.
     offline.hidden = showingSavedSince === null;
     if (showingSavedSince !== null) {
@@ -361,8 +372,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   redrawCurrent = () => { void draw(); };
   unsubscribeSlow?.();
   unsubscribeSlow = onSlow((slow) => { if (!stale()) slowBar.hidden = !slow || !navigator.onLine; });
-  await draw(undefined, link?.section ?? hashSection);
-  // A #/ link tapped while the app is open (a post, a pasted link): go there.
+  // A #/ link tapped while the app is open (a post, a pasted link): go there. F68: set before the
+  // first screen finishes drawing, so a link opened while Home is still loading isn't dropped.
   window.onhashchange = () => {
     if (stale()) return;
     const p = hashPath(window.location.hash);
@@ -370,6 +381,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     takeHash();
     if (t && has(t.tab)) ctx.go(applyTarget(t), t.section);
   };
+  await draw(undefined, link?.section ?? hashSection);
   // Every other screen's code loads in the background once this one is up (and is kept by the
   // service worker), so tab switches are instant and still work offline.
   const idle = (fn: () => void) => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));

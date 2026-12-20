@@ -1,6 +1,6 @@
 // Network wrapper (src/lib/net.ts, F32): reads retried once on a network error, writes never;
 // the slow notice after 8 s. Run: deno test tests/net/
-import { canRetry, lineState, MAX_IN_FLIGHT, netFetch, onSlow } from '../../src/lib/net.ts';
+import { canRetry, lineState, MAX_IN_FLIGHT, netFetch, onSlow, setReadCache } from '../../src/lib/net.ts';
 
 function assertEquals(a: unknown, b: unknown): void {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`);
@@ -76,4 +76,46 @@ Deno.test('a request given up while waiting leaves the line', async () => {
     await Promise.all(busy);
     assertEquals(lineState(), { inFlight: 0, waiting: 0 });
   } finally { globalThis.fetch = real; }
+});
+
+Deno.test('the same read asked twice at once is one request; each caller gets the answer (F69)', async () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  let release: () => void = () => {};
+  globalThis.fetch = (() => { calls++; return new Promise<Response>((r) => { release = () => r(new Response('[1]')); }); }) as typeof fetch;
+  try {
+    const init = { method: 'POST', body: '{}', headers: { authorization: 'Bearer a' } };
+    const a = netFetch(U + 'rpc/home_frame', init), b = netFetch(U + 'rpc/home_frame', init);
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    const [ra, rb] = await Promise.all([a, b]);
+    assertEquals([calls, await ra.text(), await rb.text()], [1, '[1]', '[1]']);
+    // Writes are never shared.
+    calls = 0;
+    globalThis.fetch = (() => { calls++; return Promise.resolve(new Response('{}')); }) as typeof fetch;
+    await Promise.all([netFetch(U + 'rpc/grab_ticket', init), netFetch(U + 'rpc/grab_ticket', init)]);
+    assertEquals(calls, 2);
+  } finally { globalThis.fetch = real; }
+});
+
+Deno.test('no signal: a read gets its last saved answer; a write still fails (F69)', async () => {
+  const real = globalThis.fetch;
+  const store = new Map<string, { body: string; status: number; headers: Record<string, string>; at: number }>();
+  let usedAt = 0;
+  setReadCache({
+    put: (k, body, status, headers) => { store.set(k, { body, status, headers, at: 42 }); },
+    get: (k) => Promise.resolve(store.get(k) ?? null),
+    used: (at) => { usedAt = at; },
+  });
+  try {
+    globalThis.fetch = (() => Promise.resolve(new Response('[{"id":1}]', { headers: { 'content-range': '0-0/1' } }))) as typeof fetch;
+    await netFetch(U + 'tickets?select=*');
+    await new Promise((r) => setTimeout(r, 10)); // saved after the answer is read
+    globalThis.fetch = (() => Promise.reject(new TypeError('Failed to fetch'))) as typeof fetch;
+    const r = await netFetch(U + 'tickets?select=*');
+    assertEquals([await r.text(), r.headers.get('content-range'), usedAt], ['[{"id":1}]', '0-0/1', 42]);
+    let failed = false;
+    try { await netFetch(U + 'rpc/grab_ticket', { method: 'POST', body: '{}' }); } catch { failed = true; }
+    assertEquals(failed, true);
+  } finally { globalThis.fetch = real; setReadCache(null); }
 });

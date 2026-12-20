@@ -13,6 +13,7 @@ import {
 } from '../lib/autopilot';
 import { reminderActions, writesSection } from './autopilotf38';
 import { stageTagsSection } from './stagetags';
+import { crewRemindersSection } from './crewreminders';
 import type { Ctx } from '../modules/types';
 
 export async function autopilotScreen(ctx: Ctx): Promise<HTMLElement> {
@@ -25,7 +26,7 @@ export async function autopilotScreen(ctx: Ctx): Promise<HTMLElement> {
       h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.refresh()) as EventListener }, 'Try again'));
     return root;
   }
-  root.append(jobs(d, ctx), stageTagsSection(ctx), reminders(d.reminders, ctx, more), writesSection(more), brief(d), numbers(d.numbers), retainers(d.retainers, ctx), rules(d.recurring, ctx));
+  root.append(jobs(d, ctx), stageTagsSection(ctx), crewRemindersSection(ctx), reminders(d.reminders, ctx, more), writesSection(more), brief(d), numbers(d.numbers), retainers(d.retainers, ctx), rules(d.recurring, ctx));
   return root;
 }
 

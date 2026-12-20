@@ -65,7 +65,10 @@ export async function scheduleScreen(ctx: Ctx): Promise<HTMLElement> {
   const view = savedView(views, lead);
   const reload = () => ctx.refresh();
   // The title, with Drop for Zuhayr (0067).
-  const title = () => h('div', { class: 'sched-h' }, h('h2', {}, 'Schedule'), ctx.me.role === 'owner' ? dropButton(reload) : null);
+  // F62: Tickets (manage, edit, remove, make tickets) one tap from here for Zuhayr and Huzaifa.
+  const title = () => h('div', { class: 'sched-h' }, h('h2', {}, 'Schedule'),
+    lead ? h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.go('tickets')) as EventListener }, 'Tickets') : null,
+    ctx.me.role === 'owner' ? dropButton(reload) : null);
 
   // Remote → "N new on Schedule": grey tickets only, next 60 days.
   if (lead && takeGreyOnly()) {

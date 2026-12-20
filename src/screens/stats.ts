@@ -253,7 +253,7 @@ function aging(d: StatsBoard): HTMLElement {
   return h('div', {},
     h('div', { class: 'sx-ages' }, b('0–30 days', o.a30, 'a30'), b('31–60', o.a60, 'a60'), b('60+', o.a90, 'a90')),
     h('ul', { class: 'sx-rows' }, ...o.rows.map((r) => h('li', {}, h('span', { class: 'n' }, r.client),
-      h('small', {}, `${r.pay_status}${r.late ? ` · ${r.late} days late` : r.pay_due ? ` · due ${dayShort(r.pay_due)}` : ''}`), h('b', {}, usd(r.owed))))));
+      h('small', {}, [r.pay_status, r.pay_due ? `due ${dayShort(r.pay_due)}` : null, r.late ? `${r.late} ${r.late === 1 ? 'day' : 'days'} late` : null].filter(Boolean).join(' · ')), h('b', {}, usd(r.owed))))));
 }
 
 function rates(d: StatsBoard): HTMLElement {
@@ -342,7 +342,7 @@ function work(d: StatsBoard, c: StWindow, p: StWindow, s: Series, go: Go): HTMLE
       tile({ label: 'Shoots done', value: String(c.shoots), now: c.shoots, prev: p.shoots, series: s('shoots'), good: 'up', tap: go('schedule') }),
       tile({ label: 'Shoots coming up', value: String(n.upcoming), sub: `${n.next7} in the next 7 days`, tap: go('schedule') }),
       tile({ label: 'No crew yet', value: String(n.no_crew_7d), sub: n.no_crew_7d ? 'shoots in the next 7 days' : 'Every shoot this week has crew', tap: go('schedule') }),
-      tile({ label: 'Grey tickets', value: String(n.grey.n), sub: n.grey.oldest_at ? `oldest ${ago(n.grey.oldest_at)}` : 'Nothing waiting', tap: go('schedule') }),
+      tile({ label: 'Not confirmed', value: String(n.grey.n), sub: n.grey.oldest_at ? `oldest ${ago(n.grey.oldest_at)}` : 'Nothing waiting', tap: go('schedule') }),
       tile({ label: 'On-time delivery', value: num(c.on_time, '%'), now: c.on_time, prev: p.on_time, points: true, series: s('on_time'), good: 'up',
         sub: c.with_due ? `${c.delivered} delivered` : 'No delivered edits with a due date', tap: go('edits') }),
       tile({ label: 'Shoot to delivery', value: c.s2d == null ? '—' : `${c.s2d} days`, now: c.s2d, prev: p.s2d, series: s('s2d'), good: 'down',

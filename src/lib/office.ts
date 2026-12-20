@@ -29,7 +29,18 @@ export async function snapshot(): Promise<SnapRow | null> {
   // false = read fine, no row yet. null (failed) falls back to the saved copy, then to undefined.
   const got = await remember<SnapRow | false | undefined>('brain_snapshot', error ? null : ((data as SnapRow | null) ?? false), undefined);
   if (got === undefined) throw new Error(error?.message ?? 'not loaded');
-  return got || null;
+  return got ? { ...got, data: fill(got.data) } : null;
+}
+
+// An older or partial snapshot (a list the brain didn't write yet) reads as empty lists, not a crash.
+const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+function fill(d: Partial<Snapshot> | null | undefined): Snapshot {
+  const x = (d ?? {}) as Partial<Snapshot>;
+  return {
+    ...(x as Snapshot),
+    tasks: { zuhayr: list<OTask>(x.tasks?.zuhayr), claude: list<OTask>(x.tasks?.claude) },
+    decisions: list<ODecision>(x.decisions), handoffs: list<OHandoff>(x.handoffs), chats: list<OChat>(x.chats),
+  };
 }
 
 export interface Answer { decision_key: string; answer: string; answered_at: string }

@@ -1,0 +1,5 @@
+/* F64: "Agents need you (N)" on Home. The asks open under the card, full width, each with its own buttons. */
+.nrow > .nsub { grid-column: 1 / -1; margin-top: 4px; padding-left: 12px; border-left: 2px solid var(--border); }
+.nrow > .nsub[hidden] { display: none; }
+.nsub .nrow { grid-template-columns: 68px minmax(0, 1fr); }
+.nsub .nrow .nrow-a { grid-column: 2; flex-wrap: wrap; justify-content: flex-start; }

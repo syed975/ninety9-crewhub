@@ -29,12 +29,14 @@ export function envelopes(text, file) {
   return list.filter((x) => x && typeof x === 'object' && !Array.isArray(x)).slice(0, 50).map((x) => ({ ...x, _file: file }));
 }
 
-/** The Remote helper's files (F59): remote-<press id>.json and remote-status.json. Only the light
- *  Remote sync (remoteOnce) reads these; the full sync leaves them, so the two never move the same file. */
-export const isRemoteFile = (name) => /^remote-/i.test(name);
+/** The Remote helper's files (F59): remote-<press id>.json and remote-status.json, and the agents'
+ *  progress files (F70): agent-<slug>-<time>.json. Only the light Remote sync (remoteOnce) reads
+ *  these; the full sync leaves them, so the two never move the same file. */
+export const isRemoteFile = (name) => /^(remote|agent)-/i.test(name);
 
-/** Read Inbox/Slate/*.json (only names that pass `keep`). Returns { rows, good: [file names], bad: [file names] }. */
-export async function readInbox(brain, keep = () => true) {
+/** Read Inbox/Slate/*.json (only names that pass `keep`). Returns { rows, good: [file names], bad: [file names] }.
+ *  parse: a file's text → its rows (default: feed envelopes; F70 agent files use agentRows). */
+export async function readInbox(brain, keep = () => true, parse = envelopes) {
   let names = [];
   try {
     names = (await readdir(join(brain, INBOX), { withFileTypes: true }))
@@ -47,7 +49,7 @@ export async function readInbox(brain, keep = () => true) {
     const path = join(brain, INBOX, n);
     try {
       if ((await stat(path)).size > MAX_BYTES) throw new Error('too big');
-      const rs = envelopes(await readFile(path, 'utf8'), n);
+      const rs = parse(await readFile(path, 'utf8'), n);
       if (rows.length + rs.length > MAX_ROWS) break; // this file and the rest wait for the next run
       rows.push(...rs);
       good.push(n);

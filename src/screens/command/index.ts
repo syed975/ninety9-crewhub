@@ -17,7 +17,7 @@ import { ccLayout } from '../../lib/look-layout';
 import type { CommandCenter } from '../../lib/command-types';
 import { clock, todayCentral } from '../../lib/when';
 import { whenSettled } from '../../lib/undo';
-import { askAgents, takeAgentsHash } from '../../lib/agentslink';
+import { takeAgentsHash } from '../../lib/agentslink';
 import { takePart } from '../../lib/deeplink';
 import type { Ctx } from '../../modules/types';
 import { open, type Env } from './parts';
@@ -51,7 +51,7 @@ window.addEventListener('crewhub:cc-layout', () => redrawOnLayout());
 /** Draw Command into host (an empty element under the frame). Safe to call again on redraw. */
 export async function mountCommand(ctx: Ctx, host: HTMLElement): Promise<void> {
   if (ctx.me.role !== 'owner') return; // never for crew or partner (RLS refuses them anyway)
-  if (takeAgentsHash()) { ctx.go('salesdesk'); return; } // #/command/agents (0042)
+  if (takeAgentsHash()) { ctx.go('remote', 'agents'); return; } // #/command/agents: the Agents board (F70)
   let data: CommandCenter | null = await savedCommand();
   let offline = false;
 
@@ -63,9 +63,9 @@ export async function mountCommand(ctx: Ctx, host: HTMLElement): Promise<void> {
     const navb = (s: { id: string; label: string }) =>
       h('button', { type: 'button', class: 'cc-navb', onclick: (() => jump(s.id)) as EventListener }, s.label, s.id === 'decisions' && nDec ? h('b', {}, String(nDec)) : null);
     // Sales desk (0039) is its own screen; its chip sits right after Sales.
-    // Agents (0042) opens Sales desk on its Agents tab: every agent, not only sales.
+    // Agents (F70) opens the Agents board in Remote → Agents.
     const desk = h('button', { type: 'button', class: 'cc-navb', onclick: (() => ctx.go('salesdesk')) as EventListener }, 'Sales desk');
-    const agents = h('button', { type: 'button', class: 'cc-navb', onclick: (() => { askAgents(); ctx.go('salesdesk'); }) as EventListener }, 'Agents');
+    const agents = h('button', { type: 'button', class: 'cc-navb', onclick: (() => ctx.go('remote', 'agents')) as EventListener }, 'Agents');
     return h('nav', { class: 'cc-nav', 'aria-label': 'Command sections' }, ...SECTIONS.filter((s) => lay !== 'focus' || s.focus).flatMap((s) =>
       (s.id === 'sales' ? [navb(s), desk, agents] : s.id === 'crew' && lay === 'focus' ? [navb(s), desk, agents] : [navb(s)])));
   };

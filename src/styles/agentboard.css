@@ -1,0 +1,85 @@
+/* F70 Agents board (agentboard.ts). Slate tokens only: --surface, --surface2, --border, --text, --text2,
+   --accent, status colors --info / --warning / --success / --danger. Phone first, 44 px targets. */
+.ab { gap: 14px; scroll-margin-top: 72px; }
+/* The AGENTS tile in the Remote header holds the board's line; it wraps instead of cutting off. */
+#ck-tile-agents .ck-num { white-space: normal; overflow-wrap: anywhere; font-size: 12px; line-height: 1.25; }
+.ab-h3 { margin: 0 0 6px; font: 700 11px/1.2 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--text2); }
+.ab-k { font: 500 10px/1.2 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--text2); }
+.ab-meta { margin: 0; font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }
+.ab-meta.warn { color: var(--warning); }
+.ab-none { margin: 0; }
+
+/* Value this month: ranked rows */
+.ab-value { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; counter-reset: ab; }
+.ab-value li { counter-increment: ab; }
+.ab-vrow { width: 100%; min-height: 44px; display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; row-gap: 2px; align-items: baseline;
+  padding: 8px 10px; text-align: left; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.ab-vrow::before { content: counter(ab); grid-row: span 3; font: 700 13px var(--font-mono); color: var(--accent-text, var(--accent)); }
+.ab-vname { font-family: var(--font-head, inherit); font-size: 15px; }
+.ab-vmoney { font: 600 14px/1.3 var(--font-mono); color: var(--success); }
+.ab-vfun { font-size: 12px; color: var(--text2); }
+
+/* Done: totals */
+.ab-tot { margin: 0 0 4px; display: grid; gap: 2px; }
+.ab-tot b { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+
+/* The board: columns scroll sideways on a phone, all 5 on a laptop */
+.ab-board { display: grid; grid-auto-flow: column; grid-auto-columns: min(82vw, 300px); gap: 10px; overflow-x: auto;
+  scroll-snap-type: x mandatory; align-items: start; overscroll-behavior-x: contain; padding-bottom: 6px; margin: 0 -12px; padding-inline: 12px; scroll-padding-inline: 12px; }
+.ab-colm { scroll-snap-align: start; display: flex; flex-direction: column; min-width: 0; max-height: 72vh; overflow-y: auto;
+  background: var(--surface2); border-radius: 12px; }
+.ab-colh { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0;
+  padding: 10px 12px; min-height: 44px; background: var(--surface2); font: 700 12px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text2); }
+.ab-n { min-width: 26px; padding: 2px 8px; border-radius: 99px; background: var(--bg); color: var(--text); text-align: center; font-size: 12px; }
+.ab-n.hot { background: var(--accent); color: var(--accent-ink, #fff); }
+.ab-cards { display: grid; gap: 8px; padding: 0 8px 8px; }
+.ab-empty { margin: 0; padding: 4px 12px 14px; font-size: 13px; color: var(--text2); }
+@media (min-width: 1100px) {
+  .ab-board { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: visible; margin: 0; padding-inline: 0; }
+  .ab-colm { max-height: none; overflow: visible; }
+}
+
+.ab-card { display: grid; gap: 4px; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; min-width: 0; }
+.ab-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ab-card.c-failed { border-color: var(--danger); }
+.ab-card.c-waiting { border-color: var(--warning); }
+.ab-ch { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.ab-ch b { font-size: 15px; }
+.ab-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--text2); }
+.ab-dot.running { background: var(--info, var(--warning)); }
+.ab-dot.waiting { background: var(--warning); }
+.ab-dot.done { background: var(--success); }
+.ab-dot.failed { background: var(--danger); }
+.ab-step { margin: 0; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.ab-needs { margin: 0; font-size: 14px; font-weight: 600; color: var(--warning); overflow-wrap: anywhere; }
+.ab-err { margin: 0; font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
+.ab-wins { margin: 0; font-size: 13px; color: var(--success); overflow-wrap: anywhere; }
+.ab-answer, .ab-again { justify-self: start; min-height: 44px; }
+.ab-bar { width: 100%; height: 6px; display: block; }
+.ab-track { fill: var(--bg); }
+.ab-fill { fill: var(--accent); }
+.ab-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.ab-links .linkbtn { min-height: 44px; }
+
+.ab-skel { display: grid; gap: 8px; }
+.ab-skel div { height: 64px; border-radius: 10px; background: var(--surface2); }
+
+/* Agent sheet */
+.ab-sheet .sheet-body { display: grid; gap: 10px; }
+.ab-vgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ab-vcell { display: grid; gap: 2px; padding: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.ab-vcell b { font: 600 15px var(--font-mono); color: var(--success); }
+.ab-chart { width: 100%; max-width: 360px; height: 90px; display: block; }
+.ab-col { fill: var(--accent); }
+.ab-col.zero { fill: var(--border); }
+.ab-chart .ab-n, .ab-chart .ab-d { font: 600 7px var(--font-mono); fill: var(--text2); text-anchor: middle; }
+.ab-tl { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; max-height: 45vh; overflow-y: auto; }
+.ab-ev { display: grid; grid-template-columns: 92px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+.ab-ev:first-child { border-top: 0; }
+.ab-evt { font: 500 11px/1.6 var(--font-mono); color: var(--text2); }
+.ab-ev.win span:last-child { color: var(--success); }
+.ab-ev.bad span:last-child { color: var(--danger); }
+.ab-ev.ask span:last-child { color: var(--warning); }
+.ab-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ab-acts .btn { min-height: 44px; flex: 1 1 auto; }
+.ab-screen { display: grid; gap: 12px; }

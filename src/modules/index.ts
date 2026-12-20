@@ -102,6 +102,7 @@ export const MODULES: Record<string, ModuleDef> = {
   remote: { label: 'Remote', roles: ['owner'], sort: 7, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/cockpit')).cockpitScreen(c) },
   // Pipeline (0057): every deal from research to paid. Owner's bar slot 3 (Jobs moved to the sidebar); partner without money.
   pipeline: { label: 'Pipeline', roles: LEADS, sort: 6, group: 'Sales', primary: { owner: 3 }, noLiveRedraw: true, load: async (c) => (await import('../screens/pipeline')).pipelineScreen(c) },
+  agents: { label: 'Agents', roles: ['partner'], sort: 11, group: 'Office', load: async (c) => (await import('../screens/agentboard')).agentsScreen(c) }, // F70 (0082): Huzaifa's Agents board; Zuhayr's is Remote → Agents
   research: { label: 'Research', roles: LEADS, sort: 10, group: 'Sales', noLiveRedraw: true, load: async (c) => (await import('../screens/research')).researchScreen(c) }, // F43 (0059): leads by agent, niche, source; partner without money
   stats: { label: 'Stats', roles: LEADS, sort: 7, group: 'Money', noLiveRedraw: true, load: async (c) => (await import('../screens/stats')).statsScreen(c) }, // F58 (0069): money, sales, delivery numbers; partner without money
   tickets: { label: 'Tickets', roles: LEADS, sort: 3, group: 'Shoots', noLiveRedraw: true, load: async (c) => (await import('../screens/ticketmgr')).ticketsScreen(c) }, // F62 (0074): manage, edit, remove, make tickets; partner read only

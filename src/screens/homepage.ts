@@ -89,7 +89,8 @@ const CARDS: Record<string, CardDef> = {
 // F68: no Inbox card (the bell and Me open Inbox); for Zuhayr no "Everything open" (Needs you at the
 // top is the same list) and no Numbers (This week above Remote; pay owed is on Team > Money). Crew: My shoots right under the day.
 const DEFAULTS: Record<'owner' | 'partner' | 'crew' | 'editor', string[]> = {
-  owner: ['otoday', 'onext', 'decisions', 'intake', 'crewnow', 'sync'], // F68: Numbers -> This week (glance.ts)
+  // F70: no Today / Next 7 days for Zuhayr either: the top band already shows both.
+  owner: ['decisions', 'intake', 'crewnow', 'sync'], // F68: Numbers -> This week (glance.ts)
   partner: ['creative', 'next', 'sched', 'load', 'intake', 'day', 'offers', 'week', 'posts'],
   crew: ['next', 'day', 'offers', 'mine', 'jobs', 'edits', 'week', 'posts', 'requests', 'onboarding'],
   editor: ['edits', 'review', 'deliv', 'next', 'day', 'offers', 'mine', 'jobs', 'week', 'posts', 'requests', 'onboarding'],

@@ -222,5 +222,8 @@ body:has(.smart) .toast { bottom: calc(var(--bar-h) + env(safe-area-inset-bottom
   .home.cc-home .frame > .smart { grid-area: smart; }
 }
 /* Space for Command before its code arrives, so nothing jumps. */
-.home.cc-home .command-cc:empty { min-height: 60vh; }
+.home.cc-home .command-cc:empty { min-height: 160px; } /* F70: was 60vh, a screen of empty space until Command loaded */
 .home-more { margin: 8px 0 0; font: 700 12px/1.3 var(--font-body); letter-spacing: .14em; text-transform: uppercase; color: var(--text2); }
+/* F70: on Zuhayr's Home the smart button is an inline row (sticky, it covered the Onboarding rows on a
+   phone). */
+.home.cc-home .frame > .smart { position: static; }

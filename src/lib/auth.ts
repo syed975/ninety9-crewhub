@@ -27,6 +27,10 @@ export async function sendEmailLink(email: string): Promise<string | null> {
   });
   if (!error) return null;
   if (/signups? not allowed/i.test(error.message)) return 'New sign-ups are turned off. Ask Zuhayr.';
+  // Mail server (Resend SMTP) refused or failed: point people to Google instead of a raw 500.
+  if (/error sending/i.test(error.message)) return "Couldn't send the sign-in email. Use Continue with Google, or tell Zuhayr.";
+  // Supabase limits how many emails go out per hour.
+  if (/rate limit|too many|security purposes/i.test(error.message)) return 'Too many tries. Wait a minute, then try again.';
   return error.message;
 }
 

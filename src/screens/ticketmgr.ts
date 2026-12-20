@@ -171,7 +171,7 @@ function drawList(ctx: Ctx, host: HTMLElement, rows: TmRow[], today: string, rel
       r.client && r.client !== r.job ? h('span', { class: 'meta muted tm-job' }, r.job) : null,
       h('span', { class: 'meta' }, [when, r.place].filter(Boolean).join(' · ')),
       h('div', { class: 'tm-chips' }, who, h('span', { class: 'chip ' + st[1] }, st[0]),
-        r.part === 'shoot' && r.spots ? h('span', { class: 'chip' }, `Spots: ${r.spots}`) : null,
+        r.part === 'shoot' && r.spots ? h('span', { class: 'chip' }, `Crew: ${r.spots}`) : null,
         w && (w.status === 'queued' || w.status === 'working') ? h('span', { class: 'chip in' }, 'Saving to Notion') : null,
         w && w.status === 'error' ? h('span', { class: 'chip dg', title: w.error ?? '' }, 'Notion didn’t take it') : null,
         r.posted && r.status === 'open' ? h('span', { class: 'chip' }, 'In #tickets') : null,
@@ -279,7 +279,7 @@ function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () =
   const place = h('input', { type: 'text', maxlength: '300', placeholder: 'Address or venue' }) as HTMLInputElement; place.value = r?.place ?? x?.place ?? '';
   const hours = h('input', { type: 'number', min: '0', max: '24', step: '0.5', inputmode: 'decimal' }) as HTMLInputElement;
   hours.value = String(r?.hours ?? x?.hours ?? 2);
-  const spots = h('select', { 'aria-label': 'Spots' }, ...[1, 2, 3, 4].map((n) => h('option', { value: String(n) }, String(n)))) as HTMLSelectElement;
+  const spots = h('select', { 'aria-label': 'Crew needed' }, ...[1, 2, 3, 4].map((n) => h('option', { value: String(n) }, String(n)))) as HTMLSelectElement;
   spots.value = String(Math.min(4, Math.max(1, r?.spots ?? r?.live_spots ?? 1)));
   // Save writes this date to the job's edit part, so a shoot row shows that part's date (empty would clear it).
   const editPart = all.find((e) => e.group_id === r?.group_id && e.part !== 'shoot' && e.status !== 'cancelled');
@@ -310,11 +310,11 @@ function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () =
   const yearNote = x?.check_year ? h('p', { class: 'meta wn' }, 'This date is almost a year out. Check the year.') : null;
   const fields = [
     yearNote, fld('Type', type), fld('Client', client), fld('Title', title),
-    h('div', { class: 'sd-two' }, fld('Date', date), fld('Spots', spots)),
+    h('div', { class: 'sd-two' }, fld('Date', date), fld('Crew needed', spots)),
     h('div', { class: 'sd-two' }, fld('Start', start), fld('End', end)),
     h('div', { class: 'sd-two' }, fld('Call time', call), fld('Hours', hours)),
     fld('Place', place), fld('Editor due', due), fld('Brief / notes for crew', note),
-    isNew ? h('div', { class: 'fld' }, 'Crew (leave empty for open spots)', crewBox) : null,
+    isNew ? h('div', { class: 'fld' }, 'Crew (leave empty for open tickets)', crewBox) : null,
     h('p', { class: 'meta muted' }, isNew ? 'Makes the shoot, its tickets and the Notion page.' : 'Saves here and in Notion.'),
   ];
   sheetShell(isNew ? (x ? `Ticket for ${x.client}` : 'New ticket') : `Edit ${r!.client ?? r!.job}`, fields, isNew ? 'Create' : 'Save', async () => {
@@ -330,7 +330,7 @@ function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () =
     };
     const res = await tmSave(p);
     if ('error' in res) return res.error;
-    toast(isNew ? 'Ticket made. Notion is being updated.' : res.kept ? `Saved. ${res.kept} taken ${res.kept === 1 ? 'spot stays' : 'spots stay'}: unassign to drop it.` : 'Saved. Notion is being updated.');
+    toast(isNew ? 'Ticket made. Notion is being updated.' : res.kept ? `Saved. ${res.kept} taken ${res.kept === 1 ? 'ticket stays' : 'tickets stay'}: unassign to drop it.` : 'Saved. Notion is being updated.');
     reload();
     return null;
   });
@@ -377,7 +377,7 @@ function removeFlow(rows: TmRow[], all: TmRow[], reload: () => void): void {
   const name = live.length === 1 ? (live[0].client ?? live[0].job) : `${live.length} tickets`;
   const fields = [
     h('p', { class: 'meta muted' }, shootRows.length
-      ? 'A shoot with no spot left goes Cancelled in Notion. Anyone on it is told. Hours stay.'
+      ? 'A shoot with no ticket left goes Cancelled in Notion. Anyone on it is told. Hours stay.'
       : 'Anyone on it is told. Hours stay.'),
     fld('Reason (optional)', why),
     edits.length ? h('label', { class: 'cbx' }, alsoEdit, edits.length === 1 ? 'Also remove the edit' : `Also remove the ${edits.length} edits`) : null,

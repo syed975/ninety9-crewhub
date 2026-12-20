@@ -42,7 +42,7 @@ export function testRunBlock(ctx: Ctx, people: Person[]): HTMLElement {
     const p = crew.find((x) => x.id === pick.value);
     if (p) preview(ctx, p);
   }) as EventListener }, 'Test run as crew');
-  if (!crew.length) return h('p', { class: 'empty' }, 'No crew yet.');
+  if (!crew.length) return h('p', { class: 'empty' }, 'No crew yet. Add people on the People page.');
   return h('div', { class: 'stack' }, h('p', { class: 'meta muted' }, 'See a crew member\'s Home with test data. Read only; nothing is sent as them.'),
     h('div', { class: 'actions' }, pick, btn));
 }

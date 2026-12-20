@@ -37,7 +37,7 @@ export function crewRemindersSection(ctx: Ctx): HTMLElement {
       h('div', { class: 'list' }, ...p.switches.map((s) => switchRow(s, ctx))),
       h('h4', {}, 'Next 36 hours'),
       p.next.length ? h('ul', { class: 'cr-list', 'aria-label': 'Crew pushes coming up' }, ...p.next.map(pushRow))
-        : h('p', { class: 'empty' }, 'No crew pushes due. They show here once someone holds a shoot spot or an edit with a due date.'));
+        : h('p', { class: 'empty' }, 'No crew pushes due. They show here once someone holds a shoot ticket or an edit with a due date.'));
   };
   void crewReminders().then(draw);
   return host;

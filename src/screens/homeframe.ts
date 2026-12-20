@@ -118,7 +118,7 @@ function crewHero(d: HomeData, ctx: Ctx, act: Act): HTMLElement[] {
       h('button', { type: 'button', class: 'hero-title disp', onclick: (() => ctx.go('edits')) as EventListener }, e.title),
       h('p', { class: 'hero-big disp' }, e.due ? (late ? 'Due ' + dayLabel(e.due, d.today).replace(/^(Yesterday)$/, 'yesterday') : 'Due ' + dayLabel(e.due, d.today).replace(/^(Today|Tomorrow)$/, (w) => w.toLowerCase())) : 'No due date'),
       h('p', { class: 'hero-sub muted' }, [`${d.edits?.n ?? 1} ${plural(d.edits?.n ?? 1, 'edit')} on you`, e.revisions ? `${e.revisions} ${plural(e.revisions, 'revision')}` : null].filter(Boolean).join(' · '))),
-      shortcuts([['My edits', () => ctx.go('edits')], ['To edit', () => ctx.go('jobs')], ['Hours', () => ctx.go('hours')]])];
+      shortcuts([['My edits', () => ctx.go('edits')], ['To edit', () => ctx.go('jobs', 'edit')], ['Hours', () => ctx.go('hours')]])];
   }
   if (!n) {
     return [h('section', { class: 'card hero', id: 'sec-hero' },
@@ -185,7 +185,8 @@ function ownerHero(d: HomeData, ctx: Ctx): HTMLElement[] {
     nextShoot ? h('button', { type: 'button', class: 'hero-sub hero-next', onclick: (() => openShoot(ctx, nextShoot.id, 'home')) as EventListener },
       'Next: ' + [nextShoot.title, nextShoot.day === d.today ? nextShoot.start_time : dayLabel(nextShoot.day, d.today), nextShoot.crew.join(' + ') || 'needs crew'].filter(Boolean).join(' · '))
       : h('p', { class: 'hero-sub muted' }, 'No shoots in the next 7 days.'));
-  return [hero, shortcuts([['Team map', () => ctx.go('teamhub')], ['Schedule', () => ctx.go('schedule')], ['Money', () => ctx.go('teamhub', 'money')]])];
+  // F68: Remote instead of Schedule (Schedule is already in the bar; Remote isn't).
+  return [hero, shortcuts([['Team', () => ctx.go('teamhub')], ['Remote', () => ctx.go('remote')], ['Money', () => ctx.go('teamhub', 'money')]])];
 }
 
 function partnerHero(d: HomeData, ctx: Ctx): HTMLElement[] {
@@ -381,9 +382,10 @@ function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = [], book: NeedRow[]
   }) as EventListener }, `See all (${all.length})`) : null;
   const list = h('div', { class: 'nlist' }, ...rows.slice(0, 3).map(row));
   // Zuhayr's onboarding steps (0049): their own group under the rest, in the server's order.
-  const olist = h('div', { class: 'nlist' }, ...onboarding.slice(0, 4).map(row));
+  // F68: two rows on Home (each has up to four buttons), the rest behind See all.
+  const olist = h('div', { class: 'nlist' }, ...onboarding.slice(0, 2).map(row));
   const group = onboarding.length ? h('div', { class: 'ngroup', id: 'sec-onboarding-asks' },
-    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Onboarding'), h('span', { class: 'chip in' }, String(onboarding.length)), h('span', { class: 'sp' }), fold(olist, onboarding, 4)),
+    h('div', { class: 'nhead' }, h('h3', { class: 'klbl' }, 'Onboarding'), h('span', { class: 'chip in' }, String(onboarding.length)), h('span', { class: 'sp' }), fold(olist, onboarding, 2)),
     olist) : null;
   // Booking proposals (0052): "Add to schedule?", their own group, soonest first.
   const blist = h('div', { class: 'nlist' }, ...book.slice(0, 3).map(row));
@@ -524,9 +526,10 @@ export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLEl
 
 /** Zuhayr's Needs you total for the Remote summary on Home: the same rows and cards Needs you draws
  *  (main list + onboarding steps + the one "not tickets yet" card). */
+/** F68: the same number as the Needs you header (its rows), so Remote's strip and the header
+ *  agree. Onboarding and Add to schedule? keep their own counts. */
 export function ownerNeedsTotal(d: HomeData, ctx: Ctx): number {
-  const { rows, ob, bk } = ownerLists(d, ctx);
-  return rows.length + ob.length + bk.length;
+  return ownerLists(d, ctx).rows.length;
 }
 
 /** Loading: the same blocks as stripe-shimmer skeletons. */

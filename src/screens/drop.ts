@@ -25,7 +25,7 @@ export function dropSheet(onSent?: (row: Partial<Press> & { id: string }) => voi
   input.onchange = () => { files = [...files, ...Array.from(input.files ?? [])]; input.value = ''; drawList(); };
   const dlg = h('dialog', { class: 'sheet ask', 'aria-label': 'Drop' }, h('div', { class: 'sheet-body' },
     h('div', { class: 'grip', 'aria-hidden': 'true' }), h('p', { class: 'ask-q' }, 'Drop'),
-    h('p', { class: 'meta muted' }, 'Text, screenshots, PDF, CSV or a calendar file. Each booking, retainer or meeting in it shows up grey on the Schedule for you to confirm.'),
+    h('p', { class: 'meta muted' }, 'Text, screenshots, PDF, CSV or a calendar file. Each booking, retainer or meeting in it shows up on the Schedule as Not confirmed, for you to confirm.'),
     text, input, h('label', { class: 'btn dr-attach', for: 'dr-file' }, 'Attach files'), list, msg,
     h('div', { class: 'stack mt10' }, send, h('button', { type: 'button', class: 'btn', onclick: (() => dlg.close()) as EventListener }, 'Cancel')))) as HTMLDialogElement;
   send.onclick = async () => {
@@ -34,7 +34,7 @@ export function dropSheet(onSent?: (row: Partial<Press> & { id: string }) => voi
     send.disabled = false;
     if ('error' in r) { msg.textContent = r.error; return; }
     dlg.close();
-    toast('Sent. Grey tickets show up on the Schedule in a few minutes.');
+    toast('Sent. They show up on the Schedule as Not confirmed in a few minutes.');
     onSent?.(r.row);
   };
   dlg.addEventListener('close', () => dlg.remove());

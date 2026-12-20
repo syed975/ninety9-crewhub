@@ -2,7 +2,7 @@
 # scripts/brain-sync.mjs does the work; see its header for exactly which brain files it may write
 # (.tools/state/crewhub-task-done.json, .tools/state/crewhub-answers.json, new Handoffs/ notes).
 #
-# Kept cheap (private repo, free Actions minutes): hourly 8 AM–11 PM Central only, no npm install
+# Kept cheap: every 20 min 7 AM–midnight Central only (R63, plus the 0075 pg_cron kick), no npm install
 # (the runner's own Node, no dependencies), sparse checkouts, 3-minute cap, and no database or
 # brain write when nothing changed (same brain commit, day, ticks and answers).
 # The cron is in UTC and covers both CST (UTC-6) and CDT (UTC-5); the first step skips the one
@@ -24,7 +24,11 @@
 # Cockpit (0065): Remote presses arrive as "Slate remote ... (<Agent>).md" handoffs, and the Remote
 # runner's answers (Inbox/Slate/remote-<id>.json) are imported like any report. While a press is
 # picked or running, remote_sync_kick() (pg_cron, every 5 min) dispatches this workflow, at most once
-# per 2 minutes, so its result lands without waiting for the 3-hourly run.
+# per 2 minutes, so its result lands without waiting for the 3-hourly run. A DROP press (0067) kicks it
+# every 2 minutes while open, and the runner's files on claude/* branches are imported too.
+#
+# F59 (0070): the Remote helper's files (Inbox/Slate/remote-*.json) and .tools/state/remote-queue.json
+# moved to the light run, remote-sync.yml (every 15 min + on each press). This run leaves them alone.
 #
 # Sales desk (0039): the sales-desk Edge Function sends repository_dispatch "brain-sync" when
 # Zuhayr queues an agent command, so it lands in the brain in about a minute instead of at the
@@ -34,28 +38,32 @@ on:
   repository_dispatch:
     types: [brain-sync]
   schedule:
-    - cron: '17 1,4,13,16,19,22 * * *'  # every 3 h while awake (was hourly), to stay in free minutes
+    # Every 20 min, 7 AM–midnight Central (repo is public, minutes are free). GitHub runs short crons
+    # late, so prod's pg_cron (0075 brain_sync_tick) also dispatches it every 20 min; this is the backup.
+    - cron: '7,27,47 0-5,13-23 * * *'
   workflow_dispatch:
     inputs:
       target:
-        description: 'Which database: staging, prod or both'
+        # F60: the default is the repository variable (BRAIN_SYNC_TARGET, "both"). It used to be
+        # "staging", so a plain "Run workflow" only refreshed staging and prod's Office/Decisions went stale.
+        description: 'Which database: repo variable (default), staging, prod or both'
         type: choice
-        options: [staging, prod, both]
-        default: staging
+        options: [repo, staging, prod, both]
+        default: repo
 concurrency: brain-sync
 jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Only 8 AM–11 PM Central
+      - name: Only 7 AM–midnight Central
         id: gate
         run: |
           H=$(TZ=America/Chicago date +%-H)
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "repository_dispatch" ] || { [ "$H" -ge 8 ] && [ "$H" -le 23 ]; }; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event_name }}" = "repository_dispatch" ] || { [ "$H" -ge 7 ] && [ "$H" -le 23 ]; }; then
             echo "run=yes" >> "$GITHUB_OUTPUT"
           else
-            echo "Outside 8 AM–11 PM Central ($H:xx); skipping."
+            echo "Outside 7 AM–midnight Central ($H:xx); skipping."
           fi
       # Only the scripts folder of this repo (brain-sync.mjs, brain-sync-core.mjs, brain-snapshot.mjs).
       - uses: actions/checkout@v4
@@ -70,12 +78,18 @@ jobs:
           token: ${{ secrets.BRAIN_TOKEN }}
           path: brain
           fetch-depth: 1
+      # F55 (0067): the Remote runner can only push to claude/* branches. Fetch each tip (depth 1) so
+      # brain-sync can import its Inbox/Slate/*.json once per file. Read only: nothing is pushed there
+      # (the commit step below pushes main only). No claude/* branches → nothing fetched.
+      - name: Fetch runner branches (read only)
+        if: steps.gate.outputs.run == 'yes'
+        run: git -C brain fetch -q --depth=1 --no-tags origin '+refs/heads/claude/*:refs/remotes/origin/claude/*' || echo "No runner branches fetched"
       # The runner's preinstalled Node; the scripts have no dependencies.
       - name: Sync
         if: steps.gate.outputs.run == 'yes'
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          TARGET: ${{ inputs.target || vars.BRAIN_SYNC_TARGET || 'staging' }}
+          TARGET: ${{ (inputs.target != '' && inputs.target != 'repo') && inputs.target || vars.BRAIN_SYNC_TARGET || 'staging' }}
         run: |
           set -euo pipefail
           node --version
@@ -87,12 +101,12 @@ jobs:
           set -euo pipefail
           [ -s "$RUNNER_TEMP/changed.txt" ] || { echo "Nothing new"; exit 0; }
           cd brain
-          # Guard: only the state files (four crewhub-*.json + followups-due.json, 0056, agent-queues.json, 0059) may change, and Handoffs notes may only be new (never
+          # Guard: only the state files (crewhub-*.json, followups-due.json 0056, agent-queues.json 0059, remote-queue.json, calendar-sync.json 0068) may change, and Handoffs notes may only be new (never
           # edited or deleted): Office answers "... via CrewHub.md" and Sales desk commands
           # "<day> Slate <kind> ... (<Agent>).md" (0039). Agent feed (0054): a report may only leave
           # Inbox/Slate/ (top level) and arrive in Inbox/Slate/done|failed/<day>/. Anything else stops here.
           # -uall lists each new file, not just its new folder.
-          BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/(crewhub-(task-done|answers|paygot|todos|decisions)|followups-due|agent-queues)\.json$' \
+          BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/(crewhub-(task-done|answers|paygot|todos|decisions)|followups-due|agent-queues|remote-queue|calendar-sync)\.json$' \
                                       | grep -vE '^\?\? "?Handoffs/[^/]+ via CrewHub\.md"?$' \
                                       | grep -vE '^\?\? "?Handoffs/[0-9]{4}-[0-9]{2}-[0-9]{2} Slate (command|outreach|finalize|remote) [^/]+\)\.md"?$' \
                                       | grep -vE '^ D "?Inbox/Slate/[^/]+\.json"?$' \

@@ -94,6 +94,7 @@ const READ_ONLY_RPCS = {
   remote_panel: {},
   // 0065 cockpit: stable; owner only, null without a signed-in person
   cockpit_panel: {},
+  cockpit_view: {}, // 0071: cockpit_panel + money_booked + Today strip; null without the owner
   leads_fresh: {},
   // 0057 pipeline: owner / partner only; null without a signed-in person
   pipeline_board: { filter: '{}' },
@@ -101,6 +102,7 @@ const READ_ONLY_RPCS = {
   pipeline_stuck: {},
   // 0059 research, channels, agent queue, stage from tags: owner (research: + partner); null without a signed-in person
   research_stats: { days: 30 },
+  stats_board: { p: '{"period":"month"}' }, // 0069: null without a signed-in owner or partner
   channel_rows: {},
   agent_queues: {},
   stage_tags_page: {},

@@ -1,0 +1,4 @@
+/* Settings → Calendar feed (F57). */
+.cf-url { width: 100%; font-size: 16px; min-height: 44px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; }
+#sec-calfeed .actions .btn { min-height: 44px; }
+#sec-calfeed a.btn { display: inline-flex; align-items: center; justify-content: center; }

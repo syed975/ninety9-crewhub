@@ -37,16 +37,31 @@
 //      queued Slate commands, due follow-ups and pipeline cards where it has the next move.
 //   8. F52 (0065), prod only: .tools/state/crewhub-decisions.json, Zuhayr's answers from Remote →
 //      Decisions (remote_decisions_export). And cockpit presses reach agents as 'remote' handoffs (from: Zuhayr (via Remote),
-//      with remote_id). The Remote runner's answers (Inbox/Slate/remote-*.json) come in through
-//      step 5: agent_feed_import() routes them to remote_commands.
+//      with remote_id). The Remote helper's answers come in through remoteOnce() (step 11).
+//   9. F55 (0067), prod only, when o.git is given: Inbox/Slate/*.json at every claude/* branch tip (the
+//      runner can only push there; brain-branches.mjs) → feed_branch_import(), once per git blob sha.
+//      Read only: nothing is moved, written or pushed on those branches. Their shas are in the hash,
+//      so a new runner file starts a run even when main didn't change.
+//  10. F57 (0068), prod only: .tools/state/calendar-sync.json (brain-calendar.mjs) = cal_events(60), confirmed
+//      shoots + Zuhayr's meetings for the hourly Remote helper's Google Calendar step. In the hash, so a
+//      schedule change starts a run.
+//  12. F65 (0077): health_beat('brain_sync') on every run that got this far (the "nothing new" ones
+//      too) and, from prod, health_beat('calendar_export', <calendar-sync.json as_of>). Slate's health
+//      check reads these. Never fails the run.
+//  11. F59 (0070): the Remote helper's files (Inbox/Slate/remote-*.json) and .tools/state/remote-queue.json
+//      are NOT handled here any more: remoteOnce() (below, the light run in remote-sync.yml) does both,
+//      every 15 minutes and on each press. (The queue query here asked for a `label` column that doesn't
+//      exist, which failed every prod run since F54.)
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { buildSnapshot, centralDay, frontMatter, lastLogs, validateSnapshot, TZ } from './brain-snapshot.mjs';
 import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
 import { brainBookings } from './brain-bookings.mjs';
-import { moveOut, readInbox } from './brain-feed.mjs';
+import { isRemoteFile, moveOut, readInbox } from './brain-feed.mjs';
 import { queuesFile } from './brain-queues.mjs';
+import { listBranchFiles, readBranchFiles } from './brain-branches.mjs';
+import { calendarFile } from './brain-calendar.mjs';
 
 export const TARGETS = ['staging', 'prod', 'both'];
 
@@ -70,6 +85,22 @@ function lit(s) {
 const iso = (col) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
 async function readJson(path) { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } }
+
+/** F65 (0077): tell Slate this run worked, and how old calendar-sync.json is (prod). Never throws. */
+async function healthBeat(brain, query, targets, writeBackFrom, log) {
+  for (const t of targets) {
+    try {
+      const [has] = await query(t, `select to_regproc('public.health_beat') is not null as ok`);
+      if (!has?.ok) continue;
+      let sql = `select public.health_beat('brain_sync')`;
+      if (t === writeBackFrom) {
+        const asOf = (await readJson(join(brain, '.tools', 'state', 'calendar-sync.json')))?.as_of;
+        if (asOf && !isNaN(Date.parse(asOf))) sql += `; select public.health_beat('calendar_export', '${new Date(asOf).toISOString()}'::timestamptz)`;
+      }
+      await query(t, sql + ';');
+    } catch (e) { log(`health beat skipped on ${t}: ${e.message}`); }
+  }
+}
 
 // ---------------------------------------------------------------- Sales desk commands (0039)
 
@@ -121,7 +152,7 @@ export function commandPath(c, n = 1) {
 
 /**
  * @param {{ brain: string, sha: string, target: string, query: (project: string, sql: string) => Promise<any[]>,
- *           now?: Date, log?: (s: string) => void }} o
+ *           now?: Date, log?: (s: string) => void, git?: (args: string[]) => string }} o
  * @returns {Promise<{ skipped: boolean, changed: string[], snapshotTo: string[], writeBack: boolean }>}
  */
 export async function syncOnce(o) {
@@ -141,6 +172,7 @@ export async function syncOnce(o) {
   let f38 = null; // 0056: { fuOn, logOn, followups } from prod, null before 0056
   let queues = null; // 0059: agent_queues_export() from prod, null before 0059
   let decided = null; // 0065: remote_decisions_export() from prod, null before 0065
+  let calendar = null; // F57: cal_events(60) from prod, null before 0068
 
   if (writeBackFrom) {
     const [row] = await query(writeBackFrom, `select
@@ -197,13 +229,26 @@ export async function syncOnce(o) {
       const [r] = await query(writeBackFrom, `select public.remote_decisions_export() as d`);
       decided = Array.isArray(r?.d) ? r.d : [];
     }
+    // F54's remote-queue.json is written by the light Remote sync now (remoteOnce, F59).
+    // F57: confirmed shoots and meetings for Zuhayr's Google Calendar (no money).
+    const [hasC] = await query(writeBackFrom, `select to_regproc('public.cal_events') is not null as ok`);
+    if (hasC?.ok) {
+      const [r] = await query(writeBackFrom, `select public.cal_events(60) as e`);
+      calendar = Array.isArray(r?.e) ? r.e : [];
+    }
   }
+  // F55: runner files on claude/* branches (prod runs only).
+  const branchFiles = writeBackFrom && o.git ? listBranchFiles(o.git) : [];
   const inputHash = createHash('sha256').update(JSON.stringify({ sha, day: centralDay(now), writeBackFrom, ticks, answers, paygot, todos,
-    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided })).digest('hex');
+    commands: commands.map((c) => [c.id, c.status]), f38, queues, decided, calendar,
+    // Changes every 2 h, so a quiet day still gets past the hash stop below and refreshes calendar-sync.json.
+    calTick: calendar ? Math.floor(now / 7200e3) : null,
+    ...(branchFiles.length ? { branch: branchFiles.map((f) => f.sha) } : {}) })).digest('hex');
   const stored = await Promise.all(targets.map(async (t) =>
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
     log('Nothing new (same brain commit, day, ticks and answers). No writes.');
+    await healthBeat(brain, query, targets, writeBackFrom, log);
     return { skipped: true, changed: [], snapshotTo: [], writeBack: !!writeBackFrom };
   }
 
@@ -217,9 +262,11 @@ export async function syncOnce(o) {
   // ------------------------------------------------------------ 2. write-back (prod only)
   const changed = [];
   if (writeBackFrom) {
-    const writeIfChanged = async (rel, obj) => {
+    // maxAgeH: rewrite an unchanged file once its as_of is this old (the reader skips stale files).
+    const writeIfChanged = async (rel, obj, maxAgeH = Infinity) => {
       const old = await readJson(join(brain, rel));
-      if (old && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...obj, as_of: null })) return;
+      const fresh = !(now - new Date(old?.as_of ?? 0) >= maxAgeH * 3600e3);
+      if (old && fresh && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...obj, as_of: null })) return;
       await mkdir(join(brain, '.tools', 'state'), { recursive: true });
       await writeFile(join(brain, rel), JSON.stringify(obj, null, 2) + '\n');
       changed.push(rel);
@@ -329,6 +376,9 @@ Act on it like an ADM answer: route it to the chat that owns it, take it off Tod
       decisions: decided.slice(-200).map((d) => ({ id: d.id, key: oneLine(d.key), question: oneLine(d.question), choice: oneLine(d.choice), agent: oneLine(d.agent), status: d.status, at: d.at })),
     });
 
+    // F57: the Remote helper's Google Calendar list.
+    if (calendar) await writeIfChanged('.tools/state/calendar-sync.json', calendarFile(calendar, now), 2); // the Remote helper skips it after 6 h
+
     await writeIfChanged(ANSWERS, {
       as_of: now.toISOString(),
       source: 'CrewHub prod',
@@ -363,7 +413,7 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
   // ------------------------------------------------------------ 5. agent feed (prod only)
   if (writeBackFrom) {
     try {
-      const inbox = await readInbox(brain);
+      const inbox = await readInbox(brain, (n) => !isRemoteFile(n)); // remote-*.json: remoteOnce (F59)
       if (inbox.good.length || inbox.bad.length) {
         const [has] = await query(writeBackFrom, `select to_regproc('public.agent_feed_import') is not null as ok`);
         if (!has?.ok) log('agent feed: agent_feed_import not on this database yet, files left in place');
@@ -379,6 +429,28 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
     } catch (e) { log(`agent feed skipped: ${e.message}`); }
   }
 
+  // ------------------------------------------------------------ 9. runner files on claude/* branches (prod only, 0067)
+  if (writeBackFrom && branchFiles.length) {
+    try {
+      const [has] = await query(writeBackFrom, `select to_regproc('public.feed_branch_import') is not null as ok`);
+      if (has?.ok) {
+        const [s] = await query(writeBackFrom, `select public.feed_branch_seen(${lit(JSON.stringify(branchFiles.map((f) => f.sha)))}::jsonb) as s`);
+        const seen = new Set(Array.isArray(s?.s) ? s.s : []);
+        const fresh = readBranchFiles(o.git, branchFiles.filter((f) => !seen.has(f.sha)));
+        // Batches of at most 200 rows (what agent_feed_import takes), so nothing waits for a run that won't come.
+        for (let i = 0; i < fresh.length;) {
+          const batch = [];
+          let n = 0;
+          while (i < fresh.length && batch.length < 50 && (batch.length === 0 || n + fresh[i].rows.length <= 200)) {
+            n += fresh[i].rows.length; batch.push({ ...fresh[i], rows: fresh[i].rows.slice(0, 200) }); i++;
+          }
+          const [r] = await query(writeBackFrom, `select public.feed_branch_import(${lit(JSON.stringify(batch))}::jsonb) as r`);
+          log(`branch feed: ${JSON.stringify(r?.r ?? {})}`);
+        }
+      }
+    } catch (e) { log(`branch feed skipped: ${e.message}`); }
+  }
+
   // ------------------------------------------------------------ 6. team last-log (prod only, 0056)
   if (writeBackFrom && f38?.logOn) {
     try {
@@ -392,5 +464,58 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
   }
 
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
+  await healthBeat(brain, query, targets, writeBackFrom, log);
   return { skipped: false, changed, snapshotTo: targets, writeBack: !!writeBackFrom };
+}
+
+// ------------------------------------------------------------ F59: the light Remote sync
+
+/**
+ * The light run (remote-sync.yml, every 15 minutes and on each Remote press). Prod only (target
+ * "prod" or "both"); a staging target does nothing. Touches only:
+ *   Inbox/Slate/remote-*.json  the Remote helper's answers and status → agent_feed_import (routes them
+ *                              to remote_import), then moved to Inbox/Slate/done|failed/<day>/
+ *   .tools/state/remote-queue.json  the open helper presses (remote_queue_export, no money)
+ * The full sync never touches either, so the two can run at the same time.
+ * @param {{ brain: string, target: string, query: (project: string, sql: string) => Promise<any[]>, now?: Date, log?: (s: string) => void }} o
+ * @returns {Promise<{ changed: string[] }>}
+ */
+export async function remoteOnce(o) {
+  const { brain, query } = o;
+  const now = o.now ?? new Date();
+  const log = o.log ?? console.log;
+  const { writeBackFrom } = plan(o.target);
+  const changed = [];
+  if (!writeBackFrom) { log('remote: target is staging, nothing to do'); return { changed }; }
+  const [has] = await query(writeBackFrom, `select to_regproc('public.remote_queue_export') is not null as ok`);
+  if (!has?.ok) { log('remote: remote_queue_export not on this database yet'); return { changed }; }
+
+  // 1. The helper's answers first, so finished presses drop out of the queue below.
+  const inbox = await readInbox(brain, isRemoteFile);
+  if (inbox.rows.length) {
+    const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
+    log(`remote feed: ${JSON.stringify(r?.r ?? {})}`);
+  }
+  changed.push(...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now));
+  if (inbox.bad.length) log(`remote feed: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+
+  // 2. The helper's to-do list. Written once there has been a press (or to empty an existing list).
+  const [q] = await query(writeBackFrom, `select public.remote_queue_export() as q`);
+  const presses = Array.isArray(q?.q) ? q.q : [];
+  const rel = '.tools/state/remote-queue.json';
+  const old = await readJson(join(brain, rel));
+  const file = {
+    as_of: now.toISOString(),
+    source: 'CrewHub prod',
+    note: 'Open Remote presses for the Slate Remote helper (hourly chat, :07 past, 8 AM-11 PM Central). Do each once, then write Inbox/Slate/remote-<id>.json (status running, then done|failed, with steps and result). helper_at = the run Slate told Zuhayr.',
+    presses: presses.map((r) => ({ id: r.id, kind: r.kind, target: r.target, label: oneLine(r.label), payload: r.payload ?? {}, status: r.status,
+      helper_at: r.helper_at ?? null, created_at: r.created_at })),
+  };
+  if ((presses.length || old) && !(old && JSON.stringify({ ...old, as_of: null }) === JSON.stringify({ ...file, as_of: null }))) {
+    await mkdir(join(brain, '.tools', 'state'), { recursive: true });
+    await writeFile(join(brain, rel), JSON.stringify(file, null, 2) + '\n');
+    changed.push(rel);
+  }
+  log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
+  return { changed };
 }

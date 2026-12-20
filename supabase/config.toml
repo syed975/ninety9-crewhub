@@ -16,6 +16,9 @@ verify_jwt = false
 [functions.calendar]
 verify_jwt = false
 
+[functions.calendar-feed]
+verify_jwt = false # Zuhayr's private .ics feed; checks the 48-hex owner token in the URL (F57)
+
 # Called only by CrewHub's own server jobs with the service role key (checked again inside).
 [functions.push-send]
 verify_jwt = true
@@ -51,4 +54,14 @@ verify_jwt = false
 # remote-fire is started by the remote_commands insert trigger and remote_sync_kick() (0065, the
 # cockpit) through pg_net with x-cron-secret.
 [functions.remote-fire]
+verify_jwt = false
+
+# lead-cleanup (F61, 0072) is started by lead_cleanup_start() / lead_cleanup_nightly() through pg_net with
+# x-cron-secret, or by hand with Zuhayr's login JWT or the service role key (checked inside).
+[functions.lead-cleanup]
+verify_jwt = false
+
+# slack-dedupe (0073): one-time cleanup of duplicate #tickets posts. Service role key or cron secret
+# only (isTrustedCaller inside). Dry run unless ?apply=1.
+[functions.slack-dedupe]
 verify_jwt = false

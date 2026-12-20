@@ -1,5 +1,6 @@
 import { deepStrictEqual as assertEquals } from 'node:assert/strict';
-import { firedFrom, runnerRequest } from './remote_fire.ts';
+import { firedFrom, isHelperKind, runnerRequest, syncEvent } from './remote_fire.ts';
+import { brainDispatchRequest } from './sales_desk.ts';
 
 const URL_OK = 'https://api.anthropic.com/v1/claude_code/routines/trig_01E9xHTa7oE6keCTvtPgr5MT/fire';
 const press = { v: 1, id: '00000000-0000-0000-0000-000000000001', kind: 'run', target: 'deal', agents: ['Deal Desk'] };
@@ -28,4 +29,22 @@ Deno.test('runner answer: picked with the run link, or failed with why', () => {
   assertEquals(firedFrom(200, { claude_code_session_url: 'javascript:alert(1)' }).session_url, null);
   assertEquals(firedFrom(429, { error: { message: 'rate limited' } }), { ok: false, session_url: null, error: 'The runner said 429: rate limited. Press again to retry.' });
   assertEquals(firedFrom(500, null).ok, false);
+});
+
+Deno.test('F55: a drop goes to the runner at once, never to the hourly helper', () => {
+  assertEquals(isHelperKind('drop'), false);
+  assertEquals(isHelperKind('run'), true);
+  assertEquals(isHelperKind('pause'), true);
+  assertEquals(isHelperKind(undefined), false);
+});
+
+Deno.test('F59: ?sync=1 is the full brain-sync, ?sync=light the light Remote sync, nothing else dispatches', () => {
+  assertEquals(syncEvent('1'), 'brain-sync');
+  assertEquals(syncEvent('light'), 'remote-sync');
+  assertEquals(syncEvent(null), null);
+  assertEquals(syncEvent('toString'), null);
+  const [url, init] = brainDispatchRequest('https://oghbznqrrsslqutkgsaz.supabase.co', 'tok', 'remote-sync');
+  assertEquals(url, 'https://api.github.com/repos/syed975/ninety9-crewhub/dispatches');
+  assertEquals(JSON.parse(String(init.body)).event_type, 'remote-sync');
+  assertEquals(JSON.parse(String(brainDispatchRequest('https://x.supabase.co', 'tok')[1].body)).event_type, 'brain-sync');
 });

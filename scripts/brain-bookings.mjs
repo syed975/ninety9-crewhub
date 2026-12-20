@@ -7,9 +7,10 @@
 //   Handoffs/*.md              open notes to Deal Desk (type deal-update) whose Stage line says
 //                              yes / asked to book / asked to pay / booked, with a date on the
 //                              "Date / time / place" line                      → "Deal Desk"
-//   .tools/state/booking-proposals.json   an outside scanner's rows (WhatsApp, texts):
-//                              { "rows": [ { source: "Messages", who, said, date, time, place,
-//                              type, seen_at, confidence } ] } (a bare array works too) → "Messages"
+//   .tools/state/booking-proposals.json   an outside scanner's rows: { "rows": [ { source, who, said,
+//                              date, time, place, type, kind_of, seen_at, confidence } ] } (a bare array
+//                              works too). source: Messages (default), WhatsApp, Gmail, Thumbtack,
+//                              Instagram or Slack (F57); kind_of: shoot | edit | retainer | meeting.
 //                              confidence CONFIRMED / REQUEST (0054): CONFIRMED can be auto-booked.
 //
 // Anything without a clear date is skipped (never guessed). The database checks every row again
@@ -21,6 +22,10 @@ import { createHash } from 'node:crypto';
 import { centralDay, frontMatter } from './brain-snapshot.mjs';
 
 const YES = /\b(yes|approved|signed|deposit|booked|asked to book|asked to pay)\b/i;
+// F64: a deal already filmed, delivered or paid isn't a booking to propose (Deals.md keeps old rows).
+const DONE = /\b(filmed|shot|delivered|closed[- ]?out|paid in full)\b/i;
+/** True when the stage or what was said shows the job is past booking, or its date is before today. */
+export const pastDeal = (stage, said, date, today) => DONE.test(stage) || DONE.test(said) || date < today;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const cap = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const short = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -29,7 +34,8 @@ const plain = (s) => String(s ?? '').replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2
 
 /**
  * The first explicit date in a cell, as YYYY-MM-DD, or null. "12/21", "Mon 12/21 1 PM", "Dec 21",
- * "2026-12-21". A date with no year is the next one from `today` (yesterday still counts as this year).
+ * "2026-12-21". A date with no year is this year's, unless that's more than 60 days ago: then it's
+ * next year's. ("12/12" on 12/14 is two days ago, not next December; past dates are dropped later.)
  */
 export function findDate(text, today) {
   const s = String(text ?? '');
@@ -43,8 +49,8 @@ export function findDate(text, today) {
   const ty = +today.slice(0, 4);
   const iso = valid(ty, mo, d);
   if (!iso) return null;
-  const yesterday = new Date(Date.parse(today + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
-  return iso >= yesterday ? iso : valid(ty + 1, mo, d);
+  const cutoff = new Date(Date.parse(today + 'T12:00:00Z') - 60 * 864e5).toISOString().slice(0, 10);
+  return iso >= cutoff ? iso : valid(ty + 1, mo, d);
 }
 function valid(y, mo, d) {
   if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) return null;
@@ -78,8 +84,9 @@ export function dealsRows(md, today) {
     const raw = plain(get('client'));
     const client = cap(raw.replace(/\s*\(.*$/, ''), 120);
     if (!client) continue;
-    out.push({ source: 'Deal Desk', id: 'deals:' + short(client.toLowerCase() + '|' + date), client, date, time: findTime(get('date')),
-      said: cap(`${stage} · ${plain(get('date'))}${/\(/.test(raw) ? ' · ' + raw.replace(/^[^(]*\(/, '').replace(/\)\s*$/, '') : ''}`, 300) });
+    const said = cap(`${stage} · ${plain(get('date'))}${/\(/.test(raw) ? ' · ' + raw.replace(/^[^(]*\(/, '').replace(/\)\s*$/, '') : ''}`, 300);
+    if (pastDeal(stage, said, date, today)) continue;
+    out.push({ source: 'Deal Desk', id: 'deals:' + short(client.toLowerCase() + '|' + date), client, date, time: findTime(get('date')), said });
   }
   return out;
 }
@@ -98,6 +105,7 @@ export function handoffRow(file, text, today) {
   const date = findDate(when, today);
   const client = cap(field('Client').replace(/\s*\(.*$/, '').split(',')[0], 120);
   if (!date || !client) return null;
+  if (pastDeal(stage, when, date, today)) return null;
   return { source: 'Deal Desk', id: 'handoff:' + cap(file, 180), client, date, time: findTime(when), said: cap(`${stage} · ${when}`, 300) };
 }
 
@@ -107,14 +115,21 @@ export function confidenceOf(r) {
   return v === 'CONFIRMED' || v === 'REQUEST' ? v : null;
 }
 
-/** The outside scanner's file: rows with source Messages only, each field trimmed and capped. */
+/** The scanner's sources (F57: it also reads Gmail, Thumbtack, Instagram and Slack). A row without one is Messages. */
+export const SCANNER_SOURCES = ['Messages', 'WhatsApp', 'Gmail', 'Thumbtack', 'Instagram', 'Slack'];
+const KINDS_OF = ['shoot', 'edit', 'retainer', 'meeting'];
+
+/** The outside scanner's file: rows from its sources only, each field trimmed and capped. kind_of only when one of the four. */
 export function messageRows(json) {
   const rows = Array.isArray(json) ? json : Array.isArray(json?.rows) ? json.rows : [];
-  return rows.filter((r) => r && typeof r === 'object' && (r.source ?? 'Messages') === 'Messages').slice(0, 200).map((r) => ({
-    source: 'Messages', id: r.id ? cap(r.id, 200) : undefined, who: cap(r.who, 120), said: cap(r.said, 300), date: cap(r.date, 10),
-    time: cap(r.time, 20) || null, place: cap(r.place, 300) || null, type: cap(r.type, 60) || null, seen_at: cap(r.seen_at, 40) || null,
-    confidence: confidenceOf(r),
-  })).filter((r) => r.who && /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+  return rows.filter((r) => r && typeof r === 'object' && SCANNER_SOURCES.includes(r.source ?? 'Messages')).slice(0, 200).map((r) => {
+    const kindOf = String(r.kind_of ?? '').trim().toLowerCase();
+    return {
+      source: r.source ?? 'Messages', id: r.id ? cap(r.id, 200) : undefined, who: cap(r.who, 120), said: cap(r.said, 300), date: cap(r.date, 10),
+      time: cap(r.time, 20) || null, place: cap(r.place, 300) || null, type: cap(r.type, 60) || null, seen_at: cap(r.seen_at, 40) || null,
+      confidence: confidenceOf(r), ...(KINDS_OF.includes(kindOf) ? { kind_of: kindOf } : {}),
+    };
+  }).filter((r) => r.who && /^\d{4}-\d{2}-\d{2}$/.test(r.date));
 }
 
 /** Everything the brain proposes. `messages` is kept apart: real people's words, prod only. */

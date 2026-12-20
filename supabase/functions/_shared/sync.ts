@@ -16,7 +16,7 @@ import { clientKinds } from './client_kind_step.ts';
 import { admin, logSync, syncLog } from './db.ts';
 import { step } from './sync_step.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
-import { clientFromTitle, crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { clientFromTitle, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
 import { syncBookingIntake } from './booking.ts';
@@ -27,6 +27,10 @@ import { overdueGear } from './gear.ts';
 import { fieldNudges } from './field.ts';
 import { megaFolders } from './mega_step.ts';
 import { runAutopilot } from './autopilot.ts';
+import { type Lease, sendOnce, withLease } from './slack_once.ts';
+import { shootWrites, writePending } from './shoot_writes.ts';
+import { keyFromLine } from './shoot_writes_map.ts';
+import { crewhubLineFor, lineNeedsWrite } from './crewhub_line.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -110,11 +114,24 @@ async function dropTwins(shootId: string): Promise<void> {
 export async function syncShootPage(page: NotionPage, people: Person[], quiet = false): Promise<string> {
   const db = admin();
   const f = shootFacts(page);
+  // F62 (0074): Slate's own fields on the shoot (spot count, a client Zuhayr picked) and the
+  // write-back queue. A change made on the Tickets screen that hasn't reached Notion yet: leave the
+  // page alone this round, or this sync would undo it. Before 0074 the columns don't exist: old rules.
+  let { data: mine } = await db.from('shoots').select('id, spots, client_locked, client_id').eq('notion_id', f.notionId).maybeSingle();
+  // A page Slate made whose notion_id save didn't land yet (its CrewHub line has the key): link it to
+  // that shoot, never add a twin shoot for it (finding 5, shoot_writes_map.ts pageOnce).
+  const key = mine ? null : keyFromLine(plain(page.properties[SHOOT_PROPS.crewhub]));
+  if (key) {
+    const { data: linked } = await db.from('shoots').update({ notion_id: f.notionId }).eq('id', key).is('notion_id', null)
+      .select('id, spots, client_locked, client_id').maybeSingle();
+    if (linked) mine = linked;
+  }
+  if (mine && await writePending(mine.id)) return `${f.title}: waiting on a Slate change`;
   // "<title> · <day> <time> · <place>" for DMs and notifications.
   const facts = `${f.title} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''}`;
   const tell = (pid: string | null, title: string, detail: string, text: string) =>
     quiet ? Promise.resolve() : shootNews(people, pid, title, detail, text, 'shoot:' + f.notionId);
-  const client_id = await clientId(f.clientNotionIds, f.title);
+  const client_id = mine?.client_locked ? mine.client_id as string | null : await clientId(f.clientNotionIds, f.title);
   // Marketplace bookings (Thumbtack etc.) are private clients: crew see the job type only.
   if (client_id && PRIVATE_SOURCE.test(f.title)) await db.from('clients').update({ private: true }).eq('id', client_id);
 
@@ -126,6 +143,8 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     est_hours: f.hours, crew_ids: matchCrew(f.crewNames, people).map((p) => p.id),
     notion_crew: f.crewNames, // names as typed in Notion; any name = crewed (posting rule, 0015)
     last_synced: new Date().toISOString(), notion_edited_at: f.editedAt,
+    // F64: what the page's CrewHub line says now, so writeBack compares against the page, not Slate's last write.
+    ...(page.properties[SHOOT_PROPS.crewhub]?.type === 'rich_text' ? { crewhub_note: plain(page.properties[SHOOT_PROPS.crewhub]) || null } : {}),
   }, { onConflict: 'notion_id' }).select('id, slack_posted_at').single();
   if (shootErr) throw shootErr;
   // The Shoot's Lead (0051, owner only): its Notes fill the brief editor's lead panel.
@@ -139,7 +158,7 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     .eq('shoot_id', shoot.id);
   if (tErr) throw tErr;
 
-  const plan = planTickets(f, existing as ExistingTicket[], people, centralToday());
+  const plan = planTickets(f, existing as ExistingTicket[], people, centralToday(), mine?.spots ?? null);
   const group_id = existing?.[0]?.group_id ?? crypto.randomUUID();
 
   if (plan.create.length) {
@@ -187,8 +206,13 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     const crew = people.filter((p) => (held ?? []).some((t) => t.person_id === p.id));
     if (!crew.length) return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
     const { data: cl } = client_id ? await db.from('clients').select('private').eq('id', client_id).maybeSingle() : { data: null };
-    await post(CHANNELS.shoots, `Booked: ${publicTitle(f.title, Boolean(cl?.private), f.kind)} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''} · ${crew.map((p) => first(p.name)).join(', ')}`);
-    await db.from('shoots').update({ slack_posted_at: new Date().toISOString() }).eq('id', shoot.id);
+    // Claimed first (0073): the webhook and the 5-minute job can sync the same page at once.
+    await sendOnce({
+      claim: async () => Boolean((await db.from('shoots').update({ slack_posted_at: new Date().toISOString() })
+        .eq('id', shoot.id).is('slack_posted_at', null).select('id')).data?.length),
+      send: () => post(CHANNELS.shoots, `Booked: ${publicTitle(f.title, Boolean(cl?.private), f.kind)} · ${f.day ?? 'date TBD'}${f.startTime ? ' ' + f.startTime : ''}${f.place ? ' · ' + f.place : ''} · ${crew.map((p) => first(p.name)).join(', ')}`),
+      release: async () => { await db.from('shoots').update({ slack_posted_at: null }).eq('id', shoot.id); },
+    });
   }
   return `${f.title}: +${plan.create.length} ~${plan.update.length} x${plan.cancel.length}`;
 }
@@ -249,7 +273,12 @@ export async function processInbox(people: Person[]): Promise<number> {
 
 // ---------------------------------------------------------------- write back to Notion
 
-/** Writes the CrewHub line on Shoot pages whose tickets changed. Skipped if the property doesn't exist. */
+/**
+ * Writes the CrewHub line on Shoot pages where it isn't the current summary. Skipped if the property
+ * doesn't exist. F64: crewhub_note is what the page shows now (syncShootPage reads it back from Notion,
+ * shoot_writes.ts sets it when it writes), so a stale line ("Abdullah (taken)" after an unassign) is
+ * rewritten even when Slate's own last write already matched the summary.
+ */
 export async function writeBack(): Promise<number> {
   const schema = await getDataSource(DS.shoots);
   const prop = schema.properties?.[SHOOT_PROPS.crewhub];
@@ -260,15 +289,8 @@ export async function writeBack(): Promise<number> {
   const { data: shoots } = await db.from('shoots').select('id, notion_id, crewhub_note').not('notion_id', 'is', null).or(`day.gte.${since},day.is.null`);
   let n = 0;
   for (const s of shoots ?? []) {
-    const { data: ts } = await db.from('tickets').select('id, part, status, people!person_id(name)').eq('shoot_id', s.id).neq('status', 'cancelled');
-    const ids = (ts ?? []).map((t) => t.id);
-    // Hours logged against this shoot or any of its tickets. Hours only: never rates or pay.
-    const hoursFilter = ids.length ? `shoot_id.eq.${s.id},ticket_id.in.(${ids.join(',')})` : `shoot_id.eq.${s.id}`;
-    const { data: hrs } = await db.from('hours').select('hours').or(hoursFilter);
-    const total = (hrs ?? []).reduce((a, h) => a + Number(h.hours), 0);
-    // deno-lint-ignore no-explicit-any
-    const line = crewhubSummary((ts ?? []).map((t: any) => ({ part: t.part, status: t.status, person: t.people?.name ? first(t.people.name) : null })), total);
-    if (line === s.crewhub_note) continue;
+    const line = await crewhubLineFor(db, s.id);
+    if (!lineNeedsWrite(line, s.crewhub_note)) continue;
     await updatePage(s.notion_id, { [SHOOT_PROPS.crewhub]: richText(line) });
     await db.from('shoots').update({ crewhub_note: line }).eq('id', s.id);
     n++;
@@ -290,13 +312,41 @@ async function ticketLites(ids: string[]): Promise<(TicketLite & { status: strin
   });
 }
 
+/**
+ * One slackSweep at a time (0073). Sweeps start from the 5-minute job, every Notion webhook event
+ * and Remote → Sync, often at the same moment. A run that can't get the lease skips: the one
+ * holding it does the work. If the lease functions aren't deployed yet, run anyway (the claims
+ * below still stop duplicate posts).
+ */
+function sweepLease(): Lease {
+  const holder = crypto.randomUUID();
+  return {
+    take: async () => {
+      const { data, error } = await admin().rpc('slack_lock_take', { p_name: 'slack_sweep', p_holder: holder, p_ttl_seconds: 240 });
+      if (error) { console.error(`slack_lock_take: ${error.message}`); return { ok: false, missing: true }; }
+      return { ok: data === true };
+    },
+    drop: async () => { await admin().rpc('slack_lock_drop', { p_name: 'slack_sweep', p_holder: holder }); },
+  };
+}
+
 export async function slackSweep(people: Person[]): Promise<string> {
+  const out = await withLease(sweepLease(), () => slackSweepLocked(people));
+  return out ?? 'slack skipped: another sweep is running';
+}
+
+/** Rows a conditional update changed. Only the run that changed them sends anything. */
+// deno-lint-ignore no-explicit-any
+const changed = async (q: PromiseLike<{ data: any[] | null }>): Promise<string[]> => ((await q).data ?? []).map((r) => r.id);
+
+async function slackSweepLocked(people: Person[]): Promise<string> {
   const db = admin();
   let posted = 0, announced = 0, reminded = 0;
 
   // 1. New open tickets → one #tickets post per job, with Grab buttons, if the posting rule
   //    allows it (shouldPost). A job is posted once (posted_at); a recurring series at most
-  //    once per week (seriesKey).
+  //    once per week (seriesKey). The group is claimed (posted_at set where still null) BEFORE
+  //    posting, so two sweeps can never both post it; if Slack says no, the claim is undone.
   const today = centralToday();
   const { data: fresh } = await db.from('tickets').select('id, group_id').eq('status', 'open').eq('is_test', false).is('posted_at', null).limit(200);
   const groups = [...new Set((fresh ?? []).map((t) => t.group_id))];
@@ -311,10 +361,22 @@ export async function slackSweep(people: Person[]): Promise<string> {
     const key = all?.[0] ? seriesKey(all[0].title, all[0].day) : null;
     if (key && postedSeries.has(key)) continue;
     const msg = ticketBlocks(open);
-    const res = await post(CHANNELS.tickets, msg.text, msg.blocks);
-    if (!res.ok) continue;
-    await db.from('tickets').update({ slack_channel: res.channel, slack_ts: res.ts, posted_at: new Date().toISOString() }).eq('group_id', g);
+    let mine: string[] = [];
+    const r = await sendOnce({
+      claim: async () => (mine = await changed(db.from('tickets').update({ posted_at: new Date().toISOString() })
+        .eq('group_id', g).is('posted_at', null).select('id'))).length > 0,
+      send: () => post(CHANNELS.tickets, msg.text, msg.blocks),
+      release: async () => { await db.from('tickets').update({ posted_at: null }).in('id', mine); },
+      save: async (res) => { await db.from('tickets').update({ slack_channel: res.channel, slack_ts: res.ts }).eq('group_id', g); },
+    });
+    if (r !== 'sent') continue;
     if (key) postedSeries.add(key);
+    // Repost (F62, 0074): the old post comes down once the new one is up.
+    const { data: old } = await db.from('tickets').select('slack_old_channel, slack_old_ts').eq('group_id', g).not('slack_old_ts', 'is', null).limit(1);
+    if (old?.[0]?.slack_old_ts) {
+      await slack('chat.delete', { channel: old[0].slack_old_channel, ts: old[0].slack_old_ts }).catch(() => undefined);
+      await db.from('tickets').update({ slack_old_channel: null, slack_old_ts: null }).eq('group_id', g);
+    }
     posted++;
   }
 
@@ -323,6 +385,10 @@ export async function slackSweep(people: Person[]): Promise<string> {
     .in('status', ['grabbed', 'in_progress']).is('grab_announced_at', null).limit(50);
   const seenGroups = new Set<string>();
   for (const t of grabbed ?? []) {
+    // Claimed first: only the sweep that sets grab_announced_at sends the DM and the #edits line.
+    const won = await changed(db.from('tickets').update({ grab_announced_at: new Date().toISOString() })
+      .eq('id', t.id).is('grab_announced_at', null).select('id'));
+    if (!won.length) continue;
     if (t.slack_ts && !seenGroups.has(t.group_id)) {
       seenGroups.add(t.group_id);
       const { data: all } = await db.from('tickets').select('id').eq('group_id', t.group_id).neq('status', 'cancelled');
@@ -335,7 +401,6 @@ export async function slackSweep(people: Person[]): Promise<string> {
       await dmPerson(people, who.id, `It's yours: ${t.title}. Details are on your Slate page`, 'grab');
       if (t.part !== 'shoot') await post(CHANNELS.edits, `${first(who.name)} took ${publicTitle(t.title, false)}`);
     }
-    await db.from('tickets').update({ grab_announced_at: new Date().toISOString() }).eq('id', t.id);
     announced++;
   }
 
@@ -349,11 +414,14 @@ export async function slackSweep(people: Person[]): Promise<string> {
       .in('status', ['grabbed', 'in_progress']).is('reminded_at', null).not('person_id', 'is', null)
       .or(`and(part.eq.shoot,day.eq.${tm}),and(part.neq.shoot,due.eq.${tm})`);
     for (const t of due ?? []) {
+      // Claimed first, like the grab notices: one "Due tomorrow" DM per ticket.
+      const won = await changed(db.from('tickets').update({ reminded_at: new Date().toISOString() })
+        .eq('id', t.id).is('reminded_at', null).select('id'));
+      if (!won.length) continue;
       const text = t.part === 'shoot'
         ? `Tomorrow: ${t.title}${t.start_time ? ' at ' + t.start_time : ''}${t.place ? ' · ' + t.place : ''}`
         : `Due tomorrow: ${t.title}`;
       await dmPerson(people, t.person_id, text);
-      await db.from('tickets').update({ reminded_at: new Date().toISOString() }).eq('id', t.id);
       reminded++;
     }
   }
@@ -489,6 +557,9 @@ export async function runSync(): Promise<Record<string, string>> {
 
   // Shoot offers (0020): mark offers past the shoot start expired (alerts go through notify()).
   await step(out, 'offers', 'offers', () => expireOffers(), syncLog);
+
+  // Tickets-screen changes (F62, 0074) go to Notion first, so the Shoot pages read below already have them.
+  await step(out, 'shootWrites', 'shoot_writes', () => shootWrites(), syncLog);
 
   try { out.resync = await resyncOnce(); }
   catch (e) { out.resync = `error: ${(e as Error).message}`; await logSync('notion', false, out.resync); }

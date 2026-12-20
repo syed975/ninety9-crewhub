@@ -28,6 +28,7 @@ export const LEAD_PROPS = {
   notes: 'Notes',              // text: intake answers (0051); agents' [TAGS] (0059)
   industry: 'Industry',        // text: the niche (0059, Research)
   leadCost: 'Lead cost',       // number ($): what the lead cost (0059, owner only)
+  contact: 'Lead Contact',     // text: the person (F64: the short name on Who owes us)
 } as const;
 
 export type LeadRow = {
@@ -38,6 +39,7 @@ export type LeadRow = {
   pay_due: string | null; collected: number | null; paid_on: string | null; notes: string | null; edited_at: string;
   // 0059: Research and Stage from tags
   industry: string | null; lead_cost: number | null; note_tags: string | null; notion_created_at: string | null;
+  lead_contact: string | null; // F64 (0076)
 };
 
 const txt = (s: string, n = 500) => (s.trim() ? s.trim().slice(0, n) : null);
@@ -74,8 +76,19 @@ export function leadRow(page: NotionPage, P = LEAD_PROPS): LeadRow {
     industry: txt(plain(p[P.industry]), 100),
     lead_cost: numberOf(p[P.leadCost]),
     note_tags: tagTrail(plain(p[P.notes])), // from the full Notes, so a cut Notes keeps its last tag
-    notion_created_at: page.created_time ?? null,
+    notion_created_at: createdAt(page),
+    lead_contact: unescape(txt(plain(p[P.contact]), 120)),
   };
+}
+
+/**
+ * F64: the page's created time. The page object's created_time, else a "Created time" type
+ * property if Leads has one, else null. null is never written over a known value (leads.ts).
+ */
+export function createdAt(page: NotionPage): string | null {
+  if (page.created_time) return page.created_time;
+  const prop = Object.values(page.properties ?? {}).find((x) => x?.type === 'created_time');
+  return (prop?.created_time as string | undefined) ?? null;
 }
 
 /**
@@ -106,5 +119,29 @@ export const KEEP_FILTER = {
     ...CONTACTED.map((s) => ({ property: LEAD_PROPS.status, select: { equals: s } })),
     ...['[REPLIED]', '[INTERESTED]', '[CALL OWED]', '[CALL BOOKED]', '[PROPOSAL SENT]', '[AGREED]', '[NO REPLY]']
       .map((t) => ({ property: LEAD_PROPS.notes, rich_text: { contains: t } })),
+  ],
+};
+
+/**
+ * F61 (0072): a researched lead nobody has messaged yet (Status New or empty, no deal, not warm,
+ * Stage under 4, no agent tag). These stay out of leads_mirror (everything that reads the mirror
+ * treats a row as contacted) and go to lead_research, which only the Pipeline's Research count reads.
+ */
+export function researchLead(r: LeadRow): boolean {
+  return !keepLead(r) && (r.status ?? 'New') === 'New';
+}
+
+/** lead_research row (no contact details, no notes). */
+export function researchRow(r: LeadRow) {
+  return { notion_id: r.notion_id, business: r.business, industry: r.industry, source: r.source, owner_chat: r.owner_chat,
+           url: r.url, notion_created_at: r.notion_created_at };
+}
+
+/** The Notion filter for a full read of research leads (researchLead() still decides). */
+export const RESEARCH_FILTER = {
+  and: [
+    { property: LEAD_PROPS.status, select: { equals: 'New' } },
+    { property: LEAD_PROPS.dealStage, select: { is_empty: true } },
+    { property: LEAD_PROPS.warm, checkbox: { equals: false } },
   ],
 };

@@ -1,0 +1,9 @@
+/* F59 (0070): every Remote press finishes. The Mac line under the tiles, a press waiting for the
+   helper (steady amber, no pulse), and the multi-line answer in the result card. */
+.ck-macline { margin: 6px 2px 0; font: 500 12px/1.3 var(--font-mono); border-color: currentColor; }
+.ck-macline.online { color: var(--success); }
+.ck-macline.offline { color: var(--danger); }
+.ck-pad.queued .ck-led.run { animation: none; opacity: .75; }
+.ck-result .ck-res1 { font-weight: 600; margin-bottom: 4px; }
+.ck-result .ck-resl { font-size: 13px; color: var(--muted); }
+.ck-result { max-height: 70vh; overflow-y: auto; }

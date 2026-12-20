@@ -158,11 +158,12 @@ export const BRAIN_EVENT = 'brain-sync';
 /** Seconds between two dispatches (each one is a GitHub Actions run). */
 export const DISPATCH_GAP_S = 45;
 
-export function brainDispatchRequest(supabaseUrl: string, token: string): [string, RequestInit] {
+// event: 'brain-sync' (the full sync) or 'remote-sync' (F59: the light Remote import, remote-sync.yml).
+export function brainDispatchRequest(supabaseUrl: string, token: string, event: string = BRAIN_EVENT): [string, RequestInit] {
   return ['https://api.github.com/repos/syed975/ninety9-crewhub/dispatches', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'crewhub-sales-desk', 'X-GitHub-Api-Version': '2022-11-28' },
-    body: JSON.stringify({ event_type: BRAIN_EVENT, client_payload: { ref: projectRef(supabaseUrl) } }),
+    body: JSON.stringify({ event_type: event, client_payload: { ref: projectRef(supabaseUrl) } }),
   }];
 }
 

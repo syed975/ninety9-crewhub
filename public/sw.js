@@ -3,13 +3,16 @@
 // What it does:
 //   - App files (index.html, /assets/*, icons): served from cache, refreshed in the background
 //     (stale-while-revalidate). Hashed /assets/* never change, so this is safe.
-//   - Page loads (navigation): network first, cached index.html when offline.
+//   - Page loads (navigation): network first, cached index.html when offline, so a release is
+//     never hidden behind an old index.html. /version.json is never cached.
 //   - Supabase (API, auth, realtime): never cached here. Offline data comes from the app's own
 //     IndexedDB copy of the last successful reads (src/lib/offline.ts).
 //   - Push: shows the notification and opens the app on tap.
 //
 // Bump VERSION when this file changes so old caches are cleared.
-const VERSION = 'crewhub-v3'; // v3: Slate icons and fonts
+// __BUILD__ is replaced with the release's build id (vite.config.ts, F69), so every release gets
+// fresh caches and the old ones are deleted when it takes over.
+const VERSION = 'crewhub-v4-__BUILD__'; // v3: Slate icons and fonts; v4: per-release caches
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png',
   '/fonts/inter-latin-400-normal.woff2', '/fonts/inter-latin-600-normal.woff2', '/fonts/archivo-latin-900-normal.woff2'];
 
@@ -30,6 +33,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Supabase goes straight to the network
+  // Which release is live (src/lib/update.ts): always the network, never a saved answer.
+  if (url.pathname === '/version.json') return;
 
   // Page loads: try the network, fall back to the cached app when offline.
   if (req.mode === 'navigate') {

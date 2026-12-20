@@ -42,6 +42,12 @@ Deno.test('each check goes red on its rule', () => {
   ok(o.agents.detail!.includes('Email Manager failed') && o.agents.detail!.includes('LinkedIn') && !o.agents.detail!.includes('Researcher'));
 });
 
+Deno.test('agents: a stuck run is red (F70)', () => {
+  const o = checkAll(inputs(NOON, { agents: [{ name: 'Email Manager', active: true, state: 'running', last_run: at(NOON, -50), stuck: true }] }));
+  assertEquals(o.agents.state, 'bad');
+  ok(o.agents.detail!.includes('Email Manager stuck'));
+});
+
 Deno.test('notion last_error is red at once; a late helper press is red', () => {
   assertEquals(checkAll(inputs(NOON, { notion: { last_ok: at(NOON, -1), last_error: 'Notion 502' } })).notion.state, 'bad');
   assertEquals(checkAll(inputs(NOON, { helper: { status_at: at(NOON, -5), late: [{ label: 'Find Leads', helper_at: at(NOON, -95) }] } })).helper.state, 'bad');

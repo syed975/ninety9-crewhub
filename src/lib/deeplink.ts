@@ -6,7 +6,7 @@
 //   #/command                Zuhayr's Home, where Command lives.
 //   #/command/<part>         Home, scrolled to that Command part (overview, decisions, tasks,
 //                            schedule, crew, sales, money, brainmap, you).
-//   #/command/salesdesk      Sales desk.  #/command/agents: Sales desk on its Agents tab (0042).
+//   #/command/salesdesk      Sales desk.  #/command/agents, #/agents: Remote → Agents, the Agents board (F70).
 //   #/<part>                 a Command part by itself (#/brainmap), when no tab has that name.
 //
 // A link to a tab this person doesn't have lands on Home (the shell already does that).

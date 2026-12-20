@@ -6,7 +6,7 @@
 //   Sync everything  Notion, leads, brain + agent feed and Autopilot in one tap (remote_run_all)
 //   Data / Crew / Sales  one 44px row per button: status dot, name, last run, result (2 lines, tap for all)
 //   Autopilot     every job's switch, grouped Money / Leads / Crew / Reminders / Reports, Run Autopilot now
-//   Agents        picker with each agent's last report, Run agent, Tell everyone, Agents → Feed
+//   (Agents moved to the Agents board, Remote → Agents, F70; Tell everyone is on Sales desk → Agents)
 //   Run log       folded, newest 25
 // Groups fold; open/closed is saved on this phone. A group with a failed or running job opens
 // itself unless Zuhayr closed it on this visit. The server refuses the same job within 2 minutes
@@ -18,10 +18,9 @@ import '../styles/feed.css';
 import '../styles/pipeline.css';
 import { h } from '../lib/dom';
 import { remotePreview, remoteRun, remoteRunAll, type RemoteAction, type RemoteRun } from '../lib/remote';
-import { leadsTone, remoteAgent, remotePanel, setAutoBook, healthText, type Panel } from '../lib/feed';
+import { leadsTone, remotePanel, setAutoBook, type Panel } from '../lib/feed';
 import { JOBS, setJob, type JobKey } from '../lib/autopilot';
 import { setStageTags, setSwitch } from '../lib/stagetags';
-import { askAgentFeed } from '../lib/agentslink';
 import { pipelineStuck } from '../lib/pipeline';
 import { ask } from '../lib/ask';
 import { cleanState, dryText, startClean, waitRun, type CleanState } from '../lib/leadcleanup';
@@ -29,7 +28,7 @@ import { toast } from '../lib/undo';
 import { ago } from '../lib/when';
 import type { Ctx } from '../modules/types';
 
-type Group = 'data' | 'crew' | 'sales' | 'autopilot' | 'agents';
+type Group = 'data' | 'crew' | 'sales' | 'autopilot';
 type Key = RemoteAction | 'fill' | 'cleanleads';
 interface Btn { key: Key; label: string; hint: string; confirm?: 'remind' | 'nudge' }
 const BUTTONS: Record<'data' | 'crew' | 'sales', Btn[]> = {
@@ -55,7 +54,7 @@ const BUTTONS: Record<'data' | 'crew' | 'sales', Btn[]> = {
 };
 const GROUPS: { key: Group; label: string }[] = [
   { key: 'data', label: 'Data' }, { key: 'crew', label: 'Crew' }, { key: 'sales', label: 'Sales' },
-  { key: 'autopilot', label: 'Autopilot' }, { key: 'agents', label: 'Agents' },
+  { key: 'autopilot', label: 'Autopilot' },
 ];
 // Autopilot switches by what they touch. stage_from_tags is in autopilot_switches (0059), the
 // rest in autopilot_jobs; auto_book is settings.auto_book. Any job not listed goes in Reports.
@@ -117,7 +116,6 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
   const open = savedOpen();
   const closed = new Set<Group>(); // closed by hand on this visit: don't auto-open again
   const wide = new Set<string>(); // results tapped open
-  let pick = ''; // the agent picked for Run agent
 
   const runs = () => st?.runs ?? {};
   const running = () => Object.values(runs()).some((r) => r?.status === 'running') || clean?.real?.status === 'running';
@@ -261,59 +259,9 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
     }).filter((x): x is HTMLElement => !!x)];
   }
 
-  function agentsBody(): HTMLElement[] {
-    const list = st?.agents ?? [];
-    if (!loaded) return [h('div', { class: 'skel-row' })];
-    if (!st) return [];
-    const feed = h('button', { type: 'button', class: 'linkbtn', onclick: (() => { askAgentFeed(); ctx.go('salesdesk'); }) as EventListener }, 'Agents → Feed');
-    if (!list.length) return [h('p', { class: 'empty' }, 'No agents are on. Add one under Sales desk → Agents.'), feed];
-    if (!list.some((a) => a.id === pick)) pick = list[0].id;
-    const sel = h('select', { 'aria-label': 'Agent to run' }, ...list.map((a) => {
-      const o = h('option', { value: a.id }, `${a.name} · ${healthText(a.last_at).replace('Last report', 'last report')}`) as HTMLOptionElement;
-      o.selected = a.id === pick;
-      return o;
-    })) as HTMLSelectElement;
-    sel.onchange = () => { pick = sel.value; draw(); };
-    const cur = list.find((a) => a.id === pick)!;
-    const last = st.agent_runs?.[pick];
-    const all = st.agent_runs?.all;
-    const run = h('button', { type: 'button', class: 'btn primary small', disabled: busy.has('agent'),
-      onclick: (() => void go('agent', () => remoteAgent(pick), `Queued for ${cur.name}'s next run.`)) as EventListener }, 'Run agent');
-    const tell = h('button', { type: 'button', class: 'btn small', onclick: (() => void tellSheet()) as EventListener }, 'Tell everyone');
-    return [
-      h('div', { class: 'rc-agent' }, dot(cur.health, healthText(cur.last_at)), sel, run),
-      h('p', { class: 'rc-note' }, last ? `${last.result} ${ago(last.started_at)}.` : 'Runs at its next scheduled time. Run agent puts it first in line.'),
-      h('div', { class: 'rc-acts' }, tell, feed),
-      all ? h('p', { class: 'rc-note' }, `Tell everyone: ${all.result} ${ago(all.started_at)}.`) : null,
-    ].filter((x): x is HTMLElement => !!x);
-  }
-
-  async function tellSheet(): Promise<void> {
-    // The Sales desk box lists who gets it; this is the quick version from the remote.
-    const box = h('textarea', { rows: '3', maxlength: '2000', placeholder: 'One command for every agent', 'aria-label': 'Command for every agent' }) as HTMLTextAreaElement;
-    const send = h('button', { type: 'button', class: 'btn primary big' }, `Send to ${st?.agents.length ?? 0} agents`) as HTMLButtonElement;
-    const cancel = h('button', { type: 'button', class: 'btn' }, 'Cancel') as HTMLButtonElement;
-    const dlg = h('dialog', { class: 'sheet ask', 'aria-label': 'Tell everyone' }, h('div', { class: 'sheet-body' },
-      h('div', { class: 'grip', 'aria-hidden': 'true' }), h('p', { class: 'ask-q' }, 'Tell everyone'), box,
-      h('p', { class: 'meta muted' }, 'Each agent gets it as a note at its next run.'),
-      h('div', { class: 'stack mt10' }, send, cancel))) as HTMLDialogElement;
-    send.onclick = () => {
-      if (!box.value.trim()) { toast('Write what every agent should do.'); return; }
-      const body = box.value;
-      dlg.close();
-      void go('tell', () => remoteAgent(null, body), 'Queued for every agent. Each gets it at its next run.');
-    };
-    cancel.onclick = () => dlg.close();
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener('close', () => dlg.remove());
-    document.body.append(dlg);
-    dlg.showModal();
-    box.focus();
-  }
-
   /** Failed and running jobs in a group, for its header and auto-open. */
   function issues(g: Group): { bad: number; on: number } {
-    const keys: string[] = g === 'autopilot' ? ['autopilot'] : g === 'agents' ? [] : BUTTONS[g].map((b) => b.key);
+    const keys: string[] = g === 'autopilot' ? ['autopilot'] : BUTTONS[g].map((b) => b.key);
     const rs = keys.map((k) => runs()[k as RemoteAction]);
     return { bad: rs.filter((r) => r?.status === 'error').length, on: rs.filter((r) => r?.status === 'running').length };
   }
@@ -332,8 +280,8 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
     else if (g.key === 'autopilot' && st) {
       const n = st.jobs.filter((j) => j.enabled).length + (st.switches ?? []).filter((s) => s.enabled).length + (st.auto_book ? 1 : 0);
       meta = h('span', { class: 'rc-gmeta' }, `${n} on`);
-    } else if (g.key === 'agents' && st) meta = h('span', { class: 'rc-gmeta' }, `${st.agents.length} on`);
-    const body: HTMLElement[] = g.key === 'autopilot' ? autopilotBody() : g.key === 'agents' ? agentsBody()
+    }
+    const body: HTMLElement[] = g.key === 'autopilot' ? autopilotBody()
       : [h('div', { class: 'rc-rows' }, ...BUTTONS[g.key].map(row))];
     if (g.key === 'data') { const hl = healthList(); if (hl) body.push(hl); }
     d.append(h('summary', {}, h('span', { class: 'klbl' }, g.label), meta), ...body);

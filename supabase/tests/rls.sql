@@ -8394,5 +8394,130 @@ begin
 end $$;
 reset role;
 
+-- ================================================================ 82 Agents board (F70)
+-- agent_runs / agent_wins: owner + partner read, crew and anon never, only the server writes.
+-- agent_progress_import: server only, strips $ amounts, idempotent (same file twice = no change),
+-- needs opens one Needs you ask and a later file closes it, agent_status kept in step, stuck → Health.
+reset role;
+insert into public.sales_agents (id, name, kind, active, sort) values
+  ('00000000-0000-0000-0000-0000008200a1', 'Rls82 Agent', 'sales', true, 982)
+on conflict (id) do nothing;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.agent_progress_import(jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.agent_progress_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_board_agents()', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_value(timestamptz, timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_agent(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_tick()', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_prune()', 'execute')
+     or has_function_privilege('anon', 'public.agent_board()', 'execute')
+     or has_function_privilege('anon', 'public.agent_detail(uuid)', 'execute') then
+    raise exception 'FAIL: F70 server-only function callable by the app'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-agent-progress' and command like '%agent_progress_tick()%')
+     or not exists (select 1 from cron.job where jobname = 'crewhub-agent-progress-prune' and command like '%agent_progress_prune()%') then
+    raise exception 'FAIL: F70 cron jobs missing'; end if;
+  -- Kick rule: 7 AM–midnight Central, not within 4 minutes of the last kick.
+  if not public.agent_progress_tick_due('2026-12-18 18:00+00', null)
+     or public.agent_progress_tick_due('2026-12-18 18:00+00', '2026-12-18 17:58+00')
+     or not public.agent_progress_tick_due('2026-12-18 18:00+00', '2026-12-18 17:55+00')
+     or public.agent_progress_tick_due('2026-12-18 10:00+00', null) then raise exception 'FAIL: agent_progress_tick_due'; end if;
+  if public.agent_nomoney('Quoted Kim $1,200.50 and Bo $2k (deposit $300) or 400 dollars') <> 'Quoted Kim and Bo (deposit or' then
+    raise exception 'FAIL: agent_nomoney: %', public.agent_nomoney('Quoted Kim $1,200.50 and Bo $2k (deposit $300) or 400 dollars'); end if;
+end $$;
+set local role service_role;
+do $$
+declare
+  a uuid := '00000000-0000-0000-0000-0000008200a1';
+  t1 timestamptz := now() - interval '20 minutes';
+  t2 timestamptz := now() - interval '10 minutes';
+  f1 jsonb; f2 jsonb; f3 jsonb; r jsonb; n int;
+begin
+  f1 := jsonb_build_object('at', t1, 'agent', 'rls82-agent', 'run', 'rls82-run', 'state', 'running', 'step', 'Writing follow-up 3 of 8 ($450 quote)',
+          'progress', jsonb_build_object('done', 3, 'total', 8), 'needs', '', 'next_run', null,
+          'wins', jsonb_build_array(jsonb_build_object('kind', 'email_sent', 'count', 2, 'label', 'Sent quote $1,500 to Kim'),
+                                    jsonb_build_object('kind', 'weird', 'label', 'Something else')));
+  r := public.agent_progress_import(jsonb_build_array(f1, jsonb_build_object('at', t1, 'agent', 'Nobody Rls82', 'run', 'x', 'state', 'running')));
+  if (r ->> 'runs')::int <> 1 or (r ->> 'wins')::int <> 2 or (r ->> 'skipped')::int <> 1 or not (r -> 'unknown') ? 'Nobody Rls82' then
+    raise exception 'FAIL: agent_progress_import first: %', r; end if;
+  -- Same file again: nothing changes.
+  r := public.agent_progress_import(jsonb_build_array(f1));
+  if (r ->> 'runs')::int <> 0 or (r ->> 'wins')::int <> 0 then raise exception 'FAIL: agent_progress_import not idempotent: %', r; end if;
+  if (select sum(count) from public.agent_wins where agent_id = a) <> 3 then raise exception 'FAIL: wins double counted'; end if;
+  if exists (select 1 from public.agent_wins where agent_id = a and label like '%$%')
+     or exists (select 1 from public.agent_runs where agent_id = a and (step like '%$%' or log::text like '%$%')) then
+    raise exception 'FAIL: money in agent_runs / agent_wins'; end if;
+  if not exists (select 1 from public.agent_wins where agent_id = a and kind = 'other' and label = 'Something else') then raise exception 'FAIL: unknown win kind not other'; end if;
+  if not exists (select 1 from public.agent_status where agent_id = a and state = 'running') then raise exception 'FAIL: agent_status not in step'; end if;
+  -- Waiting with a question: one open ask on Needs you.
+  f2 := jsonb_build_object('at', t2, 'agent', 'Rls82 Agent', 'run', 'rls82-run', 'state', 'waiting', 'step', 'Waiting', 'needs', 'Send Kim the $300 package?');
+  perform public.agent_progress_import(jsonb_build_array(f2));
+  if not exists (select 1 from public.agent_reports where agent_id = a and src_key = 'progress:rls82-run' and state = 'open' and kind = 'task' and title = 'Send Kim the package?') then
+    raise exception 'FAIL: needs did not open a money-free ask'; end if;
+  if not exists (select 1 from public.agent_runs where agent_id = a and run = 'rls82-run' and state = 'waiting' and jsonb_array_length(log) = 2) then
+    raise exception 'FAIL: run not at its newest file'; end if;
+  -- An older file arriving late never rolls the state back.
+  perform public.agent_progress_import(jsonb_build_array(f1 || jsonb_build_object('at', t1 - interval '1 minute', 'wins', '[]'::jsonb)));
+  if not exists (select 1 from public.agent_runs where agent_id = a and run = 'rls82-run' and state = 'waiting' and jsonb_array_length(log) = 3) then
+    raise exception 'FAIL: an older file changed the run state'; end if;
+  -- Running again without needs: the ask closes. Then it stalls for 45+ min: stuck in Health.
+  f3 := jsonb_build_object('at', now() - interval '50 minutes' + interval '45 minutes', 'agent', 'Rls82 Agent', 'run', 'rls82-run', 'state', 'running', 'step', 'Back at it');
+  perform public.agent_progress_import(jsonb_build_array(f3));
+  if not exists (select 1 from public.agent_reports where agent_id = a and src_key = 'progress:rls82-run' and state = 'done') then raise exception 'FAIL: ask not closed'; end if;
+  update public.agent_runs set updated_at = now() - interval '50 minutes' where agent_id = a and run = 'rls82-run';
+  if not exists (select 1 from jsonb_array_elements(public.health_inputs() -> 'agents') e where e ->> 'name' = 'Rls82 Agent' and (e ->> 'stuck')::boolean) then
+    raise exception 'FAIL: stuck run not in health_inputs'; end if;
+  update public.agent_runs set updated_at = now() - interval '5 minutes' where agent_id = a and run = 'rls82-run';
+  -- Prune keeps fresh rows.
+  r := public.agent_progress_prune();
+  if not exists (select 1 from public.agent_runs where agent_id = a) then raise exception 'FAIL: prune removed a fresh run'; end if;
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare b jsonb; g jsonb; d jsonb;
+begin
+  if not exists (select 1 from public.agent_runs where agent_id = '00000000-0000-0000-0000-0000008200a1') then raise exception 'FAIL: owner cannot read agent_runs'; end if;
+  perform pg_temp.rls_expect($q$insert into public.agent_wins (agent_id, run, kind, at) values ('00000000-0000-0000-0000-0000008200a1', 'x', 'post', now())$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.agent_runs set state = 'done'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.agent_progress_import('[]'::jsonb)$q$, 'permission denied');
+  b := public.agent_board();
+  if b is null or not (b ->> 'money')::boolean or not (b ->> 'reported')::boolean then raise exception 'FAIL: owner agent_board %', b; end if;
+  select e into g from jsonb_array_elements(b -> 'agents') e where e ->> 'name' = 'Rls82 Agent';
+  if g is null or (g -> 'today' ->> 'email_sent')::int <> 2 or g ->> 'state' <> 'running' or (g ->> 'done')::int is not null and false then
+    raise exception 'FAIL: owner board card %', g; end if;
+  if not (g -> 'value' -> 'month' ? 'booked') then raise exception 'FAIL: owner board value has no $'; end if;
+  d := public.agent_detail('00000000-0000-0000-0000-0000008200a1');
+  if jsonb_array_length(d -> 'runs') < 1 or jsonb_array_length(d -> 'wins') <> 2 or jsonb_array_length(d -> 'per_day') <> 7 then raise exception 'FAIL: agent_detail %', d; end if;
+  if public.agent_board_line() is null then raise exception 'FAIL: owner agent_board_line'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare b jsonb;
+begin
+  if not exists (select 1 from public.agent_wins where agent_id = '00000000-0000-0000-0000-0000008200a1') then raise exception 'FAIL: partner cannot read agent_wins'; end if;
+  b := public.agent_board();
+  if b is null then raise exception 'FAIL: partner agent_board null'; end if;
+  if not public.partner_sees_money() and ((b ->> 'money')::boolean or b::text like '%"booked"%' or b::text like '%"collected"%') then
+    raise exception 'FAIL: partner without partner_money sees $ on the board'; end if;
+  perform pg_temp.rls_expect($q$select public.agent_progress_import('[]'::jsonb)$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.agent_runs) or exists (select 1 from public.agent_wins) then raise exception 'FAIL: crew reads agent_runs / agent_wins'; end if;
+  if public.agent_board() is not null or public.agent_detail('00000000-0000-0000-0000-0000008200a1') is not null or public.agent_board_line() is not null then
+    raise exception 'FAIL: crew gets the agents board'; end if;
+  perform pg_temp.rls_expect($q$delete from public.agent_runs$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.agent_runs$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select * from public.agent_wins$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.agent_board()$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

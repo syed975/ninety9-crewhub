@@ -29,7 +29,9 @@ function draw(b: StatsBoard): HTMLElement[] {
     `${n.followups.due + n.followups.overdue} follow-ups due`, n.edits_overdue ? `${n.edits_overdue} edits late` : null].filter(Boolean).join(' · ');
   const rows = [line('Done', did, didWas), line('In progress', open, n.no_crew_7d ? `${plural(n.no_crew_7d, 'shoot')} this week with no crew` : null, n.edits_overdue || n.followups.overdue ? 'warn' : '')];
   if (b.money && w.booked !== undefined) {
-    const goal = n.goal ? ` · month on track for ${money(n.projected)}, goal ${money(n.goal)}` : '';
+    // F70: the goal is the monthly one from Stats (goal_month, $12K on prod). now.goal / projected are
+    // scaled to the period (a week), so they are labelled as the week's.
+    const goal = b.goal_month ? ` · week on track for ${money(n.projected)} · goal ${money(b.goal_month)} a month` : '';
     rows.push(line('Value', `${money(w.booked)} booked · ${money(w.collected)} collected`, (was ? `Last week ${money(was.booked)} booked` : '') + goal));
   }
   rows.push(line('Outreach', `${w.researched} found · ${w.contacted} contacted · ${w.replied} replied`, was ? `Last week ${was.researched} · ${was.contacted} · ${was.replied}` : null));

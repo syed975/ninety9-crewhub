@@ -106,6 +106,10 @@ const READ_ONLY_RPCS = {
   channel_rows: {},
   agent_queues: {},
   stage_tags_page: {},
+  // 0082 Agents board: owner / partner; null without a signed-in person
+  agent_board: {},
+  agent_board_line: {},
+  agent_detail: { agent: '00000000-0000-0000-0000-000000000000' },
 };
 
 // ---------- scanner ----------

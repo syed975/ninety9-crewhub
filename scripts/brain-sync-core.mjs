@@ -59,6 +59,7 @@ import { buildSnapshot, centralDay, frontMatter, lastLogs, validateSnapshot, TZ 
 import { followupsFile, logDays, teamStatusRows } from './brain-team.mjs';
 import { brainBookings } from './brain-bookings.mjs';
 import { isRemoteFile, moveOut, readInbox } from './brain-feed.mjs';
+import { agentRows, isAgentFile } from './brain-agents.mjs';
 import { queuesFile } from './brain-queues.mjs';
 import { listBranchFiles, readBranchFiles } from './brain-branches.mjs';
 import { calendarFile } from './brain-calendar.mjs';
@@ -476,6 +477,8 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
  *   Inbox/Slate/remote-*.json  the Remote helper's answers and status → agent_feed_import (routes them
  *                              to remote_import), then moved to Inbox/Slate/done|failed/<day>/
  *   .tools/state/remote-queue.json  the open helper presses (remote_queue_export, no money)
+ *   Inbox/Slate/agent-*.json   F70: agents' progress files → agent_progress_import (the Agents board),
+ *                              then moved to done|failed/<day>/ (left in place before 0082 is applied)
  * The full sync never touches either, so the two can run at the same time.
  * @param {{ brain: string, target: string, query: (project: string, sql: string) => Promise<any[]>, now?: Date, log?: (s: string) => void }} o
  * @returns {Promise<{ changed: string[] }>}
@@ -491,13 +494,16 @@ export async function remoteOnce(o) {
   if (!has?.ok) { log('remote: remote_queue_export not on this database yet'); return { changed }; }
 
   // 1. The helper's answers first, so finished presses drop out of the queue below.
-  const inbox = await readInbox(brain, isRemoteFile);
+  const inbox = await readInbox(brain, (n) => isRemoteFile(n) && !isAgentFile(n));
   if (inbox.rows.length) {
     const [r] = await query(writeBackFrom, `select public.agent_feed_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
     log(`remote feed: ${JSON.stringify(r?.r ?? {})}`);
   }
   changed.push(...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now));
   if (inbox.bad.length) log(`remote feed: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+
+  // 1b. F70: the agents' progress files → the Agents board.
+  changed.push(...await agentsOnce(brain, query, writeBackFrom, now, log));
 
   // 2. The helper's to-do list. Written once there has been a press (or to empty an existing list).
   const [q] = await query(writeBackFrom, `select public.remote_queue_export() as q`);
@@ -518,4 +524,19 @@ export async function remoteOnce(o) {
   }
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
   return { changed };
+}
+
+/** F70: Inbox/Slate/agent-*.json → agent_progress_import(), then out of the inbox. Files stay put on a
+ *  database without the function (0082 not applied yet), so nothing is lost. Returns the changed paths. */
+export async function agentsOnce(brain, query, project, now, log) {
+  const inbox = await readInbox(brain, isAgentFile, agentRows);
+  if (!inbox.good.length && !inbox.bad.length) return [];
+  const [has] = await query(project, `select to_regproc('public.agent_progress_import') is not null as ok`);
+  if (!has?.ok) { log('agent progress: agent_progress_import not on this database yet, files left in place'); return []; }
+  if (inbox.rows.length) {
+    const [r] = await query(project, `select public.agent_progress_import(${lit(JSON.stringify(inbox.rows))}::jsonb) as r`);
+    log(`agent progress: ${JSON.stringify(r?.r ?? {})}`);
+  }
+  if (inbox.bad.length) log(`agent progress: not JSON, moved to failed: ${inbox.bad.join(', ')}`);
+  return [...await moveOut(brain, inbox.good, 'done', now), ...await moveOut(brain, inbox.bad, 'failed', now)];
 }

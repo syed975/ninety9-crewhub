@@ -5,4 +5,6 @@
 .rs-open { border-color: var(--accent); }
 .rs-open .rc-big b { color: var(--accent); }
 /* Command on Home before it loads (only when scrolled near, F49): holds its place. */
-.cc-wait { min-height: 240px; }
+.cc-wait { min-height: 160px; }
+/* F70: the Agents line under the strip. */
+.rs-agents { min-height: 44px; margin-top: 4px; text-align: left; }

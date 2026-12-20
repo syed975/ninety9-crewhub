@@ -17,6 +17,28 @@ const CHECK_MS = 30 * 60_000;
 const FRONT_MS = 5 * 60_000;
 let bar: HTMLElement | null = null;
 let lastCheck = 0;
+// Zuhayr 12/20: updates should be automatic. A new build found while the app is in the
+// background, or right as it comes back to the front, reloads by itself. While someone is
+// using it (typing, or mid-screen) the bar shows instead, and it reloads on the next return.
+let pending = '';      // the newer build id, once found
+let reloading = false;
+
+/** Someone is typing: never pull the page out from under them. */
+function busy(): boolean {
+  const a = document.activeElement;
+  return !!a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || (a as HTMLElement).isContentEditable);
+}
+
+/** Reload once per new build (a guard against a reload loop if the server flips back). */
+function autoReload(build: string): boolean {
+  if (reloading) return true;
+  try {
+    if (sessionStorage.getItem('slate-auto-reload') === build) return false;
+    sessionStorage.setItem('slate-auto-reload', build);
+  } catch { /* storage blocked: still fine to reload once */ }
+  void reload();
+  return true;
+}
 
 /** Show the "Update ready" bar (once). */
 export function updateReady(): void {
@@ -27,6 +49,7 @@ export function updateReady(): void {
 }
 
 async function reload(): Promise<void> {
+  reloading = true;
   try { await (await navigator.serviceWorker?.getRegistration())?.update(); } catch { /* reload anyway */ }
   window.location.reload();
 }
@@ -39,16 +62,26 @@ export async function checkVersion(): Promise<void> {
     const res = await fetch('/version.json', { cache: 'no-store' });
     if (!res.ok) return; // dev server, or an old release without the file
     const { build } = (await res.json()) as { build?: string };
-    if (build && build !== __BUILD_ID__) updateReady();
+    if (!build || build === __BUILD_ID__) return;
+    pending = build;
+    if ((document.visibilityState === 'hidden' || justBack) && !busy() && autoReload(build)) return;
+    updateReady();
   } catch { /* offline or blocked: try again later */ }
 }
+let justBack = false;
 
 /** Start the checks. Called once from main.ts. */
 export function watchReleases(): void {
-  setTimeout(() => { void checkVersion(); }, 10_000);
+  // First check soon after start (a Home Screen app restored from memory can be days old).
+  setTimeout(() => { justBack = true; void checkVersion().finally(() => { justBack = false; }); }, 1500);
   setInterval(() => { void checkVersion(); }, CHECK_MS);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Date.now() - lastCheck > FRONT_MS) void checkVersion();
+    if (document.visibilityState === 'hidden') {
+      // An update was waiting while they used the app: take it now, out of sight.
+      if (pending && !busy()) autoReload(pending);
+      return;
+    }
+    if (Date.now() - lastCheck > FRONT_MS) { justBack = true; void checkVersion().finally(() => { justBack = false; }); }
   });
 }
 

@@ -15,18 +15,15 @@ import './styles/office.css';
 import './styles/pay.css';
 import './styles/quote.css';
 import './styles/team.css';
-import { configured } from './lib/supabase';
+import { configured, hasSavedSession } from './lib/supabase';
 import { onSlow } from './lib/net';
 import './styles/net.css';
 import { getSession, loadMe, onAuthChange } from './lib/auth';
-import { loginScreen } from './screens/login';
 import { setupMissingScreen } from './screens/home';
-import { claimScreen, stopClaimLive } from './screens/claim';
-import { linkSlackScreen } from './screens/linkslack';
 import { catchSlackCode, pendingSlackCode } from './lib/claims';
-import { privacyScreen } from './screens/privacy';
 import { shell } from './screens/shell';
 import { registerServiceWorker } from './lib/push';
+import { watchCrashes, watchReleases } from './lib/update';
 import { peek } from './lib/offline';
 import { h } from './lib/dom';
 import type { Person } from './lib/auth';
@@ -39,11 +36,15 @@ import './styles/launch.css'; // F24 launch polish, last
 bootTheme();
 
 const app = document.getElementById('app')!;
+// F69: an uncaught error that leaves the page blank shows Couldn't load / Retry instead.
+watchCrashes(app);
 
 // JSON of the person the app frame is showing ('' = a sign-in or setup page is showing).
 // A redraw for the same person (e.g. a token refresh) leaves the open app alone.
 let shown = '';
 let renders = 0;
+// The claim page's module once it has been shown (its live updates are stopped when linked).
+let claim: typeof import('./screens/claim') | null = null;
 
 function show(el: HTMLElement): void {
   shown = '';
@@ -74,26 +75,31 @@ function bootSkeleton(): HTMLElement {
 async function render(): Promise<void> {
   const n = ++renders;
   // Public page, no sign-in needed (linked from Google's sign-in screen).
-  if (window.location.pathname === '/privacy') return show(privacyScreen());
+  // F69: pages most opens never show (privacy, sign-in, claim, Slack link) load on demand.
+  if (window.location.pathname === '/privacy') return show((await import('./screens/privacy')).privacyScreen());
   if (!configured) return show(setupMissingScreen());
   // F59: Remote → Schedule PDF's print page (a 24-hour link, no sign-in needed).
   if (window.location.pathname === '/print/schedule') return show(await (await import('./screens/printschedule')).printSchedule());
   // "Link my Slack" from Slack: keep the code (it survives sign-in) and stay on this page.
   catchSlackCode();
-  const session = await getSession();
-  if (!session) return show(loginScreen(!!pendingSlackCode()));
   // Instant open: the person saved on this phone. The server's answer below replaces it if it changed.
-  const saved = await peek<Person>('me');
-  if (saved && !shown && !pendingSlackCode()) openApp(saved);
+  // F69: with a saved sign-in this happens before the Supabase client has loaded (lib/supabase.ts).
+  const early = hasSavedSession() && !/[?&]code=/.test(window.location.search);
+  if (early && !shown && !pendingSlackCode()) { const me0 = await peek<Person>('me'); if (me0 && !shown) openApp(me0); }
+  const session = await getSession();
+  if (n !== renders) return;
+  if (!session) return show((await import('./screens/login')).loginScreen(!!pendingSlackCode()));
+  const savedMe = await peek<Person>('me');
+  if (savedMe && !shown && !pendingSlackCode()) openApp(savedMe);
   else if (!shown) show(bootSkeleton());
   const me = await loadMe();
   if (n !== renders) return; // a newer render took over
   // Signed in but not linked to a person yet: pick your name, wait for Zuhayr (0012).
-  if (!me) return show(await claimScreen(session.user.email || session.user.phone, () => { void render(); }));
-  stopClaimLive();
+  if (!me) { claim = await import('./screens/claim'); return show(await claim.claimScreen(session.user.email || session.user.phone, () => { void render(); })); }
+  claim?.stopClaimLive();
   // A Slack code is waiting (from /link-slack, maybe before sign-in): ask to link first.
   const code = pendingSlackCode();
-  if (code) return show(linkSlackScreen(me, code, () => { void render(); }));
+  if (code) return show((await import('./screens/linkslack')).linkSlackScreen(me, code, () => { void render(); }));
   if (JSON.stringify(me) !== shown) openApp(me);
 }
 
@@ -101,3 +107,5 @@ onAuthChange(() => { void render(); });
 void render();
 // Offline support + push. Registered after the first render so it never slows sign-in.
 void registerServiceWorker();
+// F69: a release while the app is open shows "Update ready, tap to reload".
+watchReleases();

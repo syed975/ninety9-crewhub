@@ -1,0 +1,113 @@
+// A fake Supabase for the smoke test (F69): every REST / RPC / auth / storage call is answered
+// in the browser by Playwright, Realtime gets a socket that says ok and stays quiet. No keys,
+// no staging, no network. Host-agnostic, so it works on any build (the smoke build points at
+// https://fake.supabase.co; the staging build would be intercepted the same way).
+import type { BrowserContext } from '@playwright/test';
+
+export type Role = 'owner' | 'partner' | 'crew';
+
+const day = (n: number) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); };
+const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+export const PEOPLE: Record<Role, { id: string; name: string; email: string; role: Role; active: boolean }> = {
+  owner: { id: '00000000-0000-0000-0000-0000000000a1', name: 'Zuhayr', email: 'owner@example.com', role: 'owner', active: true },
+  partner: { id: '00000000-0000-0000-0000-0000000000a2', name: 'Huzaifa', email: 'partner@example.com', role: 'partner', active: true },
+  crew: { id: '00000000-0000-0000-0000-0000000000a3', name: 'Adam Reyes', email: 'crew@example.com', role: 'crew', active: true },
+};
+
+const S1 = '00000000-0000-0000-0000-0000000000b1';
+const S2 = '00000000-0000-0000-0000-0000000000b2';
+const T1 = '00000000-0000-0000-0000-0000000000c1';
+const T2 = '00000000-0000-0000-0000-0000000000c2';
+const G1 = '00000000-0000-0000-0000-0000000000d1';
+const E1 = '00000000-0000-0000-0000-0000000000e1';
+
+function tables(role: Role): Record<string, unknown[]> {
+  const me = PEOPLE[role];
+  const people = Object.values(PEOPLE).map((p, i) => ({ ...p, phone: null, setup_done: true, last_seen_at: ago(5 + i * 60), auth_user_id: 'u-' + p.id, slack_id: null, brain_key: null, notion_aliases: [], color: '#4FC3F7', skills: ['Video'], level: null, role_note: null, created_at: ago(9000) }));
+  return {
+    people,
+    profiles: [{ person_id: me.id, roles: ['Video', 'Photo'], legal_name: me.name, phone: null, contact_email: null, ec_name: null, ec_phone: null, shirt: null, slack_handle: null, rules_ok: true, step: 9, home_layout: null, look: null }],
+    tickets: [
+      { id: T1, group_id: G1, shoot_id: S1, client_id: null, part: 'shoot', kind: 'Video', title: 'Fundraiser dinner', note: null, day: day(0), due: null, start_time: '6 PM', end_time: '9 PM', place: 'Frisco', est_hours: 3, status: 'grabbed', person_id: PEOPLE.crew.id, is_test: false, created_at: ago(3000), clients: { name: 'ICF' } },
+      { id: T2, group_id: G1, shoot_id: S1, client_id: null, part: 'edit', kind: 'Video editing', title: 'Fundraiser dinner edit', note: null, day: null, due: day(5), start_time: null, end_time: null, place: null, est_hours: 6, status: 'open', person_id: null, is_test: false, created_at: ago(3000), clients: { name: 'ICF' } },
+    ],
+    shoots: [
+      { id: S1, day: day(0), start_time: '6 PM', end_time: '9 PM', title: 'Fundraiser dinner', kind: 'Video', place: 'Frisco', status: 'scheduled', est_hours: 3, client_id: null, call_time: null, notes: null, crew_ids: [], clients: { name: 'ICF' } },
+      { id: S2, day: day(3), start_time: '1 PM', end_time: null, title: 'Dental headshots', kind: 'Photo', place: 'McKinney', status: 'scheduled', est_hours: 2, client_id: null, call_time: null, notes: null, crew_ids: [], clients: { name: 'Smile Dental' } },
+    ],
+    edits: [{ id: E1, person_id: PEOPLE.crew.id, project: 'Fundraiser recap', client_name: 'ICF', due: day(2), status: 'In progress', priority: 1, revisions: 0, note: null, ticket_id: T2, created_at: ago(2000), updated_at: ago(60), people: { name: 'Adam Reyes' } }],
+    needs: [], hours: [], board: [], hub_blocks: [], name_claims: [], notifications: [], resources: [], rsvps: [], shot_list: [], shot_checks: [],
+    gear: [], gear_checkouts: [], availability: [], audit_log: [], deliverables: [], sync_state: [], sync_log: [], clients: [{ id: 'c1', name: 'ICF', private: false, kind: null }],
+    settings: [{ show_test_tickets: false, partner_money: false, slack_invite_url: null }],
+    modules: [], pay_rates: [], pay_periods: [], pay_lines: [], quotes: [], quote_bookings: [], price_book: [], booking_intake: [], crew_tasks: [],
+    remote_commands: [], leads_mirror: [], job_templates: [], team_look: [], push_subscriptions: [],
+  };
+}
+
+function rpcs(role: Role): Record<string, unknown> {
+  const me = PEOPLE[role];
+  const home = {
+    v: 1, at: new Date().toISOString(), today: day(0), role, first: me.name.split(' ')[0], editor: false, pay: role !== 'partner', color: '#4FC3F7', layout: null,
+    inbox: { unread: 0, latest: [] }, next: null, clock: null, offers: [], day: [], edits: { n: 0, late: 0, list: [] }, week: null,
+    requests: { open: 0, list: [] }, posts: { unseen: 0, list: [] }, jobs: { n: 0, groups: 0, list: [] }, onboarding: null,
+    review: [], deliv: [], tasks: [], uploads: [], folders: {}, frame: null, flow: null, asks: [], briefs: null,
+  };
+  return {
+    current_person: [me],
+    home_dashboard: home,
+    nav_badges: { inbox: 0 },
+    team_list: Object.values(PEOPLE).map((p) => ({ id: p.id, name: p.name, role: p.role, skills: ['Video'], color: null })),
+  };
+}
+
+const SESSION = (id: string) => JSON.stringify({
+  access_token: 'fake', token_type: 'bearer', expires_in: 3600, expires_at: 4102444800, refresh_token: 'fake',
+  user: { id: 'u-' + id, email: 'me@example.com', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01' },
+});
+
+/** Sign this browser context in as role, against the fake. Call before the first page opens. */
+export async function fakeSupabase(ctx: BrowserContext, role: Role): Promise<void> {
+  const me = PEOPLE[role];
+  // Any project's saved sign-in key (sb-<ref>-auth-token) reads as this person's session, and the
+  // one-time install guide counts as seen.
+  await ctx.addInitScript(([session]) => {
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (k: string) {
+      const v = get.call(this, k);
+      return v === null && /^sb-.+-auth-token$/.test(k) ? session : v;
+    };
+    try { localStorage.setItem('crewhub-install-seen', '1'); } catch { /* ignore */ }
+  }, [SESSION(me.id)]);
+  const T = tables(role), R = rpcs(role);
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': 'content-range' };
+  await ctx.route(/\/(rest|auth|storage|functions)\/v1\//, (route) => {
+    const req = route.request(), u = new URL(req.url());
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 200, headers: cors });
+    const json = (body: unknown, extra: Record<string, string> = {}) => route.fulfill({ headers: { ...cors, 'content-type': 'application/json', ...extra }, body: JSON.stringify(body) });
+    if (u.pathname.startsWith('/auth/')) return json({ id: 'u-' + me.id, email: me.email, aud: 'authenticated', role: 'authenticated' });
+    if (u.pathname.startsWith('/storage/') || u.pathname.startsWith('/functions/')) return json({});
+    if (u.pathname.startsWith('/rest/v1/rpc/')) {
+      const fn = u.pathname.split('/').pop()!;
+      return json(fn in R ? R[fn] : null);
+    }
+    const rows = T[u.pathname.split('/').pop()!] ?? [];
+    if (req.method() === 'HEAD') return route.fulfill({ status: 200, headers: { ...cors, 'content-range': `0-${Math.max(rows.length - 1, 0)}/${rows.length}` } });
+    if (req.method() !== 'GET') return json([]);
+    if ((req.headers()['accept'] || '').includes('pgrst.object')) return json(rows[0] ?? null);
+    return json(rows, { 'content-range': `0-${Math.max(rows.length - 1, 0)}/${rows.length}` });
+  });
+  // Realtime: accept the socket, answer joins and heartbeats with ok, send nothing else.
+  await ctx.routeWebSocket(/\/realtime\/v1\//, (ws) => {
+    ws.onMessage((m) => {
+      try {
+        // Phoenix sends either [join_ref, ref, topic, event, payload] (v2) or an object (v1).
+        const raw = JSON.parse(String(m)) as unknown;
+        const [jref, ref, topic, event] = Array.isArray(raw) ? raw as string[] : (({ join_ref, ref, topic, event }: Record<string, string>) => [join_ref, ref, topic, event])(raw as Record<string, string>);
+        if (!['phx_join', 'heartbeat', 'access_token'].includes(event)) return;
+        const payload = { status: 'ok', response: { postgres_changes: [] } };
+        ws.send(JSON.stringify(Array.isArray(raw) ? [jref, ref, topic, 'phx_reply', payload] : { join_ref: jref, ref, topic, event: 'phx_reply', payload }));
+      } catch { /* not JSON: ignore */ }
+    });
+  });
+}

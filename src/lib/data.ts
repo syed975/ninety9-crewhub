@@ -249,8 +249,13 @@ export async function openNeeds(): Promise<{ id: string; kind: string; body: str
 export function onChanges(tables: string[], cb: () => void): () => void {
   // Unique name per call: two quick redraws (sign-in events) would otherwise get the same,
   // already-subscribed channel back from supabase-js, and adding listeners to it throws.
+  // F69: while the app is in the background nothing is fetched; one catch-up call when it's back.
+  let missed = false;
+  const fire = () => { if (document.visibilityState === 'hidden') missed = true; else cb(); };
+  const back = () => { if (missed && document.visibilityState === 'visible') { missed = false; cb(); } };
+  document.addEventListener('visibilitychange', back);
   const ch = supabase.channel('crewhub-' + tables.join('-') + '-' + Math.random().toString(36).slice(2, 8));
-  for (const t of tables) ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb());
+  for (const t of tables) ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, fire);
   ch.subscribe();
-  return () => { void supabase.removeChannel(ch); };
+  return () => { document.removeEventListener('visibilitychange', back); void supabase.removeChannel(ch); };
 }

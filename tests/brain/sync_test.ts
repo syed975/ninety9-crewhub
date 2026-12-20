@@ -168,3 +168,28 @@ Deno.test('calendar file: unchanged events still refresh as_of after 2 h (the Re
   assertEquals([await run(0), await run(1), await run(3)], [true, false, true]);
   await Deno.remove(brain, { recursive: true });
 });
+
+Deno.test('F65 health beats: every run (skipped ones too) beats brain_sync; prod also sends the calendar file age', async () => {
+  const brain = await copyBrain();
+  const db = fakeDb();
+  const beats: string[] = [];
+  const query = (project: string, sql: string) => {
+    if (sql.includes("'public.health_beat'")) return Promise.resolve([{ ok: true }]);
+    if (sql.includes('public.health_beat(')) { beats.push(`${project}: ${sql}`); return Promise.resolve([]); }
+    if (sql.includes("'public.cal_events'")) return Promise.resolve([{ ok: true }]);
+    if (sql.includes('cal_events(60)')) return Promise.resolve([{ e: [] }]);
+    return db.query(project, sql);
+  };
+  await syncOnce({ brain, sha: 'abc1234', target: 'both', query, now, log: quiet });
+  const again = await syncOnce({ brain, sha: 'abc1234', target: 'both', query, now, log: quiet });
+  assertEquals(again.skipped, true);
+  assertEquals(beats.filter((b) => b.startsWith('staging:')).length, 2);
+  assert(beats.filter((b) => b.startsWith('staging:')).every((b) => !b.includes('calendar_export')), 'staging got the calendar beat');
+  assertEquals(beats.filter((b) => b.startsWith('prod:') && b.includes("health_beat('calendar_export', '" + now.toISOString() + "'")).length, 2);
+  // An old database without health_beat: no beat, the run still works.
+  const db2 = fakeDb();
+  const r = await syncOnce({ brain: await copyBrain(), sha: 'abc1234', target: 'prod', query: db2.query, now, log: quiet });
+  assertEquals(r.skipped, false);
+  assert(!db2.calls.some((c) => c.sql.includes('public.health_beat(')));
+  await Deno.remove(brain, { recursive: true });
+});

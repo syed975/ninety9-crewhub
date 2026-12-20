@@ -2,6 +2,7 @@
 //   Close it      hot leads (a client said yes / agreed), above everything while one is open: wake
 //                 the owner chat (once per deal per hour)
 //   01 Today      next shoot: time, client, address, crew, NAVIGATE
+//   Health        F65: each server check green / red with since (healthcard.ts, 0077)
 //   02 Agents     Run now per agent; long-press (or ⋯) for Pause / Resume / last result
 //   03 Approve    every client text an agent drafted, $2,000+ quotes and monthly plans, the audits
 //   04 Money      booked and collected this month against the $12K goal, who owes us
@@ -28,6 +29,7 @@ import {
 } from '../lib/cockpit';
 import type { Ctx } from '../modules/types';
 import { dropSheet } from './drop';
+import { healthCard } from './healthcard'; // F65
 
 type Led = 'idle' | 'ready' | 'run' | 'done' | 'fail';
 const MUTE_KEY = 'crewhub-cockpit-mute';
@@ -108,6 +110,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   let routed: { agent: string; why: string | null } | null = null;
   let routeTimer: number | undefined;
   const hotKnown = seenHot();
+  const health = healthCard(); // F65: loads itself once per visit; draw() moves the same element
 
   const log = () => st?.log ?? [];
   /** The latest press for a pad (kind + target). */
@@ -644,7 +647,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     if (!loaded) body = [h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel tall' })];
     else if (!st) body = [h('div', { class: 'ck-panel' }, h('p', { class: 'empty' }, "Remote didn't load."),
       h('button', { type: 'button', class: 'btn', onclick: (() => { loaded = false; draw(); void load(); }) as EventListener }, 'Try again'))];
-    else body = [hot(), today(), agents(), approve(), gauge(), master(), actions(), command(), activity(), decisions(), drop()];
+    else body = [hot(), today(), health, agents(), approve(), gauge(), master(), actions(), command(), activity(), decisions(), drop()];
     host.replaceChildren(h('div', { class: 'ck', id: 'sec-remote', 'aria-busy': loaded ? 'false' : 'true' }, head(), h('div', { class: 'ck-body' }, ...body), resultCard()));
     if (typing) { const b = host.querySelector<HTMLInputElement>('#ck-cmd'); b?.focus(); if (b && pos != null) b.setSelectionRange(pos, pos); }
   }

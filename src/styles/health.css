@@ -1,0 +1,18 @@
+/* F65 Remote → Health card. Uses the cockpit panel (.ck-panel) and theme colors. */
+.hc-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.hc-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--border); }
+.hc-row:first-child { border-top: 0; }
+.hc-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--text3); }
+.hc-dot.ok { background: var(--success); }
+.hc-dot.bad { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+.hc-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.hc-main b { font: 600 14px/1.2 var(--font-display); }
+.hc-detail { font-size: 12px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
+.hc-row.bad .hc-detail { color: var(--text); }
+.hc-since { flex: none; display: grid; justify-items: end; gap: 2px; font: 500 11px var(--font-mono); color: var(--text2); text-align: right; }
+.hc-word { letter-spacing: .06em; text-transform: uppercase; }
+.hc-row.bad .hc-word { color: var(--danger); }
+.hc-row.ok .hc-word { color: var(--success); }
+.hc-foot { margin: 0; font: 500 11px var(--font-mono); color: var(--text3); }
+.hc-skel { display: grid; gap: 8px; }
+.hc-skel div { height: 36px; border-radius: 8px; background: var(--surface2); }

@@ -6,3 +6,5 @@
 .unreach { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--danger); border-radius: 12px; background: var(--surface); }
 .unreach h3 { margin: 0; color: var(--danger); }
 .unreach .meta { overflow-wrap: anywhere; }
+.unreach-names { display: flex; flex-wrap: wrap; gap: 6px; }
+.unreach-names .btn { min-height: 44px; }

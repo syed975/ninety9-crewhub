@@ -38,8 +38,10 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const reach = unreachable.length || noPush.length ? h('div', { class: 'section unreach', id: 'sec-reach' },
     h('h3', {}, unreachable.length ? `Can't reach (${unreachable.length})` : 'Slack only'),
     unreachable.length ? h('p', { class: 'meta' }, 'No notifications and no Slack. They get no reminders until one is on.') : null,
-    unreachable.length ? h('div', { class: 'list' }, ...unreachable.map((p) => h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, 'Ask them to open Slate and tap Turn on notifications')), openBtn(p.id)))) : null,
+    // Names as buttons (open their page), wrapped: 13 people stay a few lines, not a long list.
+    unreachable.length ? h('div', { class: 'unreach-names' }, ...unreachable.map((p) =>
+      h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.openPerson(p.id)) as EventListener, 'aria-label': `${p.name}: open page` }, p.name))) : null,
+    unreachable.length ? h('p', { class: 'meta' }, 'Ask them to open Slate and tap Turn on notifications.') : null,
     noPush.length ? h('p', { class: 'meta' }, `Slack only, no notifications: ${noPush.map((p) => p.name).join(', ')}`) : null) : null;
 
   // Approvals are pending name claims only. Everyone else who hasn't signed up (no login, no

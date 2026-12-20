@@ -120,9 +120,10 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   const root = h('div', { class: 'home' });
   const head = h('div', { class: 'home-head' });
   const cards = h('div', { class: 'home-cards' });
-  // F71: crew with no notifications anywhere get one "Turn on notifications" card on top (pushnudge.ts).
+  // F71: crew with no notifications anywhere get one "Turn on notifications" card above the frame
+  // (pushnudge.ts): it's how call times reach them, so it sits where they look first. Gone once on.
   const pn = me.role === 'crew' ? h('div', { class: 'pn-host' }) : null;
-  root.append(...[head, pn, cards].filter((x): x is HTMLElement => !!x));
+  root.append(...[pn, head, cards].filter((x): x is HTMLElement => !!x));
   // Zuhayr: the Command sections sit right under the frame (src/screens/command). F49: loaded only
   // once Home's own call is back and the block is on screen, never alongside Home's call.
   // Crew and partner never load that code.

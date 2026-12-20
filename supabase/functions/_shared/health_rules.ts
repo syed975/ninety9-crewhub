@@ -24,7 +24,7 @@ export interface Inputs {
   helper: { status_at: string | null; late: { label: string; helper_at: string }[] };
   slack: { at: string; ok: boolean }[];
   scanner: { last_report_at: string | null; active: boolean; state: string | null; last_run: string | null; next_run: string | null } | null;
-  agents: { name: string; active: boolean; state: string | null; last_run: string | null }[];
+  agents: { name: string; active: boolean; state: string | null; last_run: string | null; stuck?: boolean }[];
 }
 export interface Obs { state: State; detail: string | null }
 export interface Row {
@@ -117,9 +117,10 @@ function scanner(i: Inputs, at: number): Obs {
 function agents(i: Inputs, at: number): Obs {
   const on = (i.agents ?? []).filter((a) => a.active && a.state !== 'paused');
   if (!on.length) return { state: 'unknown', detail: 'No agent status yet' };
-  const bad = on.filter((a) => a.state === 'failed' || !a.last_run || at - t(a.last_run) > 36 * HOUR);
+  // F70 (0082): stuck = its latest run still 'running' with no progress file for 45 minutes.
+  const bad = on.filter((a) => a.stuck || a.state === 'failed' || !a.last_run || at - t(a.last_run) > 36 * HOUR);
   if (!bad.length) return { state: 'ok', detail: `${on.length} running` };
-  return { state: 'bad', detail: bad.map((a) => `${a.name} ${a.state === 'failed' ? 'failed' : a.last_run ? 'quiet ' + ago(at - t(a.last_run)) : 'never ran'}`).join(', ').slice(0, 300) };
+  return { state: 'bad', detail: bad.map((a) => `${a.name} ${a.stuck ? 'stuck' : a.state === 'failed' ? 'failed' : a.last_run ? 'quiet ' + ago(at - t(a.last_run)) : 'never ran'}`).join(', ').slice(0, 300) };
 }
 
 /** The next row for one check, and which push (if any) it wants. */

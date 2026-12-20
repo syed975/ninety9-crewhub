@@ -8,6 +8,8 @@ import { h } from '../lib/dom';
 import type { HomeData } from '../lib/home';
 import { leadsTone } from '../lib/feed';
 import { setupNeed } from '../lib/syncsetup';
+import { boardLine } from '../lib/agentwords';
+import { fetchLine } from '../lib/agentboard';
 import type { Ctx } from '../modules/types';
 
 type Tone = 'ok' | 'wn' | 'dg';
@@ -23,6 +25,22 @@ function age(at: string | null): string | null {
   if (!at) return null;
   const m = Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 60000));
   return m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} days ago`;
+}
+
+// F70: "Agents: 3 running · 1 needs you · 1 failed" under the strip, opening Remote → Agents. One small
+// call (agent_board_line), at most once a minute, after Home has drawn.
+let agents: { line: string; at: number } | null = null;
+function agentsLine(ctx: Ctx): HTMLElement {
+  const b = h('button', { type: 'button', class: 'linkbtn rs-agents', id: 'rs-agents', onclick: (() => ctx.go('remote', 'agents')) as EventListener },
+    agents ? 'Agents: ' + agents.line : 'Agents');
+  if (!agents || Date.now() - agents.at > 60e3) {
+    void fetchLine().then((l) => {
+      if (!l) return;
+      agents = { line: l.reported ? boardLine(l.running, l.needs, l.failed) : 'no reports yet', at: Date.now() };
+      b.textContent = 'Agents: ' + agents.line;
+    });
+  }
+  return b;
 }
 
 /** The strip: Leads freshness, Stuck in pipeline, Needs you, Open Remote. `needs` = the Needs you total. */
@@ -43,5 +61,6 @@ export function remoteSummary(d: HomeData, ctx: Ctx, needs: number): HTMLElement
       cell('rs-needs', needs ? 'wn' : null, String(needs), 'Needs you', `${needs} need you. Jump to Needs you.`,
         () => document.getElementById('sec-needsyou')?.scrollIntoView({ block: 'start' })),
       h('button', { type: 'button', class: 'rc-cell rs-open', id: 'rs-open', onclick: go() as EventListener },
-        h('span', { class: 'rc-big' }, h('b', {}, 'Open Remote')), h('span', { class: 'rc-small' }, 'Approvals, money, agents'))));
+        h('span', { class: 'rc-big' }, h('b', {}, 'Open Remote')), h('span', { class: 'rc-small' }, 'Approvals, money, agents'))),
+    agentsLine(ctx));
 }

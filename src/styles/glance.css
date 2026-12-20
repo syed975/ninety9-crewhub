@@ -1,0 +1,15 @@
+/* F68: This week at a glance (screens/glance.ts). */
+.gw { margin: 14px 0; padding: 4px 14px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.gw-h { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 0; background: none; border: 0; color: inherit; cursor: pointer; }
+.gw-h h2 { margin: 0; }
+.gw-more { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; color: var(--accent-text, var(--accent)); }
+.gw-more .chev { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+.gw-body { display: grid; gap: 2px; min-height: 120px; }
+.gw-row { display: grid; grid-template-columns: 92px 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.gw-row:first-child { border-top: 0; }
+.gw-k { font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--text2); padding-top: 2px; }
+.gw-v { display: grid; gap: 2px; min-width: 0; }
+.gw-v b { font-weight: 600; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+.gw-sub { font-size: 13px; color: var(--text2); }
+.gw-row.warn .gw-k { color: var(--warning); }
+.ck-body > .gw { margin: 0; }

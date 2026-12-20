@@ -72,6 +72,6 @@ export async function payScreen(me: Person, refresh: (msg?: string) => void): Pr
     h('div', { class: 'section' }, h('h3', {}, 'Hours, last 8 weeks'),
       keys.length ? h('div', { class: 'list' }, ...keys.map(card)) : h('p', { class: 'empty' }, 'No hours logged.')),
     h('div', { class: 'section', id: 'sec-rates' }, h('h3', {}, 'Hourly rates'), // Home → Set pay rate (0049)
-      crew.length ? h('div', { class: 'list' }, ...crew.map((p) => rateRow(p.id, p.name))) : h('p', { class: 'empty' }, 'No crew yet.')),
+      crew.length ? h('div', { class: 'list' }, ...crew.map((p) => rateRow(p.id, p.name))) : h('p', { class: 'empty' }, 'No crew yet. Add people on the People page.')),
   );
 }

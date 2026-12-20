@@ -53,7 +53,7 @@ export async function hubScreen(ctx: Ctx): Promise<HTMLElement> {
     // Mark what's on screen as seen (only posts I haven't seen yet, so no needless writes).
     const unseen = ids.filter((id) => !reads.some((r) => r.board_id === id));
     void boardSeen(unseen);
-  } else boardEl.append(h('p', { class: 'empty' }, 'Nothing posted.'));
+  } else boardEl.append(h('p', { class: 'empty' }, 'Nothing posted. Write one below and the crew sees it on Home.'));
   if (lead) {
     const ta = h('textarea', { placeholder: 'Post to the crew', 'aria-label': 'Post to the crew' }) as HTMLTextAreaElement;
     const pin = h('input', { type: 'checkbox' }) as HTMLInputElement;

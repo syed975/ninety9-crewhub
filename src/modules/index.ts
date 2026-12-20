@@ -45,7 +45,7 @@ export const MODULES: Record<string, ModuleDef> = {
   // ("Everything else", grouped by hub) and from the laptop sidebar.
   //   owner   Home · Schedule · Pipeline · Team  partner Home · Schedule · Edits · Crew
   //   crew    Home · Schedule · Jobs · Me        editor  Home · Edits · Jobs · Me
-  // Groups are the hubs: Shoots, Edits, Crew, Money, Office, You.
+  // Groups are the hubs: Shoots, Edits, Crew, Sales, Money, Office, You (Sales split from Office in F68).
   //
   // Home (0030): everyone's own dashboard and the tab the app opens on. It updates itself
   // (one call + Realtime), so the shell doesn't redraw it.
@@ -57,11 +57,13 @@ export const MODULES: Record<string, ModuleDef> = {
   // The people hub (0032): Team for Zuhayr, Crew for Huzaifa.
   teamhub:  { label: 'Team', labels: { partner: 'Crew' }, roles: LEADS, sort: 4, group: 'Crew', primary: { owner: 4, partner: 4 }, load: async (c) => (await S.teamhub()).teamHubScreen(c) },
   // Command: the owner's full page (ticket form, past jobs, sync details). Home shows its cards.
-  dash:     { label: 'Command', roles: ['owner'], sort: 5, group: 'Office', primary: {}, load: async (c) => (await S.dash()).commandScreen(c) },
+  // F68: out of the sidebar (Home and Remote cover it); Remote → Office and the sync dot open it.
+  dash:     { label: 'Command', roles: ['owner'], sort: 5, group: 'Office', primary: {}, navHidden: true, load: async (c) => (await S.dash()).commandScreen(c) },
   creative: { label: 'Creative', roles: LEADS, sort: 6, group: 'Edits', primary: {}, load: async (c) => (await S.creative()).creativeScreen(c) },
   crewhub:  { label: 'Crew hub', roles: ['owner'], sort: 7, group: 'Crew', primary: {}, noLiveRedraw: true, load: async (c) => (await S.crewhub()).crewHubScreen(c) },
   // Hub (0030): owner and partner (posts to the team). Crew get its content on Home; old ?tab=hub links land there.
-  hub:      { label: 'Hub', roles: LEADS, sort: 10, group: 'Crew', primary: {}, load: async (c) => (await S.hub()).hubScreen(c) },
+  // F68: called Posts everywhere (Team hub, Home); was "Hub", next to "Crew hub".
+  hub:      { label: 'Posts', roles: LEADS, sort: 10, group: 'Crew', primary: {}, load: async (c) => (await S.hub()).hubScreen(c) },
   avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Crew', noLiveRedraw: true, load: async (c) => (await S.avail()).availabilityScreen(c.me, c.refresh) },
   edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Edits', primary: { partner: 3, editor: 2 }, load: async (c) => (await S.edits()).editsScreen(c) },
   deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Shoots', primary: {}, load: async (c) => (await S.deliv()).deliveriesScreen(c) },
@@ -87,9 +89,9 @@ export const MODULES: Record<string, ModuleDef> = {
   booking:  { label: 'Booking intake', roles: LEADS, sort: 220, group: 'Shoots', load: async (c) => (await S.booking()).bookingScreen(c) },
   office:   { label: 'Office', roles: ['owner'], sort: 8, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.office()).officeScreen(c) },
   gear:     { label: 'Gear', roles: ALL, sort: 45, group: 'Shoots', load: async (c) => (await S.gear()).gearScreen(c) },
-  clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Office', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
+  clients:  { label: 'Clients', roles: ['owner'], sort: 96, group: 'Sales', noLiveRedraw: true, load: async (c) => (await S.clients()).clientsScreen(c) },
   // Sales desk (0039): Zuhayr runs the sales and research agents (Warming, Finalize, Agents, Log).
-  salesdesk: { label: 'Sales desk', roles: ['owner'], sort: 9, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/salesdesk')).salesDeskScreen(c) },
+  salesdesk: { label: 'Sales desk', roles: ['owner'], sort: 9, group: 'Sales', noLiveRedraw: true, load: async (c) => (await import('../screens/salesdesk')).salesDeskScreen(c) },
   // Who's free (0044): the team's week of Availability and the open jobs to fill. Leads only.
   free:     { label: "Who's free", roles: LEADS, sort: 31, group: 'Crew', load: async (c) => (await import('../screens/whosfree')).whosFreeScreen(c) },
   // Autopilot (0046): the jobs Slate runs on its own, deal reminders, numbers, retainers, recurring shoots. Owner only.
@@ -99,8 +101,8 @@ export const MODULES: Record<string, ModuleDef> = {
   // Remote (0054; the cockpit since 0065): today, hot leads, approvals, money, agents, actions, command, decisions. Owner only.
   remote: { label: 'Remote', roles: ['owner'], sort: 7, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/cockpit')).cockpitScreen(c) },
   // Pipeline (0057): every deal from research to paid. Owner's bar slot 3 (Jobs moved to the sidebar); partner without money.
-  pipeline: { label: 'Pipeline', roles: LEADS, sort: 6, group: 'Office', primary: { owner: 3 }, noLiveRedraw: true, load: async (c) => (await import('../screens/pipeline')).pipelineScreen(c) },
-  research: { label: 'Research', roles: LEADS, sort: 10, group: 'Office', noLiveRedraw: true, load: async (c) => (await import('../screens/research')).researchScreen(c) }, // F43 (0059): leads by agent, niche, source; partner without money
+  pipeline: { label: 'Pipeline', roles: LEADS, sort: 6, group: 'Sales', primary: { owner: 3 }, noLiveRedraw: true, load: async (c) => (await import('../screens/pipeline')).pipelineScreen(c) },
+  research: { label: 'Research', roles: LEADS, sort: 10, group: 'Sales', noLiveRedraw: true, load: async (c) => (await import('../screens/research')).researchScreen(c) }, // F43 (0059): leads by agent, niche, source; partner without money
   stats: { label: 'Stats', roles: LEADS, sort: 7, group: 'Money', noLiveRedraw: true, load: async (c) => (await import('../screens/stats')).statsScreen(c) }, // F58 (0069): money, sales, delivery numbers; partner without money
   tickets: { label: 'Tickets', roles: LEADS, sort: 3, group: 'Shoots', noLiveRedraw: true, load: async (c) => (await import('../screens/ticketmgr')).ticketsScreen(c) }, // F62 (0074): manage, edit, remove, make tickets; partner read only
   // new modules above this line (scripts/new-module.sh adds them here)
@@ -138,7 +140,7 @@ function isSlots(v: unknown): v is Partial<Record<NavRole, number>> {
 }
 
 // Hub order in Me's "Everything else" and the sidebar (0032). Unknown groups go after these, A to Z.
-export const GROUPS = ['Shoots', 'Edits', 'Crew', 'Money', 'Office', 'Other', 'You'];
+export const GROUPS = ['Shoots', 'Edits', 'Crew', 'Sales', 'Money', 'Office', 'Other', 'You']; // Sales: F68
 
 export interface Nav { bar: Tab[]; more: { group: string; tabs: Tab[] }[] }
 
@@ -148,8 +150,9 @@ export interface Nav { bar: Tab[]; more: { group: string; tabs: Tab[] }[] }
  * slots fill in tab order.
  */
 export function navFor(tabs: Tab[], role: NavRole): Nav {
-  if (tabs.length <= 4) return { bar: tabs, more: [] };
+  if (tabs.filter((t) => !t.def.navHidden).length <= 4) return { bar: tabs.filter((t) => !t.def.navHidden), more: [] };
   const slot = (t: Tab) => t.primary[role];
+  tabs = tabs.filter((t) => !t.def.navHidden); // F68: reachable, just not listed
   const bar = tabs.filter((t) => slot(t) !== undefined).sort((a, b) => slot(a)! - slot(b)!).slice(0, 4);
   for (const t of tabs) if (bar.length < 4 && !bar.includes(t)) bar.push(t);
   const rest = tabs.filter((t) => !bar.includes(t));

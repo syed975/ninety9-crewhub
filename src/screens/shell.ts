@@ -30,6 +30,7 @@ import { setupNeed } from '../lib/syncsetup';
 import { onSlow } from '../lib/net';
 import '../styles/net.css';
 import { applyTarget, askItem, hashPath, resolveHash, revealItem, takeHash } from '../lib/deeplink';
+import { healthRed } from '../lib/health'; // F65
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -240,6 +241,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       const err = real.find((x) => x.last_error);
       const old = real.find((x) => !x.last_synced || Date.now() - new Date(x.last_synced).getTime() > 24 * 3600e3);
       syncState = err ? ['bad', `${err.source} sync error`] : old ? ['warn', `${old.source} sync is behind`] : ['ok', 'Synced'];
+      const sick = await healthRed(); // F65: a red health check (Remote → Health) turns the dot red too
+      if (sick && syncState[0] !== 'bad') syncState = ['bad', sick];
     }
     const [cls, text] = !navigator.onLine ? ['bad', 'Offline · saved'] : showingSavedSince !== null ? ['warn', 'Offline · saved'] : syncState;
     syncDot.setAttribute('class', 'sync ' + cls);

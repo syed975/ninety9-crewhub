@@ -22,6 +22,10 @@ import { createHash } from 'node:crypto';
 import { centralDay, frontMatter } from './brain-snapshot.mjs';
 
 const YES = /\b(yes|approved|signed|deposit|booked|asked to book|asked to pay)\b/i;
+// F64: a deal already filmed, delivered or paid isn't a booking to propose (Deals.md keeps old rows).
+const DONE = /\b(filmed|shot|delivered|closed[- ]?out|paid in full)\b/i;
+/** True when the stage or what was said shows the job is past booking, or its date is before today. */
+export const pastDeal = (stage, said, date, today) => DONE.test(stage) || DONE.test(said) || date < today;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const cap = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const short = (s) => createHash('sha1').update(s).digest('hex').slice(0, 16);
@@ -80,8 +84,9 @@ export function dealsRows(md, today) {
     const raw = plain(get('client'));
     const client = cap(raw.replace(/\s*\(.*$/, ''), 120);
     if (!client) continue;
-    out.push({ source: 'Deal Desk', id: 'deals:' + short(client.toLowerCase() + '|' + date), client, date, time: findTime(get('date')),
-      said: cap(`${stage} · ${plain(get('date'))}${/\(/.test(raw) ? ' · ' + raw.replace(/^[^(]*\(/, '').replace(/\)\s*$/, '') : ''}`, 300) });
+    const said = cap(`${stage} · ${plain(get('date'))}${/\(/.test(raw) ? ' · ' + raw.replace(/^[^(]*\(/, '').replace(/\)\s*$/, '') : ''}`, 300);
+    if (pastDeal(stage, said, date, today)) continue;
+    out.push({ source: 'Deal Desk', id: 'deals:' + short(client.toLowerCase() + '|' + date), client, date, time: findTime(get('date')), said });
   }
   return out;
 }
@@ -100,6 +105,7 @@ export function handoffRow(file, text, today) {
   const date = findDate(when, today);
   const client = cap(field('Client').replace(/\s*\(.*$/, '').split(',')[0], 120);
   if (!date || !client) return null;
+  if (pastDeal(stage, when, date, today)) return null;
   return { source: 'Deal Desk', id: 'handoff:' + cap(file, 180), client, date, time: findTime(when), said: cap(`${stage} · ${when}`, 300) };
 }
 

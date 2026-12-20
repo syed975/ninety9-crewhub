@@ -16,7 +16,7 @@ import { clientKinds } from './client_kind_step.ts';
 import { admin, logSync, syncLog } from './db.ts';
 import { step } from './sync_step.ts';
 import { DS, getDataSource, getPage, plain, queryAll, richText, titleOf, updatePage, type NotionPage } from './notion.ts';
-import { clientFromTitle, crewhubSummary, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
+import { clientFromTitle, matchCrew, planTickets, PRIVATE_SOURCE, publicTitle, seriesKey, shootFacts, SHOOT_PROPS, shouldPost, type ExistingTicket, type PersonLite, TZ } from './mapping.ts';
 import { CHANNELS, dm, post, slack, takenBlocks, ticketBlocks, type TicketLite } from './slack.ts';
 import { claimAlerts } from './claim_alerts.ts';
 import { syncBookingIntake } from './booking.ts';
@@ -30,6 +30,7 @@ import { runAutopilot } from './autopilot.ts';
 import { type Lease, sendOnce, withLease } from './slack_once.ts';
 import { shootWrites, writePending } from './shoot_writes.ts';
 import { keyFromLine } from './shoot_writes_map.ts';
+import { crewhubLineFor, lineNeedsWrite } from './crewhub_line.ts';
 
 type Person = PersonLite & { slack_id: string | null };
 const first = (name: string) => name.split(' ')[0];
@@ -142,6 +143,8 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     est_hours: f.hours, crew_ids: matchCrew(f.crewNames, people).map((p) => p.id),
     notion_crew: f.crewNames, // names as typed in Notion; any name = crewed (posting rule, 0015)
     last_synced: new Date().toISOString(), notion_edited_at: f.editedAt,
+    // F64: what the page's CrewHub line says now, so writeBack compares against the page, not Slate's last write.
+    ...(page.properties[SHOOT_PROPS.crewhub]?.type === 'rich_text' ? { crewhub_note: plain(page.properties[SHOOT_PROPS.crewhub]) || null } : {}),
   }, { onConflict: 'notion_id' }).select('id, slack_posted_at').single();
   if (shootErr) throw shootErr;
   // The Shoot's Lead (0051, owner only): its Notes fill the brief editor's lead panel.
@@ -270,7 +273,12 @@ export async function processInbox(people: Person[]): Promise<number> {
 
 // ---------------------------------------------------------------- write back to Notion
 
-/** Writes the CrewHub line on Shoot pages whose tickets changed. Skipped if the property doesn't exist. */
+/**
+ * Writes the CrewHub line on Shoot pages where it isn't the current summary. Skipped if the property
+ * doesn't exist. F64: crewhub_note is what the page shows now (syncShootPage reads it back from Notion,
+ * shoot_writes.ts sets it when it writes), so a stale line ("Abdullah (taken)" after an unassign) is
+ * rewritten even when Slate's own last write already matched the summary.
+ */
 export async function writeBack(): Promise<number> {
   const schema = await getDataSource(DS.shoots);
   const prop = schema.properties?.[SHOOT_PROPS.crewhub];
@@ -281,15 +289,8 @@ export async function writeBack(): Promise<number> {
   const { data: shoots } = await db.from('shoots').select('id, notion_id, crewhub_note').not('notion_id', 'is', null).or(`day.gte.${since},day.is.null`);
   let n = 0;
   for (const s of shoots ?? []) {
-    const { data: ts } = await db.from('tickets').select('id, part, status, people!person_id(name)').eq('shoot_id', s.id).neq('status', 'cancelled');
-    const ids = (ts ?? []).map((t) => t.id);
-    // Hours logged against this shoot or any of its tickets. Hours only: never rates or pay.
-    const hoursFilter = ids.length ? `shoot_id.eq.${s.id},ticket_id.in.(${ids.join(',')})` : `shoot_id.eq.${s.id}`;
-    const { data: hrs } = await db.from('hours').select('hours').or(hoursFilter);
-    const total = (hrs ?? []).reduce((a, h) => a + Number(h.hours), 0);
-    // deno-lint-ignore no-explicit-any
-    const line = crewhubSummary((ts ?? []).map((t: any) => ({ part: t.part, status: t.status, person: t.people?.name ? first(t.people.name) : null })), total);
-    if (line === s.crewhub_note) continue;
+    const line = await crewhubLineFor(db, s.id);
+    if (!lineNeedsWrite(line, s.crewhub_note)) continue;
     await updatePage(s.notion_id, { [SHOOT_PROPS.crewhub]: richText(line) });
     await db.from('shoots').update({ crewhub_note: line }).eq('id', s.id);
     n++;

@@ -253,7 +253,7 @@ function aging(d: StatsBoard): HTMLElement {
   return h('div', {},
     h('div', { class: 'sx-ages' }, b('0–30 days', o.a30, 'a30'), b('31–60', o.a60, 'a60'), b('60+', o.a90, 'a90')),
     h('ul', { class: 'sx-rows' }, ...o.rows.map((r) => h('li', {}, h('span', { class: 'n' }, r.client),
-      h('small', {}, `${r.pay_status}${r.late ? ` · ${r.late} days late` : r.pay_due ? ` · due ${dayShort(r.pay_due)}` : ''}`), h('b', {}, usd(r.owed))))));
+      h('small', {}, [r.pay_status, r.pay_due ? `due ${dayShort(r.pay_due)}` : null, r.late ? `${r.late} ${r.late === 1 ? 'day' : 'days'} late` : null].filter(Boolean).join(' · ')), h('b', {}, usd(r.owed))))));
 }
 
 function rates(d: StatsBoard): HTMLElement {

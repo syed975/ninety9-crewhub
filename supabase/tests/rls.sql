@@ -8053,5 +8053,93 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 76 Polish (F64)
+-- Agent asks: older than 7 days expire (still in the feed), Later hides one from Needs you, feed_needs
+-- counts open + not snoozed only; snooze is owner only, expire is server only. Who owes us: short names
+-- (Lead Contact, else "– Name,", else 40 characters), never the raw title. Pipeline functions run jit off.
+-- Test rows by fixed id / Rls76 names.
+reset role;
+insert into public.sales_agents (id, name, kind, owner_chat_match, sort) values
+  ('00000000-0000-0000-0000-0000007600a0', 'Rls76 Agent', 'sales', '{}', 900) on conflict (id) do nothing;
+insert into public.agent_reports (id, agent_id, kind, title, src_key, at, state) values
+  ('00000000-0000-0000-0000-0000007600a1', '00000000-0000-0000-0000-0000007600a0', 'task', 'Rls76 fresh ask', 'rls76:1', now() - interval '1 day', 'open'),
+  ('00000000-0000-0000-0000-0000007600a2', '00000000-0000-0000-0000-0000007600a0', 'task', 'Rls76 old ask', 'rls76:2', now() - interval '8 days', 'open'),
+  ('00000000-0000-0000-0000-0000007600a3', '00000000-0000-0000-0000-0000007600a0', 'task', 'Rls76 later ask', 'rls76:3', now() - interval '2 days', 'open')
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, pay_status, deposit, pay_due, deal_stage, lead_contact) values
+  ('rls76-owe-a', 'Rls76 Birthday shoot – Dana Fixture, Dallas 12/12 extra words', 'Deposit overdue', 150, public.central_today() - 2, 'Booked', null),
+  ('rls76-owe-b', 'Rls76 Wedding – Someone, Frisco', 'Deposit due', 200, public.central_today() + 3, 'Booked', 'Rls76 Contact Person')
+on conflict (notion_id) do nothing;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.agent_reports_expire()', 'execute')
+     or has_function_privilege('anon', 'public.agent_report_snooze(uuid, int)', 'execute') then raise exception 'FAIL: 76 grants'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-agent-asks-expire' and command like '%agent_reports_expire()%') then
+    raise exception 'FAIL: no crewhub-agent-asks-expire cron job'; end if;
+  if public.owe_name('Rls76 Birthday shoot – Dana Fixture, Dallas', null) <> 'Dana Fixture'
+     or public.owe_name('Whatever – Dana, Plano', 'Rls76 Contact') <> 'Rls76 Contact'
+     or public.owe_name(repeat('x', 60), null) <> repeat('x', 40)
+     or public.owe_line('A – Bo, C', null, 1500, '2026-12-21', 'Deposit due') <> 'Bo $1,500 · due Dec 21 · Deposit due' then raise exception 'FAIL: owe_name / owe_line'; end if;
+  if not exists (select 1 from pg_proc where oid = 'public.pipeline_rows(timestamptz)'::regprocedure and 'jit=off' = any (proconfig))
+     or not exists (select 1 from pg_proc where oid = 'public.pipeline_board(jsonb)'::regprocedure and 'jit=off' = any (proconfig)) then
+    raise exception 'FAIL: pipeline jit not off'; end if;
+end $$;
+set local role service_role;
+do $$ begin
+  perform public.agent_reports_expire();
+  if (select state from public.agent_reports where id = '00000000-0000-0000-0000-0000007600a2') <> 'expired' then raise exception 'FAIL: 8-day ask not expired'; end if;
+  if (select state from public.agent_reports where id = '00000000-0000-0000-0000-0000007600a1') <> 'open' then raise exception 'FAIL: fresh ask expired'; end if;
+end $$;
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb; c jsonb; s jsonb; a jsonb;
+begin
+  perform public.agent_report_snooze('00000000-0000-0000-0000-0000007600a3', 24);
+  f := public.feed_needs();
+  if not exists (select 1 from jsonb_array_elements(f) e where e ->> 'id' = '00000000-0000-0000-0000-0000007600a1') then raise exception 'FAIL: fresh ask not on Needs you'; end if;
+  if exists (select 1 from jsonb_array_elements(f) e where e ->> 'id' in ('00000000-0000-0000-0000-0000007600a2', '00000000-0000-0000-0000-0000007600a3')) then
+    raise exception 'FAIL: expired or snoozed ask on Needs you'; end if;
+  -- Expired stays in the agent's history.
+  a := public.agent_feed('00000000-0000-0000-0000-0000007600a0', 'task', 60);
+  if not exists (select 1 from jsonb_array_elements(a -> 'reports') e where e ->> 'id' = '00000000-0000-0000-0000-0000007600a2' and e ->> 'state' = 'expired') then
+    raise exception 'FAIL: expired ask gone from the feed'; end if;
+  perform pg_temp.rls_expect($q$select public.agent_report_snooze('00000000-0000-0000-0000-0000007600a2', 24)$q$, 'NOT_FOUND');
+  -- Short names on the Remote money panel and Stats; never the raw title.
+  c := public.cockpit_panel() -> 'money' -> 'owes';
+  if not exists (select 1 from jsonb_array_elements(c) e where e ->> 'id' = 'rls76-owe-a' and e ->> 'client' = 'Dana Fixture')
+     or not exists (select 1 from jsonb_array_elements(c) e where e ->> 'id' = 'rls76-owe-b' and e ->> 'client' = 'Rls76 Contact Person') then
+    raise exception 'FAIL: cockpit owes not by short name: %', c; end if;
+  if c::text like '%Rls76 Birthday shoot%' then raise exception 'FAIL: raw title in cockpit owes'; end if;
+  s := public.stats_board('{"period":"month"}') -> 'now' -> 'outstanding' -> 'rows';
+  if s::text like '%Rls76 Birthday shoot%' then raise exception 'FAIL: raw title in stats outstanding'; end if;
+end $$;
+reset role;
+set local role service_role;
+do $$ declare r text; begin
+  r := public.remote_instant_answer('action', 'owes', null, null) ->> 'result';
+  if r not like '%Dana Fixture $150 · due % · Deposit overdue%' or r like '%Rls76 Birthday shoot%' then raise exception 'FAIL: Who Owes Us line: %', r; end if;
+  r := public.remote_instant_answer('action', 'brief', null, null) ->> 'result';
+  if r like '%Rls76 Birthday shoot%' then raise exception 'FAIL: raw title in Morning Brief'; end if;
+end $$;
+reset role;
+
+-- Crew and Huzaifa (no money): no snooze, no owes.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select public.agent_report_snooze('00000000-0000-0000-0000-0000007600a1', 24)$q$, 'OWNER_ONLY');
+  if public.feed_needs() <> '[]'::jsonb then raise exception 'FAIL: crew feed_needs'; end if;
+  if public.cockpit_panel() is not null then raise exception 'FAIL: crew cockpit'; end if;
+  if exists (select 1 from public.agent_reports) or exists (select 1 from public.leads_mirror) then raise exception 'FAIL: crew reads 76 tables'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select public.agent_report_snooze('00000000-0000-0000-0000-0000007600a1', 24)$q$, 'OWNER_ONLY');
+  if public.cockpit_panel() is not null then raise exception 'FAIL: partner cockpit'; end if;
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

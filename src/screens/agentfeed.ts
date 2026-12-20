@@ -64,7 +64,7 @@ function item(r: FeedReport, reload: () => Promise<void>): HTMLElement {
   const lead = r.lead ? (r.lead_url && /^https:\/\//.test(r.lead_url) ? h('a', { href: r.lead_url, target: '_blank', rel: 'noopener' }, r.lead) : r.lead) : null;
   return h('li', { class: 'fd-item' + (open ? ' task-open' : '') },
     h('div', { class: 'fd-top' }, h('span', { class: ('chip ' + KIND_CHIP[r.kind]).trim() }, KIND_LABEL[r.kind]), h('b', {}, r.title),
-      r.kind === 'task' && r.state !== 'open' ? h('span', { class: 'chip' }, r.state === 'done' ? 'Done' : 'Dismissed') : null,
+      r.kind === 'task' && r.state !== 'open' ? h('span', { class: 'chip' }, r.state === 'done' ? 'Done' : r.state === 'expired' ? 'Expired' : 'Dismissed') : null,
       r.proposal_status ? h('span', { class: 'chip' }, r.proposal_status === 'added' ? 'On the schedule' : r.proposal_status === 'open' ? 'Waiting for you' : r.proposal_status) : null),
     r.body ? h('p', { class: 'fd-body' }, r.body.length > 600 ? r.body.slice(0, 600) + '…' : r.body) : null,
     h('p', { class: 'fd-meta' }, r.agent, ' · ', ago(r.at), lead ? ' · ' : null, lead,

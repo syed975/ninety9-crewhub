@@ -1,6 +1,6 @@
 // deno test: Notion Leads page → leads_mirror row (0034), and which leads the mirror keeps.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { keepLead, KEEP_FILTER, leadRow, LEAD_PROPS, researchLead, researchRow } from './leads_map.ts';
+import { createdAt, keepLead, KEEP_FILTER, leadRow, LEAD_PROPS, researchLead, researchRow } from './leads_map.ts';
 import type { NotionPage } from './notion.ts';
 
 const text = (t: string) => ({ type: 'rich_text', rich_text: [{ plain_text: t }] });
@@ -21,6 +21,7 @@ const page = {
     'Pay status': sel('Deposit due'), Deposit: num(450), 'Pay due': date('2026-12-13'),
     Collected: num(null), 'Paid on': date(null),
     Notes: text('1) 2100 Legacy Dr, Plano\n2) 6-9 PM [replied]'), Industry: text('Dental'), 'Lead cost': num(12),
+    'Lead Contact': text('Fixture Person'),
     // Never read: contact details.
     Email: { type: 'email', email: 'fixture@example.test' }, Phone: { type: 'phone_number', phone_number: '555-0100' },
   },
@@ -35,6 +36,7 @@ Deno.test('leads: page → row, only the fields Command uses, plus Notes (0051)'
     next_move: 'Send the $450 deposit link', move_due: '2026-12-11', pay_status: 'Deposit due', deposit: 450,
     pay_due: '2026-12-13', collected: null, paid_on: null, notes: '1) 2100 Legacy Dr, Plano\n2) 6-9 PM [replied]', edited_at: '2026-12-10T00:00:00.000Z',
     industry: 'Dental', lead_cost: 12, note_tags: '[REPLIED]', notion_created_at: '2026-12-01T00:00:00.000Z',
+    lead_contact: 'Fixture Person',
   });
   assert(!JSON.stringify(r).includes('example.test'), 'contact details never copied');
   assert(!JSON.stringify(r).includes('555-0100'), 'phone never copied');
@@ -72,4 +74,12 @@ Deno.test('F61: research leads (New, never messaged) go to lead_research, not th
   assert(researchLead({ ...base, status: null, stage: null }));
   const row = researchRow(research);
   assert(!('notes' in row) && !JSON.stringify(row).includes('example.test'));
+});
+
+Deno.test('F64: created time from the page, else a created_time property, else null', () => {
+  assertEquals(createdAt(page), '2026-12-01T00:00:00.000Z');
+  const noTop = { id: 'y', last_edited_time: 't', properties: { Created: { type: 'created_time', created_time: '2026-11-02T10:00:00.000Z' } } } as unknown as NotionPage;
+  assertEquals(createdAt(noTop), '2026-11-02T10:00:00.000Z');
+  assertEquals(leadRow(noTop).notion_created_at, '2026-11-02T10:00:00.000Z');
+  assertEquals(createdAt({ id: 'z', last_edited_time: 't', properties: {} } as unknown as NotionPage), null);
 });

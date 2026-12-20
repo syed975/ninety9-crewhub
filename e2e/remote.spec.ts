@@ -160,11 +160,16 @@ test('Remote cockpit: the panels show, and Refresh is answered at once from Slat
   const page = await as('owner');
   await expect(title(page)).toHaveText('Home');
   await goTab(page, 'Remote', phone);
-  // Panels in page order (F52b look: Today, then Agents, then the rest). The CLOSE IT banner has no number.
-  const panels = ['01 · TODAY', 'HEALTH', '02 · AGENTS', '03 · APPROVE', '04 · MONEY', '05 · MASTER', '06 · ACTIONS', '07 · COMMAND', '08 · LOG', '09 · DECISIONS', '10 · DROP'];
-  // F65 (0077) added the unnumbered Health panel right after Today.
-  for (const name of panels) await expect(page.getByRole('heading', { name, exact: true }), `panel ${name}`).toBeVisible();
+  // F68: the panels sit in folding groups, most used first. The CLOSE IT banner stays above them.
+  const groups = ['Schedule', 'Sales', 'Money', 'Agents', 'Crew', 'Health', 'Office'];
+  await expect(page.locator('#sec-remote details.ck-grp > summary > h2')).toHaveText(groups);
+  for (const g of ['schedule', 'sales', 'money', 'agents']) await expect(page.locator(`#ck-g-${g}`), `${g} starts open`).toHaveAttribute('open', '');
+  const panels = ['NEXT SHOOT', 'DROP', 'APPROVE', 'DECISIONS', 'MONEY', 'AGENTS', 'COMMAND', 'ACTIONS', 'MASTER', 'LOG', 'HEALTH'];
   await expect(page.locator('#sec-remote .ck-panel > .ck-ph > h2')).toHaveText(panels);
+  for (const name of ['NEXT SHOOT', 'AGENTS', 'APPROVE']) await expect(page.getByRole('heading', { name, exact: true }), `panel ${name}`).toBeVisible();
+  // Crew and Office are links to the pages that overlapped with Remote.
+  await page.locator('#ck-g-office > summary').click();
+  await expect(page.locator('#ck-g-office .ck-link[data-tab="dash"]')).toBeVisible();
   await expect(page.locator('#ck-system > summary')).toHaveText('System: sync, crew and sales buttons');
 
   await page.locator('#ck-m-refresh').click();

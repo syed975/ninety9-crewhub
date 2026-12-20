@@ -63,7 +63,7 @@ test('crew never see owner tabs, other pay or client prices', async ({ as, phone
   await ready(page);
   await checkLayout(page, phone, ['Home', 'Schedule', 'Jobs', 'Me']);
   const labels = await navLabels(page);
-  for (const l of ['Command', 'Crew hub', 'Hub', 'Office', 'Booking intake', 'Pay', 'Payroll', 'Quotes', 'People', 'Settings', 'Log', 'Creative']) expect(labels).not.toContain(l);
+  for (const l of ['Command', 'Crew hub', 'Hub', 'Posts', 'Office', 'Booking intake', 'Pay', 'Payroll', 'Quotes', 'People', 'Settings', 'Log', 'Creative']) expect(labels).not.toContain(l);
 
   // "$" only where it's their own pay: Hours, and Home's "This week" card (my_week, own rows).
   await eachTab(page, phone, (label, text) => {

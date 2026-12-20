@@ -20,7 +20,7 @@ test('partner lands on Home and sees no money on any screen', async ({ as, phone
   });
 
   // A crew member's team page, opened from the Hub.
-  await goTab(page, 'Hub', phone);
+  await goTab(page, 'Posts', phone); // F68: Hub is called Posts
   await page.locator('.member', { hasText: 'E2E Crew One' }).getByRole('button', { name: 'Open page' }).click();
   await expect(title(page)).toHaveText('Team page');
   await ready(page);

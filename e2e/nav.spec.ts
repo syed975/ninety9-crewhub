@@ -48,7 +48,7 @@ test('old ?tab=shoots and ?tab=hub links land somewhere sensible', async ({ as }
   await owner.goto('/?tab=shoots');
   await expect(title(owner)).toHaveText('Schedule');
   await owner.goto('/?tab=hub');
-  await expect(title(owner)).toHaveText('Hub');
+  await expect(title(owner)).toHaveText('Posts'); // F68: Hub is called Posts
 });
 
 test('a clashing job shows "Clashes with" and no Grab on Jobs; the server refuses the grab too', async ({ as, phone }) => {

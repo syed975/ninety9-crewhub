@@ -15,8 +15,9 @@ import { forgetFrame } from '../lib/frame';
 import { MODULES, navFor, preloadAll, tabsFor, type Ctx, type Nav, type NavRole, type Tab } from '../modules';
 import { setToastHost, undoPending, whenSettled } from '../lib/undo';
 import { expireHome } from '../lib/home';
-import { personScreen } from './person';
-import { setupScreen } from './setup';
+// F69: the team page and the setup steps load on demand (most opens show neither).
+const personScreen = async (ctx: Ctx, id: string) => (await import('./person')).personScreen(ctx, id);
+const setupScreen = async (me: Person, done: () => void) => (await import('./setup')).setupScreen(me, done);
 import { installGuideSeen, installScreen } from './install';
 import { loadSnap, peek, resetSavedFlag, saveSnap, showingSavedSince } from '../lib/offline';
 import { pendingClaimCount } from '../lib/claims';
@@ -31,6 +32,7 @@ import { onSlow } from '../lib/net';
 import '../styles/net.css';
 import { applyTarget, askItem, hashPath, resolveHash, revealItem, takeHash } from '../lib/deeplink';
 import { healthRed } from '../lib/health'; // F65
+import { couldntLoad, isStaleChunk, updateReady } from '../lib/update'; // F69
 import { addHint } from '../lib/hints'; // F68
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
@@ -304,8 +306,12 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     let el: HTMLElement;
     try {
       el = viewing ? await personScreen(ctx, viewing) : await tab.def.load({ ...ctx, row: tab.row });
-    } catch {
-      el = h('p', { class: 'empty' }, 'This page didn\'t load. Pull down or tap the tab to try again.');
+    } catch (e) {
+      // F69: a screen that throws (or whose code can't be fetched) gets Retry, never a blank pane.
+      // A missing chunk after a release means this tab is on an old build: offer the reload.
+      if (isStaleChunk(e)) updateReady();
+      console.warn(`Screen ${viewing ? 'person' : current} failed:`, e); // warn: suites fail on the Couldn't load state itself
+      el = couldntLoad(() => { void draw(); });
     }
     if (n !== drawing) return; // ignore stale draws
     top.classList.remove('loading');

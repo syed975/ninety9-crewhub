@@ -38,8 +38,8 @@ echo "migrations + prod-like + heavy data x$SCALE loaded ($("${PSQL[@]}" -At -c 
 out=$("${PSQL[@]}" -f supabase/tests/local/perf_home.sql 2>&1) || { echo "$out"; exit 1; }
 lines=$(echo "$out" | sed -n 's/^.*NOTICE:  perf //p')
 [ -n "$lines" ] || { echo "$out"; echo 'FAIL: no timings'; exit 1; }
-echo "call             role     ms"
+echo "call                 role     ms"
 echo "$lines"
-slow=$(echo "$lines" | awk -v lim="$LIMIT_MS" '$3 > lim')
+slow=$(echo "$lines" | awk -v lim="$LIMIT_MS" '$3 !~ /^[0-9.]+$/ || $3 + 0 > lim + 0')  # F69: "err:..." fails too
 if [ -n "$slow" ]; then echo "FAIL: over ${LIMIT_MS} ms:"; echo "$slow"; exit 1; fi
 echo "PERF OK (all under ${LIMIT_MS} ms)"

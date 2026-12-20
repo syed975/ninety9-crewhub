@@ -346,3 +346,14 @@ Shoot with no lead); Not a shoot and Already booked have Undo. Nothing makes a s
 Who's free, Home, Sales desk Finalized). Opens the F27 picker under the row: parts, holder and
 seen, best fit first; one tap assigns or moves (`owner_assign`), a clash asks once, Unassign has
 Undo (`owner_unassign`). Huzaifa keeps Offer.
+
+## Speed and reliability (F69)
+
+- First download: the app (~61 KB gzipped JS) and, in parallel, the Supabase client chunk (`src/lib/sbclient.ts`, preloaded by `index.html`). `src/lib/supabase.ts` hands out a stand-in that queues calls until the client is there, so code uses `supabase` as before. Every screen is its own chunk.
+- `src/lib/net.ts`: identical reads in flight share one request; every good read answer is saved on the phone (IndexedDB, `offline.ts`) and used when the network fails, so every screen opens read only offline. Realtime events while the app is in the background wait for it to come back (`data.ts`).
+- Releases: `vite.config.ts` stamps a build id into the app, `dist/version.json` and the service worker's cache name. The app checks `/version.json` on start, on coming back to the front and every 30 minutes, and shows "Update ready, tap to reload" (`src/lib/update.ts`). A screen that throws shows "Couldn't load." with Retry.
+
+Checks:
+
+- `npm run e2e:smoke` (F69): builds the app against a fake Supabase answered in the browser (`e2e/fake.ts`), then opens every role's Home and every tab on phone and laptop sizes. Fails on a console error, a blank screen or "Couldn't load". Also checks the "Update ready" bar and the Retry state. No keys. Without Playwright's browser download: `E2E_CHROME=/path/to/chrome npm run e2e:smoke`.
+- `SCALE=3 LIMIT_MS=300 scripts/perf-home.sh`: times every read RPC a screen calls on 3x heavy local data (`supabase/tests/local/perf_home.sql`). F69 keeps them all under 300 ms; a call that errors fails the run too.

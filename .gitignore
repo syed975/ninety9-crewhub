@@ -1,11 +1,12 @@
 node_modules/
 dist/
+dist-smoke/
+test-results/
+playwright-report/
 .env
 .env.*
 !.env.example
 .netlify/
-test-results/
-playwright-report/
 .DS_Store
 e2e/.auth/
 e2e-results.json

@@ -8141,5 +8141,67 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 77 Health alerts (F65)
+-- health_checks: Zuhayr reads, nobody writes from the app. health_beat / health_inputs /
+-- health_alerts_tick: server only. Beats never move backwards. The rules live in
+-- supabase/functions/_shared/health_rules.ts (deno tests).
+do $$ begin
+  if has_function_privilege('authenticated', 'public.health_beat(text, timestamptz)', 'execute')
+     or has_function_privilege('anon', 'public.health_beat(text, timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.health_inputs()', 'execute')
+     or has_function_privilege('anon', 'public.health_inputs()', 'execute')
+     or has_function_privilege('authenticated', 'public.health_alerts_tick()', 'execute') then raise exception 'FAIL: health function grants'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-health-alerts' and command like '%health_alerts_tick()%') then
+    raise exception 'FAIL: no crewhub-health-alerts cron job'; end if;
+  if (select count(*) from public.health_checks where key in ('notion', 'brain', 'helper', 'slack', 'scanner', 'agents', 'calendar')) <> 7 then
+    raise exception 'FAIL: the seven health checks are not seeded'; end if;
+end $$;
+set local role service_role;
+do $$
+declare j jsonb;
+begin
+  delete from public.app_config where key in ('health_beat:rls77', 'health_beat:brain_sync');
+  perform public.health_beat('rls77', '2026-12-18 18:00+00');
+  perform public.health_beat('rls77', '2026-12-18 17:00+00'); -- older: ignored
+  if (select value::timestamptz from public.app_config where key = 'health_beat:rls77') <> '2026-12-18 18:00+00' then raise exception 'FAIL: health_beat moved backwards'; end if;
+  perform public.health_beat('rls77', now() + interval '1 day'); -- future: capped at now
+  if (select value::timestamptz from public.app_config where key = 'health_beat:rls77') > now() then raise exception 'FAIL: health_beat took a future time'; end if;
+  perform public.health_beat('Bad Name!', now());
+  if exists (select 1 from public.app_config where key = 'health_beat:Bad Name!') then raise exception 'FAIL: health_beat took a bad source'; end if;
+  perform public.health_beat('brain_sync', '2026-12-18 18:00+00');
+  j := public.health_inputs();
+  if not (j ? 'now' and j ? 'notion' and j ? 'helper' and j ? 'slack' and j ? 'agents' and j ? 'calendar' and j ? 'scanner')
+     or jsonb_typeof(j -> 'slack') <> 'array' or jsonb_typeof(j -> 'agents') <> 'array' or jsonb_typeof(j -> 'helper' -> 'late') <> 'array' then
+    raise exception 'FAIL: health_inputs shape %', j; end if;
+  if (j -> 'brain' ->> 'beat_at')::timestamptz < '2026-12-18 18:00+00' then raise exception 'FAIL: health_inputs brain beat'; end if;
+  update public.health_checks set state = 'bad', detail = 'rls77 test', fails = 2 where key = 'slack';
+end $$;
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.health_checks where key = 'slack' and detail = 'rls77 test') then raise exception 'FAIL: owner cannot read health_checks'; end if;
+  perform pg_temp.rls_expect($q$insert into public.health_checks (key, label) values ('rls77', 'x')$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$update public.health_checks set state = 'ok' where key = 'slack'$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.health_inputs()$q$, 'permission denied');
+  perform pg_temp.rls_expect($q$select public.health_beat('brain_sync', now())$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.health_checks) then raise exception 'FAIL: partner reads health_checks'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.health_checks) then raise exception 'FAIL: crew reads health_checks'; end if;
+  perform pg_temp.rls_expect($q$delete from public.health_checks$q$, 'permission denied');
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select * from public.health_checks$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

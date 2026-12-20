@@ -45,6 +45,9 @@
 //  10. F57 (0068), prod only: .tools/state/calendar-sync.json (brain-calendar.mjs) = cal_events(60), confirmed
 //      shoots + Zuhayr's meetings for the hourly Remote helper's Google Calendar step. In the hash, so a
 //      schedule change starts a run.
+//  12. F65 (0077): health_beat('brain_sync') on every run that got this far (the "nothing new" ones
+//      too) and, from prod, health_beat('calendar_export', <calendar-sync.json as_of>). Slate's health
+//      check reads these. Never fails the run.
 //  11. F59 (0070): the Remote helper's files (Inbox/Slate/remote-*.json) and .tools/state/remote-queue.json
 //      are NOT handled here any more: remoteOnce() (below, the light run in remote-sync.yml) does both,
 //      every 15 minutes and on each press. (The queue query here asked for a `label` column that doesn't
@@ -82,6 +85,22 @@ function lit(s) {
 const iso = (col) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
 async function readJson(path) { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return null; } }
+
+/** F65 (0077): tell Slate this run worked, and how old calendar-sync.json is (prod). Never throws. */
+async function healthBeat(brain, query, targets, writeBackFrom, log) {
+  for (const t of targets) {
+    try {
+      const [has] = await query(t, `select to_regproc('public.health_beat') is not null as ok`);
+      if (!has?.ok) continue;
+      let sql = `select public.health_beat('brain_sync')`;
+      if (t === writeBackFrom) {
+        const asOf = (await readJson(join(brain, '.tools', 'state', 'calendar-sync.json')))?.as_of;
+        if (asOf && !isNaN(Date.parse(asOf))) sql += `; select public.health_beat('calendar_export', '${new Date(asOf).toISOString()}'::timestamptz)`;
+      }
+      await query(t, sql + ';');
+    } catch (e) { log(`health beat skipped on ${t}: ${e.message}`); }
+  }
+}
 
 // ---------------------------------------------------------------- Sales desk commands (0039)
 
@@ -229,6 +248,7 @@ export async function syncOnce(o) {
     (await query(t, 'select input_hash from public.brain_snapshot where id = 1'))[0]?.input_hash ?? null));
   if (sha && stored.every((h) => h === inputHash)) {
     log('Nothing new (same brain commit, day, ticks and answers). No writes.');
+    await healthBeat(brain, query, targets, writeBackFrom, log);
     return { skipped: true, changed: [], snapshotTo: [], writeBack: !!writeBackFrom };
   }
 
@@ -444,6 +464,7 @@ on conflict (id) do update set data = excluded.data, brain_sha = excluded.brain_
   }
 
   log(changed.length ? 'brain files written:\n' + changed.join('\n') : 'brain: nothing new');
+  await healthBeat(brain, query, targets, writeBackFrom, log);
   return { skipped: false, changed, snapshotTo: targets, writeBack: !!writeBackFrom };
 }
 

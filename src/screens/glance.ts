@@ -32,7 +32,9 @@ function draw(b: StatsBoard): HTMLElement[] {
     // F70: the goal is the monthly one from Stats (goal_month, $12K on prod). now.goal / projected are
     // scaled to the period (a week), so they are labelled as the week's.
     const goal = b.goal_month ? ` · week on track for ${money(n.projected)} · goal ${money(b.goal_month)} a month` : '';
-    rows.push(line('Value', `${money(w.booked)} booked · ${money(w.collected)} collected`, (was ? `Last week ${money(was.booked)} booked` : '') + goal));
+    // Zuhayr 12/20: pay owed to crew left Home with the Numbers card; it shows here when there is any.
+    const owed = w.crew_owed ? ` · crew pay owed ${money(w.crew_owed)}` : '';
+    rows.push(line('Value', `${money(w.booked)} booked · ${money(w.collected)} collected${owed}`, (was ? `Last week ${money(was.booked)} booked` : '') + goal));
   }
   rows.push(line('Outreach', `${w.researched} found · ${w.contacted} contacted · ${w.replied} replied`, was ? `Last week ${was.researched} · ${was.contacted} · ${was.replied}` : null));
   return rows;

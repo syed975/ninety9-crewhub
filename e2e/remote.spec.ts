@@ -161,7 +161,8 @@ test('Remote cockpit: the panels show, and Refresh is answered at once from Slat
   await expect(title(page)).toHaveText('Home');
   await goTab(page, 'Remote', phone);
   // Panels in page order (F52b look: Today, then Agents, then the rest). The CLOSE IT banner has no number.
-  const panels = ['01 · TODAY', '02 · AGENTS', '03 · APPROVE', '04 · MONEY', '05 · MASTER', '06 · ACTIONS', '07 · COMMAND', '08 · LOG', '09 · DECISIONS', '10 · DROP'];
+  const panels = ['01 · TODAY', 'HEALTH', '02 · AGENTS', '03 · APPROVE', '04 · MONEY', '05 · MASTER', '06 · ACTIONS', '07 · COMMAND', '08 · LOG', '09 · DECISIONS', '10 · DROP'];
+  // F65 (0077) added the unnumbered Health panel right after Today.
   for (const name of panels) await expect(page.getByRole('heading', { name, exact: true }), `panel ${name}`).toBeVisible();
   await expect(page.locator('#sec-remote .ck-panel > .ck-ph > h2')).toHaveText(panels);
   await expect(page.locator('#ck-system > summary')).toHaveText('System: sync, crew and sales buttons');

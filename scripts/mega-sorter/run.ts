@@ -128,6 +128,12 @@ async function main(): Promise<void> {
     if (check) {
       const n = Number(await db.rpc('mega_pending', { with_dry: Boolean(email && password) })) || 0;
       console.log(`${ref}: ${n} waiting`);
+      // Nothing waiting is a healthy check: mark MEGA as synced so the sync dot doesn't call it
+      // "behind" after quiet days (the worker only runs, and only logs, when files are waiting).
+      if (n === 0) {
+        const now = new Date().toISOString();
+        try { await db.update('sync_state', 'source=eq.mega', { last_synced: now, last_error: null, updated_at: now }); } catch { /* never breaks a check */ }
+      }
       total += n;
       continue;
     }

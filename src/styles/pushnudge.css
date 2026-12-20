@@ -1,0 +1,8 @@
+/* F71 Turn on notifications card (pushnudge.ts) and Crew hub "Can't reach" (crewhub.ts). Slate tokens only. */
+.pn { display: grid; gap: 8px; padding: 14px; background: var(--surface); border: 1px solid var(--accent); border-radius: 12px; }
+.pn h2 { margin: 0; }
+.pn-hint { margin: 0; font-size: 14px; line-height: 1.4; color: var(--text2); }
+.pn .btn { justify-self: start; min-height: 44px; }
+.unreach { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--danger); border-radius: 12px; background: var(--surface); }
+.unreach h3 { margin: 0; color: var(--danger); }
+.unreach .meta { overflow-wrap: anywhere; }

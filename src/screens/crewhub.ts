@@ -14,6 +14,8 @@ import { gearSection } from './gear';
 import { onboardingSection } from './onboarding';
 import { when } from './tickets';
 import { editStatus } from '../lib/status';
+import { supabase } from '../lib/supabase';
+import '../styles/pushnudge.css';
 
 const RSVP: Record<string, string> = { yes: 'Yes', no: 'No', maybe: 'Maybe', here: "I'm here", wrapped: 'Wrapped' };
 
@@ -21,13 +23,24 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me, refresh } = ctx;
   if (me.role !== 'owner') return h('p', { class: 'empty' }, 'Crew hub is Zuhayr\'s page.');
   const from = new Date(Date.now() - 56 * 864e5).toISOString().slice(0, 10);
-  const [people, needs, tickets, lines, revs, queue, board, claims, onboard] = await Promise.all([
-    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12), pendingClaims(), onboardingSection(ctx),
+  const [people, needs, tickets, lines, revs, queue, board, claims, onboard, pushed] = await Promise.all([
+    listPeople(), allNeeds(), listTickets(), payLines(from), reviews(), editQueue(), posts(12), pendingClaims(), onboardingSection(ctx), pushPeople(),
   ]);
   const act = async (fn: () => Promise<string | null>, ok: string) => refresh((await fn()) ?? ok);
   const name = (id: string | null) => people.find((p) => p.id === id)?.name ?? 'Unknown';
   const openBtn = (id: string) => h('button', { type: 'button', class: 'btn small', onclick: (() => ctx.openPerson(id)) as EventListener }, 'Open page');
   const active = people.filter((p) => p.active && p.role !== 'owner');
+
+  // F71: who Slate can't reach at all (no notifications on any device and no Slack): reminders, call
+  // times and edits never get to them. On top, so it gets fixed. Unknown push (offline) shows nothing.
+  const unreachable = pushed ? active.filter((p) => !p.slack_id && !pushed.has(p.id)) : [];
+  const noPush = pushed ? active.filter((p) => p.slack_id && !pushed.has(p.id)) : [];
+  const reach = unreachable.length || noPush.length ? h('div', { class: 'section unreach', id: 'sec-reach' },
+    h('h3', {}, unreachable.length ? `Can't reach (${unreachable.length})` : 'Slack only'),
+    unreachable.length ? h('p', { class: 'meta' }, 'No notifications and no Slack. They get no reminders until one is on.') : null,
+    unreachable.length ? h('div', { class: 'list' }, ...unreachable.map((p) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('b', {}, p.name), h('div', { class: 'meta' }, 'Ask them to open Slate and tap Turn on notifications')), openBtn(p.id)))) : null,
+    noPush.length ? h('p', { class: 'meta' }, `Slack only, no notifications: ${noPush.map((p) => p.name).join(', ')}`) : null) : null;
 
   // Approvals are pending name claims only. Everyone else who hasn't signed up (no login, no
   // pending claim) or hasn't finished setup goes in folded lists so they don't bury claims.
@@ -84,6 +97,7 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
 
   return h('div', {},
     h('h2', {}, 'Crew hub'),
+    reach,
 
     h('div', { class: 'section', id: 'sec-approvals' }, h('h3', {}, `Approvals (${claims.length})`),
       claims.length ? h('div', { class: 'list' }, ...claims.map(claimRow)) : h('p', { class: 'empty' }, 'No name claims waiting.'),
@@ -133,6 +147,12 @@ export async function crewHubScreen(ctx: Ctx): Promise<HTMLElement> {
 
     await gearSection(me, refresh),
   );
+}
+
+/** People with push on at least one device (owner reads every row). null = couldn't load. */
+async function pushPeople(): Promise<Set<string> | null> {
+  const { data, error } = await supabase.from('push_subscriptions').select('person_id');
+  return error ? null : new Set(((data ?? []) as { person_id: string }[]).map((r) => r.person_id));
 }
 
 function addDays(d: string, n: number): string { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); }

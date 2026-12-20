@@ -1899,7 +1899,8 @@ do $$
 begin
   if (select count(*) from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c2' and step = 'w9' and done) <> 1 then
     raise exception 'FAIL: owner cannot see crew onboarding'; end if;
-  if exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000a1') then
+  -- 0083: the owner has only the push step.
+  if exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000a1' and step <> 'push') then
     raise exception 'FAIL: owner has an onboarding checklist'; end if;
 end $$;
 
@@ -7782,11 +7783,12 @@ do $$
 declare n int; d int;
 begin
   if exists (select 1 from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f4') then raise exception 'FAIL: inactive crew on the Onboarding list'; end if;
-  if (select count(*) filter (where o.done) from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
-        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3')) <> 27
-     or exists (select 1 from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+  -- 0083: working crew have every step but 'push' done (push needs a real subscription).
+  if (select count(*) filter (where o.done) from public.onboarding_progress() o where o.step <> 'push' and o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3')) <> 24
+     or exists (select 1 from public.onboarding_progress() o where o.step <> 'push' and o.person_id in ('00000000-0000-0000-0000-0000007200f1',
         '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3') and not o.done) then raise exception 'FAIL: working crew not at 100%%'; end if;
-  if exists (select 1 from public.onboarding_progress() o join public.people p on p.id = o.person_id where p.role <> 'crew') then
+  if exists (select 1 from public.onboarding_progress() o join public.people p on p.id = o.person_id where p.role <> 'crew' and o.step <> 'push') then
     raise exception 'FAIL: owner or partner on the Onboarding list'; end if;
   select count(*), count(*) filter (where o.done) into n, d from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f5';
   if n <> 9 or d <> 1 then raise exception 'FAIL: new crew member steps % done of %', d, n; end if;
@@ -8516,6 +8518,91 @@ do $$ begin
   perform pg_temp.rls_expect($q$select * from public.agent_runs$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select * from public.agent_wins$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.agent_board()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- ================================================================ 83 Perfect Slate (F71)
+-- Health inputs carry next_run; board value: found / replied / meetings by their meaning (fixture);
+-- onboarding 'push' step for crew, partner and owner (never ticked by "already working"); sync errors
+-- count only the unresolved ones (Home and the Settings badge). Server-only helpers stay server only.
+reset role;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.sync_open_errors()', 'execute')
+     or has_function_privilege('anon', 'public.sync_open_errors()', 'execute')
+     or has_function_privilege('authenticated', 'public.hub_counts_base()', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_value(timestamptz, timestamptz)', 'execute')
+     or has_function_privilege('anon', 'public.hub_counts()', 'execute') then
+    raise exception 'FAIL: F71 server-only function callable by the app'; end if;
+end $$;
+-- Fixture: an agent that owns leads by Owner chat, five leads with known answers.
+insert into public.sales_agents (id, name, kind, owner_chat_match, active, sort) values
+  ('00000000-0000-0000-0000-0000008300a1', 'Rls83 Closer', 'sales', '{Rls83Chat}', true, 983)
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, status, deal_stage, owner_chat, notes, notion_created_at) values
+  ('rls83-l1', 'Rls83 Quoted',   'Proposal sent',  'Quoted', 'Rls83Chat', null, now()),               -- replied, no meeting
+  ('rls83-l2', 'Rls83 Lost',     'Lost',           'Lost',   'Rls83Chat', '[LOST] No reply', now()),  -- found only (was "replied")
+  ('rls83-l3', 'Rls83 Meeting',  'Meeting booked', 'Warm',   'Rls83Chat', null, now()),               -- replied + meeting
+  ('rls83-l4', 'Rls83 Cold',     'Contacted',      null,     'Rls83Chat', null, now()),               -- found only
+  ('rls83-l5', 'Rls83 Ghosted',  'Lost',           'Lost',   'Rls83Chat', '[REPLIED] asked dates [LOST] went quiet', now()) -- replied, lost later
+on conflict (notion_id) do nothing;
+do $$
+declare v record; i jsonb;
+begin
+  select * into v from public.agent_value(now() - interval '1 day', now() - interval '1 day') where agent = 'rls83 closer' and win = 'all';
+  if v is null or v.found <> 5 or v.replied <> 3 or v.meetings <> 1 or v.won <> 0 then
+    raise exception 'FAIL: agent_value funnel (want 5 found · 3 replied · 1 meeting): %', to_jsonb(v); end if;
+  -- Health inputs: every agent row has next_run (null when not scheduled).
+  insert into public.agent_status (agent_id, state, last_run, next_run, at)
+  values ('00000000-0000-0000-0000-0000008300a1', 'idle', now() - interval '2 days', null, now())
+  on conflict (agent_id) do update set next_run = null;
+  select e into i from jsonb_array_elements(public.health_inputs() -> 'agents') e where e ->> 'name' = 'Rls83 Closer';
+  if i is null or not (i ? 'next_run') or i ->> 'next_run' is not null then raise exception 'FAIL: health_inputs next_run %', i; end if;
+end $$;
+-- Sync errors: an error fixed by a later good run doesn't count; one with no good run after does.
+do $$
+declare n0 int := public.sync_open_errors();
+begin
+  insert into public.sync_log (source, ok, message, at) values
+    ('rls83_src', false, 'Notion 502', now() - interval '3 hours'), ('rls83_src', true, 'ok', now() - interval '2 hours');
+  if public.sync_open_errors() <> n0 then raise exception 'FAIL: a fixed sync error still counts'; end if;
+  insert into public.sync_log (source, ok, message, at) values ('rls83_src2', false, 'Notion 502', now() - interval '1 hour');
+  if public.sync_open_errors() <> n0 + 1 then raise exception 'FAIL: an open sync error is not counted'; end if;
+end $$;
+-- Push step: Test Crew A has logged hours (already working), still no push until a subscription exists.
+delete from public.push_subscriptions where person_id in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c1');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.onboarding_progress() o where o.person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew sees someone else''s onboarding'; end if;
+  if not exists (select 1 from public.onboarding_progress() o where o.step = 'push' and not o.done) then
+    raise exception 'FAIL: crew push step missing or done without a subscription'; end if;
+  if exists (select 1 from public.onboarding_progress() o where o.step = 'notifications') then raise exception 'FAIL: old notifications step still listed'; end if;
+  insert into public.push_subscriptions (person_id, endpoint, p256dh, auth) values ('00000000-0000-0000-0000-0000000000c1', 'https://push.example.test/rls83', 'k', 'a');
+  if not exists (select 1 from public.onboarding_progress() o where o.step = 'push' and o.done) then raise exception 'FAIL: push step not done with a subscription'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare c jsonb; hd jsonb;
+begin
+  if (select array_agg(o.step) from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000000000a1') <> array['push']
+     or (select array_agg(o.step) from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000000000b1') <> array['push'] then
+    raise exception 'FAIL: owner / partner should have only the push step'; end if;
+  if exists (select 1 from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000000000a1' and o.done) then
+    raise exception 'FAIL: owner push done without a subscription'; end if;
+  c := public.hub_counts();
+  if c is null or (c ->> 'sync_errors')::int is distinct from (select count(*)::int from public.sync_log l where not l.ok and l.at > now() - interval '24 hours'
+        and not public.sync_is_setup(l.message) and not exists (select 1 from public.sync_log k where k.ok and k.source = l.source and k.at > l.at)) then
+    raise exception 'FAIL: hub_counts sync_errors not the unresolved count: %', c ->> 'sync_errors'; end if;
+  hd := public.home_dashboard();
+  if (hd -> 'sync' ->> 'errors_24h')::int is distinct from (c ->> 'sync_errors')::int then
+    raise exception 'FAIL: Home errors_24h % <> %', hd -> 'sync' ->> 'errors_24h', c ->> 'sync_errors'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if public.hub_counts() ? 'sync_errors' then raise exception 'FAIL: crew gets sync_errors'; end if;
+  if public.home_dashboard() ? 'sync' then raise exception 'FAIL: crew gets Home sync'; end if;
+  perform pg_temp.rls_expect($q$select public.sync_open_errors()$q$, 'permission denied');
 end $$;
 reset role;
 

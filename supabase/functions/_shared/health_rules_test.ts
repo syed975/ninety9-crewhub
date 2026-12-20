@@ -1,6 +1,6 @@
 // deno test — F65 health alerts: the checks, twice-in-a-row, one push per 6 h, fixed push, quiet hours.
 import { deepStrictEqual as assertEquals, ok } from 'node:assert/strict';
-import { advance, checkAll, waking, type Inputs, type Row } from './health_rules.ts';
+import { advance, checkAll, expected, waking, type Inputs, type Row } from './health_rules.ts';
 import { runHealth } from './health_alerts.ts';
 
 // 2026-12-18 is CST (UTC-6): 18:00Z = noon Central.
@@ -16,7 +16,7 @@ function inputs(now: string, over: Partial<Inputs> = {}): Inputs {
     helper: { status_at: at(now, -20), late: [] },
     slack: [{ at: at(now, -2), ok: true }, { at: at(now, -7), ok: true }],
     scanner: { last_report_at: at(now, -60), active: true, state: 'idle', last_run: at(now, -60), next_run: at(now, 60) },
-    agents: [{ name: 'Email Manager', active: true, state: 'idle', last_run: at(now, -120) }],
+    agents: [{ name: 'Email Manager', active: true, state: 'idle', last_run: at(now, -120), next_run: at(now, 60) }],
     ...over,
   };
 }
@@ -34,8 +34,8 @@ Deno.test('each check goes red on its rule', () => {
     helper: { status_at: at(NOON, -130), late: [] },
     slack: [{ at: at(NOON, -2), ok: false }, { at: at(NOON, -7), ok: false }],
     scanner: { last_report_at: at(NOON, -500), active: true, state: 'idle', last_run: null, next_run: at(NOON, -130) },
-    agents: [{ name: 'Email Manager', active: true, state: 'failed', last_run: at(NOON, -60) },
-             { name: 'LinkedIn', active: true, state: 'idle', last_run: at(NOON, -37 * 60) },
+    agents: [{ name: 'Email Manager', active: true, state: 'failed', last_run: at(NOON, -60), next_run: at(NOON, 60) },
+             { name: 'LinkedIn', active: true, state: 'idle', last_run: at(NOON, -37 * 60), next_run: at(NOON, -60) },
              { name: 'Researcher', active: true, state: 'paused', last_run: at(NOON, -90 * 60) }],
   }));
   for (const [k, v] of Object.entries(o)) assertEquals([k, v.state], [k, 'bad']);
@@ -46,6 +46,32 @@ Deno.test('agents: a stuck run is red (F70)', () => {
   const o = checkAll(inputs(NOON, { agents: [{ name: 'Email Manager', active: true, state: 'running', last_run: at(NOON, -50), stuck: true }] }));
   assertEquals(o.agents.state, 'bad');
   ok(o.agents.detail!.includes('Email Manager stuck'));
+});
+
+Deno.test('agents: only scheduled agents count; retired ones are grey (F71)', () => {
+  // As on prod 12/20: Audit Builder quiet 2 days (its schedule stopped), Systems Manager never ran,
+  // Slack Manager quiet 6 days with no next run. The scheduled Email Manager is fine.
+  const live = [
+    { name: 'Email Manager', active: true, state: 'idle', last_run: at(NOON, -120), next_run: at(NOON, 60) },
+    { name: 'Audit Builder', active: true, state: 'idle', last_run: at(NOON, -48 * 60), next_run: at(NOON, -47 * 60) },
+    { name: 'Systems Manager', active: true, state: null, last_run: null, next_run: null },
+    { name: 'Slack Manager', active: true, state: 'idle', last_run: at(NOON, -6 * 1440), next_run: null },
+  ];
+  const o = checkAll(inputs(NOON, { agents: live }));
+  assertEquals(o.agents.state, 'ok');
+  assertEquals(o.agents.detail, '1 scheduled, all OK · 3 not scheduled');
+  // None scheduled: grey, never red.
+  const none = checkAll(inputs(NOON, { agents: live.slice(1) }));
+  assertEquals([none.agents.state, none.agents.detail], ['unknown', 'No agent scheduled · 3 not scheduled']);
+  // A scheduled agent that missed its run is still red; so is a stuck run of an unscheduled one.
+  const late = checkAll(inputs(NOON, { agents: [{ ...live[0], last_run: at(NOON, -40 * 60) }, ...live.slice(1)] }));
+  assertEquals(late.agents.state, 'bad');
+  ok(late.agents.detail!.startsWith('Email Manager quiet') && !late.agents.detail!.includes('Audit'));
+  const stuck = checkAll(inputs(NOON, { agents: [{ ...live[2], state: 'running', last_run: at(NOON, -50), stuck: true }] }));
+  assertEquals(stuck.agents.state, 'bad');
+  // A schedule within the last 36 h still counts (a run that is due or just missed).
+  assertEquals(expected({ ...live[0], next_run: at(NOON, -35 * 60) }, Date.parse(NOON)), true);
+  assertEquals(expected({ ...live[0], state: 'paused' }, Date.parse(NOON)), false);
 });
 
 Deno.test('notion last_error is red at once; a late helper press is red', () => {

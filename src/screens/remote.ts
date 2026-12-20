@@ -64,13 +64,15 @@ const AP: { label: string; keys: string[] }[] = [
   { label: 'Leads', keys: ['intake_match', 'stalled_writes', 'followup_list', 'stage_from_tags', 'auto_book', 'lead_cleanup'] },
   { label: 'Crew', keys: ['ticket_escalation', 'recurring_shoots'] },
   // F57 (0068): reminders to Zuhayr's phone, autopilot_switches rows.
-  { label: 'Reminders', keys: ['night_before', 'unassigned_alarm', 'grey_nudge', 'call_time'] },
+  // F67 (0079): crew pushes + the Sunday scorecard (Autopilot → Crew reminders shows what's coming).
+  { label: 'Reminders', keys: ['night_before', 'unassigned_alarm', 'grey_nudge', 'call_time', 'crew_call', 'raw_nudge', 'edit_nudge', 'sunday_scorecard'] },
   { label: 'Reports', keys: ['owner_brief', 'ops_digest', 'team_last_log'] },
 ];
 const SWITCH_NAMES: Record<string, string> = {
   stage_from_tags: 'Stage from tags', auto_book: 'Auto-book confirmed texts',
   lead_cleanup: 'Lead cleanup (nightly)',
   night_before: 'Night-before list', unassigned_alarm: 'No crew alarm', grey_nudge: 'Grey ticket nudge', call_time: 'Call time reminder',
+  crew_call: 'Crew call time', raw_nudge: 'Raw upload nudge', edit_nudge: 'Edit due nudge', sunday_scorecard: 'Sunday scorecard',
 };
 // What each reminder does, shown until it has run once.
 const SWITCH_WHAT: Record<string, string> = {
@@ -79,6 +81,10 @@ const SWITCH_WHAT: Record<string, string> = {
   unassigned_alarm: 'Shoot within 48 h with an open spot. Once a day, again at 24 h',
   grey_nudge: 'Bookings waiting over 12 h. 10 AM and 6 PM',
   call_time: '2 h before call time: client, address, crew',
+  crew_call: '2 h before call time, to the crew on the shoot',
+  raw_nudge: "11 PM if raws aren't uploaded, again 10 AM",
+  edit_nudge: '10 AM the day before and on the due date',
+  sunday_scorecard: 'Sunday 6 PM: your week in numbers',
 };
 // Sync everything: the four jobs remote_run_all() starts, with the words for the combined line.
 const ALL: [RemoteAction, string][] = [['sync', 'Notion'], ['leads', 'Leads'], ['brain', 'Brain'], ['autopilot', 'Autopilot']];

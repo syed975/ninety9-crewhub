@@ -31,6 +31,7 @@ import type { Ctx } from '../modules/types';
 import { dropSheet } from './drop';
 import { healthCard } from './healthcard'; // F65
 import { ckGroup, crewLinks, officeLinks } from './remotegroups'; // F68
+import { weekGlance } from './glance'; // F68
 
 type Led = 'idle' | 'ready' | 'run' | 'done' | 'fail';
 const MUTE_KEY = 'crewhub-cockpit-mute';
@@ -112,6 +113,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
   let routeTimer: number | undefined;
   const hotKnown = seenHot();
   const health = healthCard(); // F65: loads itself once per visit; draw() moves the same element
+  const week = weekGlance(ctx); // F68: This week at a glance, loads itself once per visit like Health
 
   const log = () => st?.log ?? [];
   /** The latest press for a pad (kind + target). */
@@ -667,7 +669,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     if (!loaded) body = [h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel tall' })];
     else if (!st) body = [h('div', { class: 'ck-panel' }, h('p', { class: 'empty' }, "Remote didn't load."),
       h('button', { type: 'button', class: 'btn', onclick: (() => { loaded = false; draw(); void load(); }) as EventListener }, 'Try again'))];
-    else body = [hot(), ...groups()];
+    else body = [hot(), week, ...groups()];
     host.replaceChildren(h('div', { class: 'ck', id: 'sec-remote', 'aria-busy': loaded ? 'false' : 'true' }, head(), h('div', { class: 'ck-body' }, ...body), resultCard()));
     if (typing) { const b = host.querySelector<HTMLInputElement>('#ck-cmd'); b?.focus(); if (b && pos != null) b.setSelectionRange(pos, pos); }
   }

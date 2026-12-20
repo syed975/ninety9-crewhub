@@ -38,6 +38,7 @@ import { remoteSummary } from './remotesummary';
 import { undoable, whenSettled } from '../lib/undo';
 import { requestStatus } from '../lib/status';
 import { myShootsCard } from './mycrew'; // F68
+import { weekGlance } from './glance'; // F68
 
 // ---------------------------------------------------------------- cards
 
@@ -85,10 +86,10 @@ const CARDS: Record<string, CardDef> = {
 
 // Default order per role. Editors: their edits first.
 // Crew: what they need on shift first. Getting started drops to the bottom once it's done.
-// F68: no Inbox card (the bell and Me open Inbox) and no "Everything open" for Zuhayr (Needs you
-// at the top is the same list). Crew: My shoots right under the day.
+// F68: no Inbox card (the bell and Me open Inbox); for Zuhayr no "Everything open" (Needs you at the
+// top is the same list) and no Numbers (This week above Remote; pay owed is on Team > Money). Crew: My shoots right under the day.
 const DEFAULTS: Record<'owner' | 'partner' | 'crew' | 'editor', string[]> = {
-  owner: ['nums', 'otoday', 'onext', 'decisions', 'intake', 'crewnow', 'sync'],
+  owner: ['otoday', 'onext', 'decisions', 'intake', 'crewnow', 'sync'], // F68: Numbers -> This week (glance.ts)
   partner: ['creative', 'next', 'sched', 'load', 'intake', 'day', 'offers', 'week', 'posts'],
   crew: ['next', 'day', 'offers', 'mine', 'jobs', 'edits', 'week', 'posts', 'requests', 'onboarding'],
   editor: ['edits', 'review', 'deliv', 'next', 'day', 'offers', 'mine', 'jobs', 'week', 'posts', 'requests', 'onboarding'],
@@ -126,6 +127,8 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   // Zuhayr's Remote, above Command: a small summary from Home's own data (remotesummary.ts).
   // The full remote control loads on Office → Remote and Command only.
   const rc = owner ? h('div', { class: 'rc-host' }) : null;
+  // F68: This week at a glance (done, in progress, value, outreach), above Remote. Loads once Home is back.
+  const wk = owner ? h('div', { class: 'gw-host' }) : null;
   if (owner) root.classList.add('cc-home'); // wider page on laptops (command.css)
 
   let data = await savedHome(me.id);
@@ -144,7 +147,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     const els = shown.map((k) => card(k, data!, ctx, act));
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
     if (rc) rc.replaceChildren(remoteSummary(data, ctx, ownerNeedsTotal(data, ctx)));
-    cards.replaceChildren(...(cmd && rc ? [rc, cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
+    cards.replaceChildren(...(cmd && rc && wk ? [wk, rc, cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
         quiet.length ? h('p', { class: 'meta muted' }, `${quiet.join(', ')}: nothing right now.`) : null,
         h('div', { class: 'row-line' },
@@ -171,6 +174,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
 
   draw();
   const loaded = homeIsFresh(me.id) ? Promise.resolve() : reload();
+  if (wk) void loaded.then(() => { if (!wk.firstChild) wk.replaceChildren(weekGlance(ctx)); });
   if (cmd) void loaded.then(() => whenNear(cmd, () => {
     cmd.classList.remove('cc-wait');
     void import('./command/index').then((m) => m.mountCommand(ctx, cmd));

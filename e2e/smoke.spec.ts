@@ -60,7 +60,8 @@ test('a release installs itself once, then falls back to "Update ready, tap to r
   const errors = await open(page);
   await settled(page, 'crew Home');
   // A newer release reloads the app by itself once (src/lib/update.ts, 12/20)...
-  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('slate-auto-reload'))).toBe('newer');
+  // The reload can land mid-read ("execution context destroyed"): treat that as not yet and read again.
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('slate-auto-reload')).catch(() => null), { timeout: 15_000 }).toBe('newer');
   // ...and if the server still says newer after that (never loops), the bar is the fallback.
   const bar = page.getByRole('button', { name: 'Update ready, tap to reload' });
   await expect(bar).toBeVisible();

@@ -37,6 +37,7 @@ import { acceptOffer, declineOffer, folded, frame, frameSkeleton, later, ownerNe
 import { remoteSummary } from './remotesummary';
 import { undoable, whenSettled } from '../lib/undo';
 import { requestStatus } from '../lib/status';
+import { myShootsCard } from './mycrew'; // F68
 
 // ---------------------------------------------------------------- cards
 
@@ -55,7 +56,9 @@ const CARDS: Record<string, CardDef> = {
   next: { title: 'Next up', size: 'l', to: ['shoots'], body: nextCard },
   offers: { title: 'Offered to you', size: 'm', body: offersCard },
   day: { title: 'Today', size: 's', to: ['schedule'], body: dayCard },
-  jobs: { title: 'Jobs for you', size: 'm', to: ['schedule'], body: jobsCard },
+  jobs: { title: 'Jobs for you', size: 'm', to: ['jobs'], body: jobsCard }, // F68: was Schedule
+  // F68: the shoots I hold after the next one (the frame shows that), loaded after Home (mycrew.ts).
+  mine: { title: 'My shoots', size: 's', to: ['jobs', 'shoot'], body: (d, c) => myShootsCard(d, c) },
   edits: { title: 'My edits', size: 's', to: ['edits'], body: editsCard },
   week: { title: 'This week', size: 'm', to: ['hours', 'week'], body: weekCard },
   requests: { title: 'Requests', size: 's', to: ['me', 'requests'], body: requestsCard },
@@ -82,11 +85,13 @@ const CARDS: Record<string, CardDef> = {
 
 // Default order per role. Editors: their edits first.
 // Crew: what they need on shift first. Getting started drops to the bottom once it's done.
+// F68: no Inbox card (the bell and Me open Inbox) and no "Everything open" for Zuhayr (Needs you
+// at the top is the same list). Crew: My shoots right under the day.
 const DEFAULTS: Record<'owner' | 'partner' | 'crew' | 'editor', string[]> = {
-  owner: ['needs', 'nums', 'otoday', 'onext', 'decisions', 'intake', 'crewnow', 'sync', 'inbox'],
-  partner: ['creative', 'next', 'sched', 'load', 'intake', 'day', 'offers', 'week', 'posts', 'inbox'],
-  crew: ['next', 'day', 'offers', 'jobs', 'edits', 'week', 'posts', 'requests', 'onboarding', 'inbox'],
-  editor: ['edits', 'review', 'deliv', 'next', 'day', 'offers', 'jobs', 'week', 'posts', 'requests', 'onboarding', 'inbox'],
+  owner: ['nums', 'otoday', 'onext', 'decisions', 'intake', 'crewnow', 'sync'],
+  partner: ['creative', 'next', 'sched', 'load', 'intake', 'day', 'offers', 'week', 'posts'],
+  crew: ['next', 'day', 'offers', 'mine', 'jobs', 'edits', 'week', 'posts', 'requests', 'onboarding'],
+  editor: ['edits', 'review', 'deliv', 'next', 'day', 'offers', 'mine', 'jobs', 'week', 'posts', 'requests', 'onboarding'],
 };
 // Old Hub links (?tab=hub&section=board, from notifications) land on these cards.
 const SECTION: Record<string, string> = { posts: 'board' };
@@ -224,7 +229,7 @@ function card(key: string, d: HomeData, ctx: Ctx, act: Act): HTMLElement | null 
   try { body = def.body(d, ctx, act); } catch { body = h('p', { class: 'empty' }, 'This card didn\'t load. Pull down to try again.'); }
   if (!body) return null; // nothing to show: left out (listed in the quiet line at the bottom)
   const to = typeof def.to === 'function' ? def.to(d) : def.to;
-  const open = to ? h('button', { type: 'button', class: 'hcard-open', 'aria-label': `Open ${def.title}`, onclick: (() => ctx.go(to[0], to[1])) as EventListener }, 'Open', icon('chevron', 'chev')) : null;
+  const open = to ? h('button', { type: 'button', class: 'hcard-open', 'aria-label': `Open ${def.title}`, onclick: (() => ctx.go(to[0], to[1])) as EventListener }, 'See all', icon('chevron', 'chev')) : null;
   const size = body.classList.contains('hquiet') ? 's' : def.size; // a one-line card doesn't keep its full height
   return h('section', { class: `hcard sz-${size}`, id: 'sec-' + (SECTION[key] ?? key), 'data-card': key },
     h('div', { class: 'hcard-head' }, h('h2', {}, def.title), open), body);

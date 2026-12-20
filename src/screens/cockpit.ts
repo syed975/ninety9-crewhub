@@ -30,6 +30,7 @@ import {
 import type { Ctx } from '../modules/types';
 import { dropSheet } from './drop';
 import { healthCard } from './healthcard'; // F65
+import { ckGroup, crewLinks, officeLinks } from './remotegroups'; // F68
 
 type Led = 'idle' | 'ready' | 'run' | 'done' | 'fail';
 const MUTE_KEY = 'crewhub-cockpit-mute';
@@ -221,7 +222,8 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
 
   function panel(n: string, title: string, id: string, extra: HTMLElement | null, ...body: (HTMLElement | null)[]): HTMLElement {
     return h('section', { class: 'ck-panel', id, 'aria-labelledby': id + '-h' },
-      h('div', { class: 'ck-ph' }, h('h2', { id: id + '-h' }, `${n} · ${title}`), extra),
+      // F68: no "01 ·" numbers; the panels sit in named groups now.
+      h('div', { class: 'ck-ph' }, h('h2', { id: id + '-h', 'data-n': n }, title), extra),
       ...body);
   }
 
@@ -229,9 +231,9 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
 
   function today(): HTMLElement {
     const s = st!.next;
-    if (!s) return panel('01', 'TODAY', 'ck-today', null, h('p', { class: 'empty' }, 'No shoots on the schedule in the next 30 days.'));
+    if (!s) return panel('01', 'NEXT SHOOT', 'ck-today', null, h('p', { class: 'empty' }, 'No shoots on the schedule in the next 30 days.'));
     const when = s.day === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) ? 'Today' : day(s.day);
-    return panel('01', 'TODAY', 'ck-today', h('span', { class: 'ck-tag' }, when),
+    return panel('01', 'NEXT SHOOT', 'ck-today', h('span', { class: 'ck-tag' }, when),
       h('div', { class: 'ck-next' },
         h('div', { class: 'ck-time' }, s.time ?? 'Time TBD'),
         h('div', { class: 'ck-nt' },
@@ -584,7 +586,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     const p = latest('drop', 'runner');
     const k = 'ck-drop';
     return panel('10', 'DROP', 'ck-drop-p', h('span', { class: 'ck-tag' }, 'to Schedule'),
-      h('p', { class: 'ck-sub' }, 'Paste a chat or attach screenshots, PDF, CSV or a calendar file. Bookings, retainers and meetings in it show up grey on the Schedule.'),
+      h('p', { class: 'ck-sub' }, 'Paste a chat or attach screenshots, PDF, CSV or a calendar file. Bookings, retainers and meetings in it show up on the Schedule as Not confirmed.'),
       h('div', { class: 'ck-grid1' }, pad({ id: k, name: 'DROP', led: ledFor(p, 'Text or files'), onTap: () => {
         click();
         dropSheet((row) => { watched.add(row.id); apply({ steps: [], label: 'Drop', ...row } as Partial<Press> & { id: string }); soon(1200); });
@@ -639,6 +641,24 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
       loaded && st ? h('p', { class: 'ck-sub ck-macline ' + mac.state }, mac.text) : null);
   }
 
+  // F68: the panels in folding groups, most used first (remotegroups.ts). Hot leads stay on top.
+  function groups(): HTMLElement[] {
+    const nApprove = st!.approve.length + st!.decisions.length;
+    const ag = st!.agents;
+    const on = ag.filter((a) => a.state !== 'paused').length;
+    const red = !!health.querySelector('.ck-tag.danger');
+    const owes = st!.money.owes.length;
+    return [
+      ckGroup('schedule', 'Schedule', null, '', [today(), drop()]),
+      ckGroup('sales', 'Sales', nApprove ? `${nApprove} waiting` : null, nApprove ? 'warn' : '', [approve(), decisions()]),
+      ckGroup('money', 'Money', owes ? `${owes} owe us` : null, '', [gauge()]),
+      ckGroup('agents', 'Agents', `${on}/${ag.length} on`, on === ag.length ? '' : 'warn', [agents(), command(), actions(), master(), activity()]),
+      ckGroup('crew', 'Crew', null, '', [crewLinks(ctx)]),
+      ckGroup('health', 'Health', red ? 'Broken' : null, red ? 'danger' : '', [health], red),
+      ckGroup('office', 'Office', null, '', [officeLinks(ctx)]),
+    ];
+  }
+
   function draw(): void {
     // Keep focus in the command box across redraws.
     const typing = document.activeElement?.id === 'ck-cmd';
@@ -647,7 +667,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     if (!loaded) body = [h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel' }), h('div', { class: 'ck-panel skel tall' })];
     else if (!st) body = [h('div', { class: 'ck-panel' }, h('p', { class: 'empty' }, "Remote didn't load."),
       h('button', { type: 'button', class: 'btn', onclick: (() => { loaded = false; draw(); void load(); }) as EventListener }, 'Try again'))];
-    else body = [hot(), today(), health, agents(), approve(), gauge(), master(), actions(), command(), activity(), decisions(), drop()];
+    else body = [hot(), ...groups()];
     host.replaceChildren(h('div', { class: 'ck', id: 'sec-remote', 'aria-busy': loaded ? 'false' : 'true' }, head(), h('div', { class: 'ck-body' }, ...body), resultCard()));
     if (typing) { const b = host.querySelector<HTMLInputElement>('#ck-cmd'); b?.focus(); if (b && pos != null) b.setSelectionRange(pos, pos); }
   }

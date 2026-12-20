@@ -31,6 +31,7 @@ import { onSlow } from '../lib/net';
 import '../styles/net.css';
 import { applyTarget, askItem, hashPath, resolveHash, revealItem, takeHash } from '../lib/deeplink';
 import { healthRed } from '../lib/health'; // F65
+import { addHint } from '../lib/hints'; // F68
 
 // Only one live subscription at a time, even if sign-in events redraw the app.
 let unsubscribe: (() => void) | null = null;
@@ -315,6 +316,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (y) window.scrollTo(0, Math.min(y, document.documentElement.scrollHeight));
     shownKey = key;
     if (!viewing && !shoot) void saveSnap(`${me.id}:${current}`, snapHtml(el));
+    if (!viewing && !shoot) addHint(el, current, navRole, me.id); // F68: after the snapshot, so saved copies don't carry it
     // No signal: the screen is showing the last saved copy. Say so, with the time.
     offline.hidden = showingSavedSince === null;
     if (showingSavedSince !== null) {

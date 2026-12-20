@@ -362,5 +362,9 @@ async function allTickets(ctx: Ctx, _counts: HubCounts | null): Promise<HTMLElem
   const draw = () => lists.replaceChildren(block('To shoot', shootJobs.filter((t) => t.part === 'shoot')), block('To edit', [...editJobs, ...shootJobs.filter((t) => t.part !== 'shoot')]));
   draw();
   const menu = sortMenu('alltickets', by, (b) => { by = b; draw(); });
-  return h('div', {}, taskBlock, live.length ? h('div', {}, menu, lists) : emptyState('No open or taken tickets right now.', ['Open schedule', () => ctx.go('schedule')]));
+  // F68: one place to change tickets. This list is for folders and offers; edit, remove and the
+  // To-ticket inbox are on the Tickets page.
+  const toTickets = h('button', { type: 'button', class: 'row tap hub-row', onclick: (() => ctx.go('tickets')) as EventListener },
+    h('span', { class: 'grow' }, h('b', {}, 'Tickets'), h('span', { class: 'meta block' }, owner ? 'Make, edit, remove, and new bookings to ticket' : 'Every ticket, read only')));
+  return h('div', {}, h('div', { class: 'list mt8' }, toTickets), taskBlock, live.length ? h('div', {}, menu, lists) : emptyState('No open or taken tickets right now.', ['Open schedule', () => ctx.go('schedule')]));
 }

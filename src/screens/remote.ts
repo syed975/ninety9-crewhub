@@ -71,14 +71,14 @@ const AP: { label: string; keys: string[] }[] = [
 const SWITCH_NAMES: Record<string, string> = {
   stage_from_tags: 'Stage from tags', auto_book: 'Auto-book confirmed texts',
   lead_cleanup: 'Lead cleanup (nightly)',
-  night_before: 'Night-before list', unassigned_alarm: 'No crew alarm', grey_nudge: 'Grey ticket nudge', call_time: 'Call time reminder',
+  night_before: 'Night-before list', unassigned_alarm: 'No crew alarm', grey_nudge: 'Not confirmed nudge', call_time: 'Call time reminder',
   crew_call: 'Crew call time', raw_nudge: 'Raw upload nudge', edit_nudge: 'Edit due nudge', sunday_scorecard: 'Sunday scorecard',
 };
 // What each reminder does, shown until it has run once.
 const SWITCH_WHAT: Record<string, string> = {
   lead_cleanup: '3:20 AM: no reply in 30+ days → Lost, duplicates folded',
   night_before: "8 PM: tomorrow's shoots and meetings, and what's missing",
-  unassigned_alarm: 'Shoot within 48 h with an open spot. Once a day, again at 24 h',
+  unassigned_alarm: 'Shoot within 48 h with an open ticket. Once a day, again at 24 h',
   grey_nudge: 'Bookings waiting over 12 h. 10 AM and 6 PM',
   call_time: '2 h before call time: client, address, crew',
   crew_call: '2 h before call time, to the crew on the shoot',
@@ -224,7 +224,7 @@ export function mountRemote(ctx: Ctx, host: HTMLElement, full = false): void {
     const name = SWITCH_NAMES[key] ?? JOBS[key as JobKey]?.name ?? key;
     if (key === 'auto_book') {
       on = st.auto_book; flip = () => setAutoBook(!on);
-      res = on ? 'Confirmed texts go straight on the schedule, with Undo for 24 h' : 'Off: every booking arrives grey for you to confirm';
+      res = on ? 'Confirmed texts go straight on the schedule, with Undo for 24 h' : 'Off: every booking arrives as Not confirmed for you to confirm';
     } else if (key === 'stage_from_tags' || key in SWITCH_WHAT) {
       const s = st.switches?.find((x) => x.key === key);
       if (!s) return null; // server before 0062 / 0068

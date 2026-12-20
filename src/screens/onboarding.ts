@@ -92,7 +92,7 @@ export async function onboardingSection(ctx: Ctx): Promise<HTMLElement> {
   const sec = h('div', { class: 'section', id: 'sec-onboarding' }, h('h3', {}, 'Onboarding'));
   if (!all) return (sec.append(h('p', { class: 'empty' }, 'Onboarding didn\'t load. Pull down to try again.')), sec);
   const people = [...new Map(all.map((r) => [r.person_id, r])).values()];
-  if (!people.length) return (sec.append(h('p', { class: 'empty' }, 'No crew yet.')), sec);
+  if (!people.length) return (sec.append(h('p', { class: 'empty' }, 'No crew yet. Add people on the People page.')), sec);
 
   // Least done first, so the people who need a nudge are on top.
   const rowsOf = (id: string) => all.filter((r) => r.person_id === id);

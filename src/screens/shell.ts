@@ -366,8 +366,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   redrawCurrent = () => { void draw(); };
   unsubscribeSlow?.();
   unsubscribeSlow = onSlow((slow) => { if (!stale()) slowBar.hidden = !slow || !navigator.onLine; });
-  await draw(undefined, link?.section ?? hashSection);
-  // A #/ link tapped while the app is open (a post, a pasted link): go there.
+  // A #/ link tapped while the app is open (a post, a pasted link): go there. F68: set before the
+  // first screen finishes drawing, so a link opened while Home is still loading isn't dropped.
   window.onhashchange = () => {
     if (stale()) return;
     const p = hashPath(window.location.hash);
@@ -375,6 +375,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     takeHash();
     if (t && has(t.tab)) ctx.go(applyTarget(t), t.section);
   };
+  await draw(undefined, link?.section ?? hashSection);
   // Every other screen's code loads in the background once this one is up (and is kept by the
   // service worker), so tab switches are instant and still work offline.
   const idle = (fn: () => void) => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));

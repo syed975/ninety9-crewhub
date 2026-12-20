@@ -1,6 +1,6 @@
 // Remote (cockpit since 0065), Assign ▾ and grey tickets on Schedule (0052, F33, F52). Owner only.
-//   * Office → Remote is the cockpit: panels 01 TODAY, 02 AGENTS … 09 DECISIONS. A press goes to the Remote
-//     runner, which staging doesn't have: it fails with "Remote runner not connected yet".
+//   * Office → Remote is the cockpit: panels 01 TODAY, 02 AGENTS … 10 DROP. Refresh is an instant press
+//     (0070): the database answers it, so it works on staging too, and the button shows the answer.
 //   * The old sync / crew / sales buttons sit folded under System; Health check runs there (the
 //     `remote` Edge Function) and its result shows. Crew and partner can't call remote_run.
 //   * All tickets → Assign ▾ puts someone on a part; Unassign has Undo (nothing sent), then sticks.
@@ -133,7 +133,7 @@ test('Schedule: grey ticket for an open proposal (owner only); Not a shoot hides
     await owner.getByRole('tablist', { name: 'View' }).getByRole('tab', { name: 'List', exact: true }).click();
     await ready(owner);
     const card = owner.locator('#gt-' + id);
-    await expect(card).toContainText('From texts · not confirmed');
+    await expect(card).toContainText('From Leads · not confirmed');
     await expect(card).toContainText(client);
     await expect(card).toContainText('2 PM');
     await expect(card.getByRole('button', { name: 'Confirm' })).toBeVisible();
@@ -149,7 +149,7 @@ test('Schedule: grey ticket for an open proposal (owner only); Not a shoot hides
   }
 });
 
-test('Remote cockpit: the panels show, and a press fails with "Remote runner not connected yet" on staging', async ({ as, phone }) => {
+test('Remote cockpit: the panels show, and Refresh is answered at once from Slate', async ({ as, phone }) => {
   const owner = account('owner').personId!;
   // Refresh is allowed once a minute: clear this test's own recent presses first.
   await sql(`delete from public.remote_commands where kind = 'refresh' and created_by = ${lit(owner)} and created_at > now() - interval '2 minutes'`);
@@ -161,18 +161,18 @@ test('Remote cockpit: the panels show, and a press fails with "Remote runner not
   await expect(title(page)).toHaveText('Home');
   await goTab(page, 'Remote', phone);
   // Panels in page order (F52b look: Today, then Agents, then the rest). The CLOSE IT banner has no number.
-  const panels = ['01 · TODAY', '02 · AGENTS', '03 · APPROVE', '04 · MONEY', '05 · MASTER', '06 · ACTIONS', '07 · COMMAND', '08 · LOG', '09 · DECISIONS'];
+  const panels = ['01 · TODAY', '02 · AGENTS', '03 · APPROVE', '04 · MONEY', '05 · MASTER', '06 · ACTIONS', '07 · COMMAND', '08 · LOG', '09 · DECISIONS', '10 · DROP'];
   for (const name of panels) await expect(page.getByRole('heading', { name, exact: true }), `panel ${name}`).toBeVisible();
   await expect(page.locator('#sec-remote .ck-panel > .ck-ph > h2')).toHaveText(panels);
   await expect(page.locator('#ck-system > summary')).toHaveText('System: sync, crew and sales buttons');
 
   await page.locator('#ck-m-refresh').click();
-  await expect.poll(async () => (await press())?.status ?? 'none', { timeout: 60_000, intervals: [2_000] }).toBe('failed');
-  expect((await press())?.error).toBe('Remote runner not connected yet');
+  await expect.poll(async () => (await press())?.status ?? 'none', { timeout: 60_000, intervals: [2_000] }).toBe('done'); // 0070: answered in the database, no helper needed
+  expect((await press())?.error).toBeNull();
   await expect(async () => {
     await page.reload();
     await ready(page);
-    await expect(page.locator('#ck-m-refresh')).toContainText('FAILED · Remote runner not connected yet', { timeout: 3_000 });
+    await expect(page.locator('#ck-m-refresh')).toContainText('Agents: ', { timeout: 3_000 });
   }).toPass({ timeout: 30_000 });
 
   // Crew and partner: no cockpit.

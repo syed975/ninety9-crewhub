@@ -15,7 +15,7 @@ export interface FeedAgent {
 }
 export interface FeedReport {
   id: string; agent_id: string; agent: string; kind: FeedKind; title: string; body: string | null; link: string | null; ref: string | null;
-  data: Record<string, unknown>; at: string; state: 'info' | 'open' | 'done' | 'dismissed'; lead: string | null; lead_url: string | null;
+  data: Record<string, unknown>; at: string; state: 'info' | 'open' | 'done' | 'dismissed' | 'expired'; lead: string | null; lead_url: string | null;
   proposal_status: string | null;
 }
 export interface Feed { agents: FeedAgent[]; reports: FeedReport[] }
@@ -50,6 +50,11 @@ function why(msg: string): string {
 
 export const reportSet = async (id: string, state: 'done' | 'dismissed' | 'open') => {
   const { error } = await supabase.rpc('agent_report_set', { id, state });
+  return error ? why(error.message) : null;
+};
+/** "Later" on an agent ask (F64, 0076): off Needs you for a day, still open in the agent's feed. */
+export const reportSnooze = async (id: string, hours = 24) => {
+  const { error } = await supabase.rpc('agent_report_snooze', { id, hours });
   return error ? why(error.message) : null;
 };
 export const newAgentOk = async (agent: string, keep: boolean) => {

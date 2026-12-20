@@ -1,9 +1,9 @@
 // Zuhayr's Needs you rows from 0054 (feed_needs()): tasks agents sent to Slate (Done / Dismiss),
 // "New agent: X" (Keep / Turn off), shoots auto-booked from a confirmed booking (Undo for 24
-// hours, OK) and a Leads sync that failed (Sync now). Each tap goes through Home's later(), so
+// hours, OK) and a Leads sync that failed (Sync now). Agent tasks also get Later (back in a day, F64). Each tap goes through Home's later(), so
 // the row goes at once with a 5-second Undo before the call is made.
 import { h } from '../lib/dom';
-import { autoBookSeen, autoBookUndo, newAgentOk, reportSet, type FeedNeed } from '../lib/feed';
+import { autoBookSeen, autoBookUndo, newAgentOk, reportSet, reportSnooze, type FeedNeed } from '../lib/feed';
 import { remoteRun } from '../lib/remote';
 import { toast } from '../lib/undo';
 import { at } from '../lib/when';
@@ -19,6 +19,9 @@ function btn(label: string, run: (b: HTMLButtonElement) => void, cls = 'btn smal
   return b;
 }
 
+/** F64: asks from agents (a task, or "New agent: X"). Home groups these into one "Agents need you (N)" card. */
+export const isAgentAsk = (n: FeedNeed) => n.type === 'task' || n.type === 'agent';
+
 export function feedRows(list: FeedNeed[], ctx: Ctx, later: Later): FeedRow[] {
   const sel = '.nrow';
   return list.map((n): FeedRow => {
@@ -26,6 +29,7 @@ export function feedRows(list: FeedNeed[], ctx: Ctx, later: Later): FeedRow[] {
       const open = n.link && /^https:\/\//.test(n.link) ? h('a', { class: 'btn small', href: n.link, target: '_blank', rel: 'noopener noreferrer' }, 'Open') : null;
       return { rank: 1.1, chip: ['Agent', 'in'], title: n.title, detail: n.detail,
         actions: [btn('Done', (b) => later(ctx, b, sel, `Done: ${n.title}`, () => reportSet(n.id, 'done')), 'btn small primary'),
+          btn('Later', (b) => later(ctx, b, sel, `Back tomorrow: ${n.title}`, () => reportSnooze(n.id))),
           btn('Dismiss', (b) => later(ctx, b, sel, `Dismissed: ${n.title}`, () => reportSet(n.id, 'dismissed'))), ...(open ? [open] : [])] };
     }
     if (n.type === 'agent') {

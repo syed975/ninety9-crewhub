@@ -8,7 +8,10 @@ import { admin, logSync } from './db.ts';
 import { createPage, DS, getDataSource, queryAll, updatePage } from './notion.ts';
 import type { PersonLite } from './mapping.ts';
 import type { Schema } from './sales_desk.ts';
-import { pageOnce, shootWriteProps, type PartNow, type ShootNow } from './shoot_writes_map.ts';
+import { pageOnce, shootWriteProps, slateKey, type PartNow, type ShootNow } from './shoot_writes_map.ts';
+import { crewhubLineFor } from './crewhub_line.ts';
+import { richText } from './notion.ts';
+import { SHOOT_PROPS } from './mapping.ts';
 
 type Claimed = { id: string; shoot_id: string; tries: number };
 
@@ -34,6 +37,11 @@ export async function shootWrites(): Promise<string> {
       if (sErr) throw new Error(sErr.message);
       const { data: parts } = await db.from('tickets').select('part, status, person_id').eq('shoot_id', w.shoot_id).neq('status', 'cancelled');
       const { props, crew } = shootWriteProps(s as ShootNow, (parts ?? []) as PartNow[], people, schema);
+      // F64: an existing page gets its CrewHub line in the same update (unassign → "Shoot: open" at once).
+      // A new page keeps its key line until the notion_id is saved; writeBack replaces it next sync.
+      const hasLine = schema[SHOOT_PROPS.crewhub]?.type === 'rich_text';
+      const line = hasLine && s.notion_id ? await crewhubLineFor(db, w.shoot_id) : null;
+      if (line) props[SHOOT_PROPS.crewhub] = richText(line);
       let notionId = s.notion_id as string | null;
       if (!notionId) {
         if (s.status === 'cancelled') { // made and removed before Notion had it: nothing to write
@@ -51,7 +59,9 @@ export async function shootWrites(): Promise<string> {
       }
       // notion_crew = what Notion now says, so the #tickets posting rule (shouldPost) agrees at once.
       // A failed save fails the write (it retries and pageOnce finds the page), never a silent second page.
-      const { error: saveErr } = await db.from('shoots').update({ notion_id: notionId, ...(crew ? { notion_crew: crew } : {}) }).eq('id', w.shoot_id);
+      // crewhub_note = the line the page shows now (the summary, or a new page's key line).
+      const note = line ?? (hasLine && !s.notion_id ? `CrewHub · new from Slate · ${slateKey(w.shoot_id)}` : undefined);
+      const { error: saveErr } = await db.from('shoots').update({ notion_id: notionId, ...(crew ? { notion_crew: crew } : {}), ...(note !== undefined ? { crewhub_note: note } : {}) }).eq('id', w.shoot_id);
       if (saveErr) throw new Error(`save notion_id ${notionId}: ${saveErr.message}`);
       await db.from('shoot_writes').update({ status: 'done', done_at: new Date().toISOString(), error: null }).eq('id', w.id);
       ok++;

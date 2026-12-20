@@ -1,6 +1,6 @@
 // deno test: booking proposals read from the brain (0052, scripts/brain-bookings.mjs).
 import { deepStrictEqual as assertEquals } from 'node:assert/strict';
-import { dealsRows, findDate, findTime, handoffRow, messageRows } from '../../scripts/brain-bookings.mjs';
+import { dealsRows, findDate, findTime, handoffRow, messageRows, pastDeal } from '../../scripts/brain-bookings.mjs';
 
 const today = '2026-12-11';
 
@@ -34,6 +34,30 @@ Deno.test('handoffs: open deal updates with a yes and a date', () => {
   assertEquals(handoffRow('a.md', note('Quoted'), today), null);
   assertEquals(handoffRow('a.md', note('Yes', 'done'), today), null);
   assertEquals(handoffRow('a.md', note('Quoted / Yes / asked to book / asked to pay / went quiet / Lost'), today), null);
+});
+
+Deno.test('F64: filmed, shot, delivered, closed-out, paid in full or past dates are skipped', () => {
+  const md = `| Client | Owner chat | Stage | Value | Date | Crew |
+|---|---|---|---|---|---|
+| Fixture Ana | Zuhayr | Booked | $200 | Sat 12/12 7 PM | ? |
+| Fixture Ben | Zuhayr | Booked, filmed | $200 | Sun 12/13 | ? |
+| Fixture Cy | Zuhayr | Deposit (shot 12/9) | $200 | Mon 12/14 | ? |
+| Fixture Di | Zuhayr | Booked · delivered | $200 | Tue 12/15 | ? |
+| Fixture Ed | Zuhayr | Booked, closed-out | $200 | Wed 12/16 | ? |
+| Fixture Flo | Zuhayr | Booked, paid in full | $200 | Thu 12/17 | ? |
+| Fixture Gus (filmed already) | Zuhayr | Booked | $200 | Fri 12/18 | ? |
+| Fixture Hal | Zuhayr | Booked | $200 | Thu 12/10 | ? |
+| Fixture Ivy (headshots) | Zuhayr | Booked | $200 | Sat 12/19 | ? |`;
+  const rows = dealsRows(md, today);
+  assertEquals(rows.map((r: { client: string }) => r.client), ['Fixture Ana', 'Fixture Ivy']);
+  const note = (stage: string, when: string) => `---\nto: Deal Desk\nstatus: open\n---\n- **Client:** Fixture Sam\n- **Stage:** ${stage}\n- **Date / time / place asked for:** ${when}\n`;
+  assertEquals(handoffRow('a.md', note('Booked, filmed', 'Jan 9, 5 PM'), today), null);
+  assertEquals(handoffRow('a.md', note('Yes, paid in full', 'Jan 9'), today), null);
+  assertEquals(handoffRow('a.md', note('Booked', 'Dec 10, 5 PM'), today), null); // yesterday
+  assertEquals(handoffRow('a.md', note('Booked', 'Delivered Jan 9'), today), null);
+  assertEquals(handoffRow('a.md', note('Booked', 'Dec 11, 5 PM'), today)?.date, today); // today stays
+  assertEquals(pastDeal('Booked', 'Booked · 12/20', '2026-12-20', today), false);
+  assertEquals(pastDeal('Closed out', '', '2026-12-20', today), true);
 });
 
 Deno.test('messages file: Messages rows only, capped', () => {

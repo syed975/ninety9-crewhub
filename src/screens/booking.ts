@@ -33,7 +33,7 @@ export async function bookingScreen(ctx: Ctx): Promise<HTMLElement> {
   const card = (r: Intake) => intakeCard(r, priv.get(r.notion_id) ?? null, canQuote, ctx);
   return h('div', { class: 'booking' },
     h('section', { class: 'section' }, h('h3', {}, `Open (${open.length})`),
-      open.length ? h('div', { class: 'list' }, ...open.map(card)) : h('p', { class: 'empty' }, 'Nothing new.')),
+      open.length ? h('div', { class: 'list' }, ...open.map(card)) : h('p', { class: 'empty' }, 'Nothing new. Requests from the booking form land here.')),
     closed.length ? h('details', { class: 'fold section' }, h('summary', {}, `Booked or declined (${closed.length})`),
       h('div', { class: 'list mt8' }, ...closed.map(card))) : null,
     h('p', { class: 'meta muted' }, 'Read only. Status changes happen in Notion.'));

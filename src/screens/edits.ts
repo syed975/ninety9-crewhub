@@ -176,7 +176,7 @@ export async function editsScreen(ctx: Ctx): Promise<HTMLElement> {
     const open = rows.filter((e) => e.status !== 'Delivered').sort((a, b) => (a.due ?? '9999').localeCompare(b.due ?? '9999'));
     const done = byStep('Delivered');
     return h('div', {},
-      open.length ? h('div', { class: 'list' }, ...open.map((e) => card(e, true))) : (lead ? h('p', { class: 'empty' }, 'No edits in progress.') : emptyState('No edits on you.', ['Find an edit to grab', () => ctx.go('jobs')])),
+      open.length ? h('div', { class: 'list' }, ...open.map((e) => card(e, true))) : (lead ? h('p', { class: 'empty' }, 'No edits in progress. New edit tickets show in Jobs, To edit.') : emptyState('No edits on you.', ['Find an edit to grab', () => ctx.go('jobs')])),
       done.length ? h('details', { class: 'fold mt10' }, h('summary', {}, `Delivered, last 30 days (${done.length})`),
         h('div', { class: 'list mt8' }, ...done.map((e) => card(e, true)))) : null);
   };

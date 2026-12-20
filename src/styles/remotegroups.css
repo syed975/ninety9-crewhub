@@ -1,0 +1,14 @@
+/* F68: Remote groups (screens/remotegroups.ts). */
+.ck-grp { background: transparent; border: 1px solid var(--border); border-radius: 14px; min-width: 0; }
+.ck-grp-h { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; cursor: pointer; list-style: none; }
+.ck-grp-h::-webkit-details-marker { display: none; }
+.ck-grp-h h2 { margin: 0; flex: 1; font: 700 15px/1.2 var(--font-display, inherit); letter-spacing: 0; color: var(--text); }
+.ck-grp-h .chev { width: 16px; height: 16px; stroke: var(--text2); fill: none; stroke-width: 2; transform: rotate(90deg); transition: transform .15s; }
+.ck-grp[open] > .ck-grp-h .chev { transform: rotate(-90deg); }
+.ck-grp-h:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
+.ck-grp-b { display: grid; gap: 12px; padding: 0 10px 10px; }
+/* A group with one panel: the group's title is enough. */
+.ck-grp.single > .ck-grp-b > .ck-panel > .ck-ph > h2 { display: none; }
+.ck-links .ck-link { min-height: 52px; }
+.ck-link .chev { width: 16px; height: 16px; stroke: var(--text2); fill: none; stroke-width: 2; }
+@media (prefers-reduced-motion: reduce) { .ck-grp-h .chev { transition: none; } }

@@ -1,0 +1,4 @@
+/* F68: first-run hint line (lib/hints.ts). */
+.hint { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--surface); }
+.hint p { margin: 0; flex: 1; font-size: 14px; line-height: 1.4; color: var(--text); }
+.hint .btn { flex: none; min-height: 44px; }

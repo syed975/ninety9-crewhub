@@ -171,7 +171,7 @@ function drawList(ctx: Ctx, host: HTMLElement, rows: TmRow[], today: string, rel
       r.client && r.client !== r.job ? h('span', { class: 'meta muted tm-job' }, r.job) : null,
       h('span', { class: 'meta' }, [when, r.place].filter(Boolean).join(' · ')),
       h('div', { class: 'tm-chips' }, who, h('span', { class: 'chip ' + st[1] }, st[0]),
-        r.part === 'shoot' && r.spots ? h('span', { class: 'chip' }, `Spots: ${r.spots}`) : null,
+        r.part === 'shoot' && r.spots ? h('span', { class: 'chip' }, `Crew: ${r.spots}`) : null,
         w && (w.status === 'queued' || w.status === 'working') ? h('span', { class: 'chip in' }, 'Saving to Notion') : null,
         w && w.status === 'error' ? h('span', { class: 'chip dg', title: w.error ?? '' }, 'Notion didn’t take it') : null,
         r.posted && r.status === 'open' ? h('span', { class: 'chip' }, 'In #tickets') : null,
@@ -193,7 +193,7 @@ function drawList(ctx: Ctx, host: HTMLElement, rows: TmRow[], today: string, rel
         }) as EventListener }, 'Undo'));
       }
     } else if (r.status !== 'done') {
-      acts.append(h('button', { type: 'button', class: 'btn small', onclick: (() => editSheet(ctx, r, null, reload)) as EventListener }, 'Edit'));
+      acts.append(h('button', { type: 'button', class: 'btn small', onclick: (() => editSheet(ctx, r, null, reload, rows)) as EventListener }, 'Edit'));
       if (r.person) {
         acts.append(h('button', { type: 'button', class: 'btn small', onclick: (async () => {
           if (!(await ask(`Take ${first(r.person!.name)} off?`, 'Unassign', 'It goes back to open. They are told.'))) return;
@@ -257,12 +257,15 @@ function reasonSheet(title: string, button: string, hint: string, run: (why: str
  * Save edits the job + shoot (Notion follows); Create makes the shoot, its spots (+ edit part for
  * Photo / Video), the Notion page, and marks the inbox item done.
  */
-function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () => void): void {
+function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () => void, all: TmRow[] = []): void {
   const today = todayCentral();
   const isNew = !r;
   const kindIn = r?.kind ?? x?.kind ?? null;
   const typeOpts = [...TYPES];
-  const want = kindIn ? TYPES.find((t) => t.toLowerCase() === kindIn.toLowerCase()) ?? TYPES.find((t) => kindIn.toLowerCase().includes(t.toLowerCase())) : null;
+  // Exact match first. The loose one is only for new tickets ("wedding video" from a text → Video): on an
+  // edit it would quietly change the job's own Type here and in Notion.
+  const want = kindIn ? TYPES.find((t) => t.toLowerCase() === kindIn.toLowerCase())
+    ?? (isNew ? TYPES.find((t) => kindIn.toLowerCase().includes(t.toLowerCase())) : undefined) : null;
   if (kindIn && !want) typeOpts.push(kindIn);
   const type = h('select', { 'aria-label': 'Type' }, ...typeOpts.map((t) => h('option', { value: t }, t))) as HTMLSelectElement;
   type.value = want ?? kindIn ?? (x?.type === 'edit' ? 'Edit only' : 'Video');
@@ -276,9 +279,11 @@ function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () =
   const place = h('input', { type: 'text', maxlength: '300', placeholder: 'Address or venue' }) as HTMLInputElement; place.value = r?.place ?? x?.place ?? '';
   const hours = h('input', { type: 'number', min: '0', max: '24', step: '0.5', inputmode: 'decimal' }) as HTMLInputElement;
   hours.value = String(r?.hours ?? x?.hours ?? 2);
-  const spots = h('select', { 'aria-label': 'Spots' }, ...[1, 2, 3, 4].map((n) => h('option', { value: String(n) }, String(n)))) as HTMLSelectElement;
+  const spots = h('select', { 'aria-label': 'Crew needed' }, ...[1, 2, 3, 4].map((n) => h('option', { value: String(n) }, String(n)))) as HTMLSelectElement;
   spots.value = String(Math.min(4, Math.max(1, r?.spots ?? r?.live_spots ?? 1)));
-  const due = h('input', { type: 'date', 'aria-label': 'Editor due' }) as HTMLInputElement; due.value = r?.part !== 'shoot' ? r?.due ?? '' : '';
+  // Save writes this date to the job's edit part, so a shoot row shows that part's date (empty would clear it).
+  const editPart = all.find((e) => e.group_id === r?.group_id && e.part !== 'shoot' && e.status !== 'cancelled');
+  const due = h('input', { type: 'date', 'aria-label': 'Editor due' }) as HTMLInputElement; due.value = r?.part === 'shoot' ? editPart?.due ?? '' : r?.due ?? '';
   const note = h('textarea', { rows: '3', maxlength: '2000', placeholder: 'Parking, what to bring, who to ask for' }) as HTMLTextAreaElement; note.value = r?.note ?? '';
 
   // New jobs: who's on it (active people; free that day first). Edits change people with Assign.
@@ -305,11 +310,11 @@ function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () =
   const yearNote = x?.check_year ? h('p', { class: 'meta wn' }, 'This date is almost a year out. Check the year.') : null;
   const fields = [
     yearNote, fld('Type', type), fld('Client', client), fld('Title', title),
-    h('div', { class: 'sd-two' }, fld('Date', date), fld('Spots', spots)),
+    h('div', { class: 'sd-two' }, fld('Date', date), fld('Crew needed', spots)),
     h('div', { class: 'sd-two' }, fld('Start', start), fld('End', end)),
     h('div', { class: 'sd-two' }, fld('Call time', call), fld('Hours', hours)),
     fld('Place', place), fld('Editor due', due), fld('Brief / notes for crew', note),
-    isNew ? h('div', { class: 'fld' }, 'Crew (leave empty for open spots)', crewBox) : null,
+    isNew ? h('div', { class: 'fld' }, 'Crew (leave empty for open tickets)', crewBox) : null,
     h('p', { class: 'meta muted' }, isNew ? 'Makes the shoot, its tickets and the Notion page.' : 'Saves here and in Notion.'),
   ];
   sheetShell(isNew ? (x ? `Ticket for ${x.client}` : 'New ticket') : `Edit ${r!.client ?? r!.job}`, fields, isNew ? 'Create' : 'Save', async () => {
@@ -325,7 +330,7 @@ function editSheet(_ctx: Ctx, r: TmRow | null, x: InboxItem | null, reload: () =
     };
     const res = await tmSave(p);
     if ('error' in res) return res.error;
-    toast(isNew ? 'Ticket made. Notion is being updated.' : res.kept ? `Saved. ${res.kept} taken ${res.kept === 1 ? 'spot stays' : 'spots stay'}: unassign to drop it.` : 'Saved. Notion is being updated.');
+    toast(isNew ? 'Ticket made. Notion is being updated.' : res.kept ? `Saved. ${res.kept} taken ${res.kept === 1 ? 'ticket stays' : 'tickets stay'}: unassign to drop it.` : 'Saved. Notion is being updated.');
     reload();
     return null;
   });
@@ -372,7 +377,7 @@ function removeFlow(rows: TmRow[], all: TmRow[], reload: () => void): void {
   const name = live.length === 1 ? (live[0].client ?? live[0].job) : `${live.length} tickets`;
   const fields = [
     h('p', { class: 'meta muted' }, shootRows.length
-      ? 'A shoot with no spot left goes Cancelled in Notion. Anyone on it is told. Hours stay.'
+      ? 'A shoot with no ticket left goes Cancelled in Notion. Anyone on it is told. Hours stay.'
       : 'Anyone on it is told. Hours stay.'),
     fld('Reason (optional)', why),
     edits.length ? h('label', { class: 'cbx' }, alsoEdit, edits.length === 1 ? 'Also remove the edit' : `Also remove the ${edits.length} edits`) : null,

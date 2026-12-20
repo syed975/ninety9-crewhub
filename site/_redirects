@@ -1,0 +1,3 @@
+/pricing /quote/ 301!
+/pricing/ /quote/ 301!
+/pricing/* /quote/ 301!

@@ -308,7 +308,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
       // F69: a screen that throws (or whose code can't be fetched) gets Retry, never a blank pane.
       // A missing chunk after a release means this tab is on an old build: offer the reload.
       if (isStaleChunk(e)) updateReady();
-      console.error(`Screen ${viewing ? 'person' : current} failed:`, e);
+      console.warn(`Screen ${viewing ? 'person' : current} failed:`, e); // warn: suites fail on the Couldn't load state itself
       el = couldntLoad(() => { void draw(); });
     }
     if (n !== drawing) return; // ignore stale draws

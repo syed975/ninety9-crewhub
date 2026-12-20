@@ -194,7 +194,7 @@ test('F36/F47: owner gets the Remote screen (status strip, Sync everything, grou
   await expect(title(owner)).toHaveText('Home');
   await goTab(owner, 'Remote', phone);
   const remote = await openSystem(owner); // F52: the old remote is folded under System
-  for (const g of ['Data', 'Crew', 'Sales', 'Agents', 'Autopilot']) {
+  for (const g of ['Data', 'Crew', 'Sales', 'Autopilot']) { // F70: Agents moved to the Agents board
     // Match the label span only: the summary also holds a chip ('1 failed', 'Running', '3 on') that depends on staging state.
     await expect(remote.locator('details.rc-group > summary > .klbl').filter({ hasText: new RegExp(`^${g}$`) }), `group ${g}`).toHaveCount(1);
   }
@@ -209,10 +209,11 @@ test('F36/F47: owner gets the Remote screen (status strip, Sync everything, grou
     expect(n, 'run log length').toBeLessThanOrEqual(25);
   }
 
-  // Sales desk → Agents: Cards | Feed.
-  await owner.goto('/#/command/agents');
+  // Sales desk → Agents: Cards | Feed. (F70: #/command/agents opens the Agents board now.)
+  await owner.goto('/?tab=salesdesk');
   await expect(title(owner)).toHaveText('Sales desk');
   await ready(owner);
+  await owner.getByRole('tablist', { name: 'Sales desk' }).getByRole('tab', { name: /^Agents/ }).click();
   const sw = owner.getByRole('group', { name: 'Agents view' });
   await expect(sw.getByRole('button', { name: 'Cards' })).toHaveAttribute('aria-pressed', 'true');
   await sw.getByRole('button', { name: /^Feed/ }).click();

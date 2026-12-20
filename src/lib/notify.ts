@@ -17,6 +17,7 @@ export const KINDS: { kind: string; label: string; slack: boolean }[] = [
   { kind: 'upload', label: 'Footage marked uploaded', slack: false },
   { kind: 'delivered', label: 'Finished work delivered', slack: false },
   { kind: 'shoot', label: 'Shoot changes', slack: true },
+  { kind: 'nudge', label: 'Call time, raws and edit due reminders', slack: true },
   { kind: 'reply', label: 'Replies to your requests', slack: true },
   { kind: 'edit', label: 'Edit status changes', slack: true },
   { kind: 'hours', label: 'Hours approved or paid', slack: false },

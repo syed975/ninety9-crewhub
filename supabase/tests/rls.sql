@@ -8223,5 +8223,176 @@ do $$ begin
 end $$;
 reset role;
 
+-- 79. Crew reminders + Sunday scorecard (0079, F67). Each push fires once per key, respects its hours
+-- (no crew push midnight–6 AM; early calls go at 9 PM the night before), re-sends when the call time
+-- moves, stops once uploaded / delivered; crew see only their own; the scorecard goes to the owner
+-- only (never partner or crew) and puts the caller's claims back. Test shoots sit 400+ days out.
+reset role;
+update public.autopilot_switches set enabled = true where key in ('crew_call', 'raw_nudge', 'edit_nudge', 'sunday_scorecard', 'call_time');
+insert into public.shoots (id, client_id, title, kind, day, start_time, call_time, place, status) values
+  ('00000000-0000-0000-0000-0000007905a1', '00000000-0000-0000-0000-00000000c11e', 'Rls79 day', 'Video', public.central_today() + 401, '2 PM', '1 PM', '1 Main St, Plano TX', 'scheduled'),
+  ('00000000-0000-0000-0000-0000007905a2', '00000000-0000-0000-0000-00000000c11e', 'Rls79 early', 'Photo', public.central_today() + 410, '6 AM', null, null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000007905a3', '00000000-0000-0000-0000-00000000c11e', 'Rls79 uploaded', 'Video', public.central_today() + 412, '2 PM', null, null, 'scheduled'),
+  ('00000000-0000-0000-0000-0000007905a4', '00000000-0000-0000-0000-00000000c12e', 'Private Person – Rls79 portraits', 'Photo', public.central_today() + 430, '2 PM', null, '9 Hidden Ln', 'scheduled')
+on conflict (id) do nothing;
+insert into public.tickets (id, shoot_id, client_id, part, title, day, due, status, person_id) values
+  ('00000000-0000-0000-0000-0000007908f1', '00000000-0000-0000-0000-0000007905a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 day', public.central_today() + 401, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f2', '00000000-0000-0000-0000-0000007905a1', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 day', public.central_today() + 401, null, 'grabbed', '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-0000007908f3', '00000000-0000-0000-0000-0000007905a2', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 early', public.central_today() + 410, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f4', '00000000-0000-0000-0000-0000007905a3', '00000000-0000-0000-0000-00000000c11e', 'shoot', 'Rls79 uploaded', public.central_today() + 412, null, 'done', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f6', '00000000-0000-0000-0000-0000007905a4', '00000000-0000-0000-0000-00000000c12e', 'shoot', 'Private Person – Rls79 portraits', public.central_today() + 430, null, 'grabbed', '00000000-0000-0000-0000-0000000000c1'),
+  ('00000000-0000-0000-0000-0000007908f5', null, '00000000-0000-0000-0000-00000000c11e', 'edit', 'Rls79 reel', null, public.central_today() + 420, 'grabbed', '00000000-0000-0000-0000-0000000000c2')
+on conflict (id) do nothing;
+update public.tickets set uploaded_at = now() where id = '00000000-0000-0000-0000-0000007908f4';
+do $$
+declare
+  d1 date := public.central_today() + 401;
+  d2 date := public.central_today() + 410;
+  d3 date := public.central_today() + 412;
+  de date := public.central_today() + 420;
+  sun date := public.central_today() + 500 + ((7 - extract(dow from public.central_today() + 500)::int) % 7);
+  ct timestamptz := (d1 + time '13:00') at time zone 'America/Chicago';
+  c text;
+  m record;
+  j jsonb;
+  cl text;
+  f text := '00000000-0000-0000-0000-';
+  n int;
+begin
+  -- Server only, and the cron job.
+  if has_function_privilege('authenticated', 'public.crew_reminders(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.sunday_scorecard(timestamptz)', 'execute')
+     or has_function_privilege('authenticated', 'public.sc_numbers(date)', 'execute')
+     or has_function_privilege('authenticated', 'public.sc_moves(date)', 'execute')
+     or has_function_privilege('authenticated', 'public.cn_plan(timestamptz, timestamptz)', 'execute')
+     or has_function_privilege('anon', 'public.crew_reminders_panel()', 'execute') then
+    raise exception 'FAIL: the app (or anon) can run a server-only F67 function'; end if;
+  if not exists (select 1 from cron.job where jobname = 'crewhub-crew-reminders' and command like '%crew_reminders()%') then
+    raise exception 'FAIL: F67 cron job missing'; end if;
+  if (select count(*) from public.autopilot_switches where key in ('crew_call', 'raw_nudge', 'edit_nudge', 'sunday_scorecard')) <> 4 then
+    raise exception 'FAIL: F67 switches missing'; end if;
+
+  -- Text and time rules (same cases as _shared/crew_reminders_test.ts).
+  select * into m from public.cn_call_text('ICF', '13:00', true, false, '1 Main St, Plano TX');
+  if m.title <> 'ICF · call 1 PM' or m.body <> '1 Main St, Plano TX · https://www.google.com/maps/search/?api=1&query=1%20Main%20St%2C%20Plano%20TX · Brief in Slate' then
+    raise exception 'FAIL: call text % / %', m.title, m.body; end if;
+  select * into m from public.cn_call_text('ICF', '06:30', false, true, null);
+  if m.title <> 'ICF · start 6:30 AM tomorrow' or m.body <> 'No address yet · Brief in Slate' then raise exception 'FAIL: early call text % / %', m.title, m.body; end if;
+  select * into m from public.cn_raw_text('ICF', false);
+  if m.title <> 'Raws not uploaded: ICF' or m.body <> 'Upload ur raws for ICF tn, the edit''s waiting' then raise exception 'FAIL: raw text %', m.body; end if;
+  select * into m from public.cn_edit_text('ICF', 'Recap reel', false);
+  if m.title <> 'Edit due tomorrow: ICF' or m.body <> 'Recap reel · Deliver it in Slate when it''s done' then raise exception 'FAIL: edit text %', m.title; end if;
+  if public.cn_send_at(timestamptz '2026-12-20 14:00 America/Chicago') <> timestamptz '2026-12-20 12:00 America/Chicago'
+     or public.cn_send_at(timestamptz '2026-12-20 07:30 America/Chicago') <> timestamptz '2026-12-19 21:00 America/Chicago'
+     or public.cn_send_at(timestamptz '2026-12-20 08:00 America/Chicago') <> timestamptz '2026-12-20 06:00 America/Chicago' then
+    raise exception 'FAIL: cn_send_at'; end if;
+  select * into m from public.sc_text('{"wk":{"booked":3200,"collected":2100},"lw":{"booked":1800,"collected":2500},"mtd":6400,"goal":12000,"quotes":{"n":6,"value":9000},"win_rate":40,"moves":["Acme deposit $500 overdue","Kim quote $2,000 stuck 9 days","ICF Tue 12/22 has no crew"]}');
+  if m.title <> 'Week: $3,200 booked · $2,100 collected'
+     or m.body <> 'Last week $1,800 · $2,500. Month: $6,400 of $12K (53%). Pipeline: 6 quotes, $9,000 · win rate 40%. Moves: 1) Acme deposit $500 overdue 2) Kim quote $2,000 stuck 9 days 3) ICF Tue 12/22 has no crew.' then
+    raise exception 'FAIL: scorecard text % / %', m.title, m.body; end if;
+
+  -- Call time: off → nothing; too early → nothing; 2 h before → crew A only (Zuhayr has his own); once; a
+  -- moved call time sends again.
+  update public.autopilot_switches set enabled = false where key = 'crew_call';
+  if (public.crew_reminders(ct - interval '115 minutes') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew call ran while off'; end if;
+  update public.autopilot_switches set enabled = true where key = 'crew_call';
+  if (public.crew_reminders(ct - interval '125 minutes') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew call too early'; end if;
+  if (public.crew_reminders(ct - interval '115 minutes') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: crew call not sent (or sent to Zuhayr too)'; end if;
+  if (public.crew_reminders(ct - interval '100 minutes') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew call sent twice'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and kind = 'nudge' and ref = 'crewcall:' || f || '0000007905a1'
+                   and title = 'RLS Test Client · call 1 PM' and link = '?tab=schedule&shoot=' || f || '0000007905a1' and body like '1 Main St, Plano TX · https://www.google.com/maps/%') then
+    raise exception 'FAIL: crew call push text or link'; end if;
+  if exists (select 1 from public.notifications where person_id = (f || '0000000000a1')::uuid and ref = 'crewcall:' || f || '0000007905a1') then
+    raise exception 'FAIL: Zuhayr got the crew call push while his own reminder is on'; end if;
+  update public.shoots set call_time = '3 PM' where id = (f || '0000007905a1')::uuid;
+  if (public.crew_reminders(ct + interval '5 minutes') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: moved call time not sent again'; end if;
+  update public.shoots set call_time = '1 PM' where id = (f || '0000007905a1')::uuid;
+
+  -- Early call (6 AM): nothing at 2 AM / 4 AM, nothing at 8:55 PM, sent at 9:05 PM the night before.
+  if (public.crew_reminders((d2 + time '04:00') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: crew push at 4 AM'; end if;
+  if (public.crew_reminders((d2 - 1 + time '20:55') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call before 9 PM'; end if;
+  if (public.crew_reminders((d2 - 1 + time '21:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: early call not sent at 9 PM'; end if;
+  if (public.crew_reminders((d2 - 1 + time '22:00') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call sent twice'; end if;
+
+  -- A private client's name never reaches crew.
+  if (public.crew_reminders((public.central_today() + 430 + time '12:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: private shoot call push not sent'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and ref = 'crewcall:' || f || '0000007905a4' and title = 'Rls79 portraits · start 2 PM')
+     or exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and kind = 'nudge' and (title || coalesce(body, '')) like '%Private Person%') then
+    raise exception 'FAIL: crew push shows a private client name'; end if;
+
+  -- Raw: 11 PM on the day to both holders, once; one more next morning at 10; then stop. Uploaded → never.
+  if (public.crew_reminders((d1 + time '22:55') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge before 11 PM'; end if;
+  if (public.crew_reminders((d1 + time '23:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 2 then raise exception 'FAIL: raw nudge not sent to the shoot crew'; end if;
+  if (public.crew_reminders((d1 + time '23:35') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge twice'; end if;
+  if (public.crew_reminders((d1 + 1 + time '09:55') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw follow-up before 10 AM'; end if;
+  if (public.crew_reminders((d1 + 1 + time '10:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 2 then raise exception 'FAIL: raw follow-up not sent'; end if;
+  if (public.crew_reminders((d1 + 2 + time '10:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0
+     or (public.crew_reminders((d1 + 1 + time '23:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge did not stop'; end if;
+  if (public.crew_reminders((d3 + time '23:05') at time zone 'America/Chicago') ->> 'raw_nudge')::int <> 0 then raise exception 'FAIL: raw nudge for an uploaded shoot'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c1')::uuid and kind = 'nudge' and ref = 'raw:' || f || '0000007905a1'
+                   and body like 'Upload ur raws for RLS Test Client %, the edit''s waiting') then raise exception 'FAIL: raw nudge text'; end if;
+
+  -- Edit due: 10 AM the day before and on the day, once each; delivered → nothing.
+  if (public.crew_reminders((de - 1 + time '09:55') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge before 10 AM'; end if;
+  if (public.crew_reminders((de - 1 + time '10:05') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 1 then raise exception 'FAIL: edit nudge (day before) not sent'; end if;
+  if (public.crew_reminders((de - 1 + time '10:35') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge twice'; end if;
+  if (public.crew_reminders((de + time '10:05') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 1 then raise exception 'FAIL: edit nudge (due day) not sent'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000c2')::uuid and kind = 'nudge' and ref = 'editdue:' || f || '0000007908f5'
+                   and link = '?tab=jobs&section=edit&ticket=' || f || '0000007908f5' and title like 'Edit due % RLS Test Client') then raise exception 'FAIL: edit nudge text or link'; end if;
+  delete from public.autopilot_marks where key like 'ed0:' || f || '0000007908f5:%';
+  update public.tickets set delivered_at = now() where id = (f || '0000007908f5')::uuid;
+  if (public.crew_reminders((de + time '10:15') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge after delivery'; end if;
+
+  -- Scorecard: Sunday 6 PM only, once, owner only; the caller's claims come back unchanged.
+  if public.sunday_scorecard((sun + time '17:05') at time zone 'America/Chicago') <> 0
+     or public.sunday_scorecard((sun - 1 + time '18:05') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: scorecard at the wrong time'; end if;
+  update public.autopilot_switches set enabled = false where key = 'sunday_scorecard';
+  if public.sunday_scorecard((sun + time '18:05') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: scorecard ran while off'; end if;
+  update public.autopilot_switches set enabled = true where key = 'sunday_scorecard';
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  if public.sunday_scorecard((sun + time '18:05') at time zone 'America/Chicago') <> 1 then raise exception 'FAIL: scorecard not sent'; end if;
+  if current_setting('request.jwt.claims', true) <> '{"role":"service_role"}' then raise exception 'FAIL: scorecard left the owner claims set'; end if;
+  if public.sunday_scorecard((sun + time '18:35') at time zone 'America/Chicago') <> 0 then raise exception 'FAIL: scorecard twice'; end if;
+  if not exists (select 1 from public.notifications where person_id = (f || '0000000000a1')::uuid and kind = 'scorecard' and ref = 'scorecard:' || sun
+                   and link = '?tab=stats' and title like 'Week: $% booked · $% collected' and body like 'Last week $%Month: $%Pipeline: %Moves: %') then
+    raise exception 'FAIL: scorecard Inbox item'; end if;
+  if exists (select 1 from public.notifications x join public.people p on p.id = x.person_id where x.kind = 'scorecard' and p.role <> 'owner') then
+    raise exception 'FAIL: the scorecard (money) went to someone who is not the owner'; end if;
+end $$;
+
+-- Crew see only their own pushes; the panel is Zuhayr's.
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.notifications where kind = 'nudge' and ref = 'crewcall:00000000-0000-0000-0000-0000007905a1') then
+    raise exception 'FAIL: crew A cannot read their own call push'; end if;
+  if exists (select 1 from public.notifications where ref like 'editdue:%' or kind = 'scorecard') then raise exception 'FAIL: crew A reads someone else''s push'; end if;
+  perform pg_temp.rls_expect($q$select public.crew_reminders_panel()$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.crew_reminders()$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000dddd","email":"rls-crew-b@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.notifications where kind = 'nudge' and ref = 'editdue:00000000-0000-0000-0000-0000007908f5') then
+    raise exception 'FAIL: crew B cannot read their edit push'; end if;
+  if exists (select 1 from public.notifications where ref like 'crewcall:00000000-0000-0000-0000-0000007905%' or ref like 'raw:%' or kind = 'scorecard') then
+    raise exception 'FAIL: crew B reads crew A''s pushes'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.notifications where kind = 'scorecard') then raise exception 'FAIL: partner reads the scorecard'; end if;
+  perform pg_temp.rls_expect($q$select public.crew_reminders_panel()$q$, 'OWNER_ONLY');
+  perform pg_temp.rls_expect($q$select public.sc_numbers()$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare j jsonb;
+begin
+  j := public.crew_reminders_panel();
+  if jsonb_array_length(j -> 'switches') <> 4 or jsonb_typeof(j -> 'next') <> 'array' then raise exception 'FAIL: crew_reminders_panel shape %', j; end if;
+  if exists (select 1 from jsonb_array_elements(j -> 'next') e where e::text ~* '"(price|owed|deposit|collected|booked)"') then
+    raise exception 'FAIL: crew_reminders_panel carries money'; end if;
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

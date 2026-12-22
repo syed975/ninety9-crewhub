@@ -55,6 +55,14 @@ html .topbar .avatar::before, .gl-av { box-shadow: inset 0 0 0 2px var(--me, tra
 .hline .when { font: 400 13px/1.3 var(--font-mono); color: var(--accent-text); }
 .hline .what { overflow: hidden; text-overflow: ellipsis; }
 .hline .chip { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* F71: in a narrow card (Huzaifa's side column on a laptop) the time goes on its own line, so the title
+   gets the width instead of one word per line. */
+.hlist { container-type: inline-size; }
+@container (max-width: 340px) {
+  .hline { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .hline .when { grid-column: 1 / -1; }
+  .hline .chip { max-width: 120px; }
+}
 
 /* Next up */
 .hnext { display: grid; gap: 6px; }

@@ -12,11 +12,14 @@ import { appearanceSection } from './appearance';
 import { field } from './ui';
 import { requestStatus } from '../lib/status';
 import { megaSection } from './megastep';
+import { pushNudge } from './pushnudge';
 
 const KINDS = ['Gear', 'Shoot details', 'Edit help', 'Pay or hours', 'Time off', 'Other'];
 
 export async function meScreen(me: Person, refresh: (msg?: string) => void, editSetup: () => void, openInstall: () => void): Promise<HTMLElement> {
-  const [p, needs, revs, slackId, invite, prefs, mega] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id), slackInviteLink(), notifyPrefsSection(me.id, refresh), megaSection(refresh)]);
+  const [p, needs, revs, slackId, invite, prefs, mega, nudge] = await Promise.all([myProfile(me.id), myNeeds(me.id), me.role === 'crew' ? reviews() : Promise.resolve([]), mySlackId(me.id), slackInviteLink(), notifyPrefsSection(me.id, refresh), megaSection(refresh),
+    // F71: no notifications on any device: the one-tap card under the name (pushnudge.ts).
+    pushNudge({ me, refresh, openInstall })]);
   const row = (k: string, v: string | null | undefined) => v ? h('div', { class: 'row' }, h('span', { class: 'meta' }, k), h('span', {}, v)) : null;
 
   // Labels above, plain errors under the field (F14).
@@ -58,6 +61,7 @@ export async function meScreen(me: Person, refresh: (msg?: string) => void, edit
         row('Email', me.email), row('Phone', p?.phone), row('What you do', p?.roles?.join(', ')),
         row('Slack', p?.slack_handle), row('Shirt', p?.shirt), row('Emergency contact', p?.ec_name ? `${p.ec_name} · ${p.ec_phone ?? ''}` : null)),
       h('button', { type: 'button', class: 'btn mt10', onclick: editSetup as EventListener }, 'Edit my info')),
+    nudge,
     slackSection,
     mega, // MEGA folder share (0043); null for Zuhayr
     // Zuhayr doesn't ask himself.

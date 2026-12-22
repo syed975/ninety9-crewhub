@@ -27,6 +27,7 @@ import { openLink } from '../lib/deeplink';
 import { saveAnswer } from '../lib/office';
 import { openShoot } from '../lib/shootlink';
 import { STEP_LABEL } from '../lib/team';
+import { pushNudge } from './pushnudge';
 import { ago, centralAt, clock, countdown } from '../lib/when';
 import { onboardingCard as onboardingChecklist } from './onboarding';
 import { openTicketsView } from './tickets';
@@ -119,7 +120,10 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   const root = h('div', { class: 'home' });
   const head = h('div', { class: 'home-head' });
   const cards = h('div', { class: 'home-cards' });
-  root.append(head, cards);
+  // F71: crew with no notifications anywhere get one "Turn on notifications" card above the frame
+  // (pushnudge.ts): it's how call times reach them, so it sits where they look first. Gone once on.
+  const pn = me.role === 'crew' ? h('div', { class: 'pn-host' }) : null;
+  root.append(...[pn, head, cards].filter((x): x is HTMLElement => !!x));
   // Zuhayr: the Command sections sit right under the frame (src/screens/command). F49: loaded only
   // once Home's own call is back and the block is on screen, never alongside Home's call.
   // Crew and partner never load that code.
@@ -176,6 +180,7 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   draw();
   const loaded = homeIsFresh(me.id) ? Promise.resolve() : reload();
   if (wk) void loaded.then(() => { if (!wk.firstChild) wk.replaceChildren(weekGlance(ctx)); });
+  if (pn) void loaded.then(() => pushNudge(ctx)).then((el) => { if (el) pn.replaceChildren(el); });
   if (cmd) void loaded.then(() => whenNear(cmd, () => {
     cmd.classList.remove('cc-wait');
     void import('./command/index').then((m) => m.mountCommand(ctx, cmd));

@@ -24,7 +24,7 @@ export interface Inputs {
   helper: { status_at: string | null; late: { label: string; helper_at: string }[] };
   slack: { at: string; ok: boolean }[];
   scanner: { last_report_at: string | null; active: boolean; state: string | null; last_run: string | null; next_run: string | null } | null;
-  agents: { name: string; active: boolean; state: string | null; last_run: string | null; stuck?: boolean }[];
+  agents: { name: string; active: boolean; state: string | null; last_run: string | null; next_run?: string | null; stuck?: boolean }[];
 }
 export interface Obs { state: State; detail: string | null }
 export interface Row {
@@ -114,12 +114,25 @@ function scanner(i: Inputs, at: number): Obs {
   return { state: 'ok', detail: isNaN(last) ? 'No report yet' : `Last report ${ago(at - last)} ago` };
 }
 
+/** F71 (0083): an agent we expect to run: active, not paused, with a next run on its schedule. A next
+ *  run more than 36 h in the past is a schedule that stopped (retired agent), so it doesn't count.
+ *  Same rule as scheduled() in src/lib/agentwords.ts (the board's grey "Not scheduled"). */
+export function expected(a: Inputs['agents'][number], at: number): boolean {
+  const n = t(a.next_run);
+  return a.active && a.state !== 'paused' && !isNaN(n) && n > at - 36 * HOUR;
+}
+
 function agents(i: Inputs, at: number): Obs {
-  const on = (i.agents ?? []).filter((a) => a.active && a.state !== 'paused');
-  if (!on.length) return { state: 'unknown', detail: 'No agent status yet' };
-  // F70 (0082): stuck = its latest run still 'running' with no progress file for 45 minutes.
+  const live = (i.agents ?? []).filter((a) => a.active && a.state !== 'paused');
+  if (!live.length) return { state: 'unknown', detail: 'No agent status yet' };
+  // F70 (0082): stuck = its latest run still 'running' with no progress file for 45 minutes. A stuck
+  // run is broken right now, scheduled or not.
+  const on = live.filter((a) => expected(a, at) || a.stuck);
+  const idle = live.length - on.length;
+  const rest = idle ? ` · ${idle} not scheduled` : '';
+  if (!on.length) return { state: 'unknown', detail: `No agent scheduled${rest}` };
   const bad = on.filter((a) => a.stuck || a.state === 'failed' || !a.last_run || at - t(a.last_run) > 36 * HOUR);
-  if (!bad.length) return { state: 'ok', detail: `${on.length} running` };
+  if (!bad.length) return { state: 'ok', detail: `${on.length} scheduled, all OK${rest}` };
   return { state: 'bad', detail: bad.map((a) => `${a.name} ${a.stuck ? 'stuck' : a.state === 'failed' ? 'failed' : a.last_run ? 'quiet ' + ago(at - t(a.last_run)) : 'never ran'}`).join(', ').slice(0, 300) };
 }
 

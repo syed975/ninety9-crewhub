@@ -55,6 +55,14 @@ export function savedTab(personId: string): string | null {
 
 export function saveTab(personId: string, tab: string): void {
   try { sessionStorage.setItem(KEY, JSON.stringify({ p: personId, tab, at: Date.now() })); } catch { /* private mode */ }
+  // Keep the page in the address bar (?tab=remote): a reload stays put, and on desktop each
+  // window (or a copied link) opens its own page (Zuhayr 12/20: several windows, several screens).
+  try {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get('tab') === tab) return;
+    q.set('tab', tab);
+    history.replaceState(history.state, '', window.location.pathname + '?' + q.toString() + window.location.hash);
+  } catch { /* never breaks navigation */ }
 }
 
 export function clearTab(): void {

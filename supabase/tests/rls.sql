@@ -8706,7 +8706,10 @@ begin
   if f is null or jsonb_array_length(f -> 'focus' -> 'items') <> 2 or f -> 'focus' -> 'items' -> 0 ->> 'title' <> 'Rls86 first' then
     raise exception 'FAIL: owner home_focus focus %', f -> 'focus'; end if;
   t := (f -> 'decided')::text;
-  if t not like '%Rls86 quoted $500%' or t not like '%Sorted it out: Rls86 closed by agent%' or t not like '%Expired after 7 days: Rls86 ran out%' then
+  -- The feed keeps the newest 20. On prod, real rows and other sections' test rows (made at now())
+  -- can push these out, so a missing row only fails while the feed still has room for it.
+  if (t not like '%Rls86 quoted $500%' or t not like '%Sorted it out: Rls86 closed by agent%' or t not like '%Expired after 7 days: Rls86 ran out%')
+     and (jsonb_array_length(f -> 'decided') < 20 or (f -> 'decided' -> 19 ->> 'at')::timestamptz < now() - interval '2 hours') then
     raise exception 'FAIL: owner decided feed %', t; end if;
   if t like '%Rls86 too old%' or t like '%Rls86 still open%' then raise exception 'FAIL: decided feed has old or open rows'; end if;
   if jsonb_array_length(f -> 'decided') > 20 then raise exception 'FAIL: decided feed over 20'; end if;

@@ -25,18 +25,17 @@ import type { Ctx } from '../modules/types';
 import { plural } from './needs';
 import { editStatus, shootStatus } from '../lib/status';
 import { isLate, setTaskDone } from '../lib/tasks';
-import { setupNeeds } from '../lib/syncsetup';
 import { ackTicket } from '../lib/crewflow';
 import { doneUploading } from '../lib/mega';
 import { logHours } from '../lib/data';
 import { confirmCall } from '../lib/shoots';
 import { megaAppHint, megaNote } from './megastep';
-import { askRows } from './onboardasks';
-import { feedRows, isAgentAsk } from './feedneeds';
 import '../styles/crewflow.css';
 import '../styles/megastep.css';
 import '../styles/agentasks.css';
-import { crewBriefNeeds, dayOfBrief, ownerBriefNeeds } from './briefhome';
+import { crewBriefNeeds, dayOfBrief } from './briefhome';
+import { focusBlock, decidedFeed } from './focus';
+import { openFocus, type FocusData } from '../lib/focus';
 
 export type Act = (fn: () => Promise<string | null>, ok: string) => Promise<void>;
 
@@ -283,26 +282,9 @@ function crewNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   return out;
 }
 
-function ownerNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
-  const n = d.needs;
-  if (!n) return [];
-  const rows: [number, number, [string, string], string, string, string, () => void][] = [
-    [n.late_edits, 0, ['Late', 'dg'], `${n.late_edits} ${plural(n.late_edits, 'edit')} past due`, 'Edit queue', 'Open', () => ctx.go('creative', 'queue')],
-    [n.unstaffed, 1, ['Gap', 'wn'], `${n.unstaffed} ${plural(n.unstaffed, 'shoot')} with no crew`, 'Next 3 days', 'Assign', () => ctx.go('shoots')],
-    // With 0049 claims are rows in the Onboarding group below.
-    [d.asks ? 0 : n.claims, 2, ['Claim', 'dg'], `${n.claims} ${plural(n.claims, 'sign-in')} to approve`, 'Name claims', 'Approve', () => ctx.go('crewhub', 'approvals')],
-    [n.hours, 2, ['Hours', 'in'], `${n.hours} hour ${plural(n.hours, 'log')} to approve`, `${n.hours_h}h waiting`, 'Review', () => ctx.go('pay')],
-    [n.requests, 2, ['Ask', 'in'], `${n.requests} crew ${plural(n.requests, 'request')}`, 'Ask Zuhayr', 'Reply', () => ctx.go('crewhub', 'requests')],
-    [n.decisions, 2, ['Decide', 'in'], `${n.decisions} ${plural(n.decisions, 'decision')} waiting`, 'Office', 'Open', () => ctx.go('office', 'decisions')],
-    [n.payroll, 2, ['Payroll', 'in'], `${n.payroll} pay ${plural(n.payroll, 'period')} ready`, 'Ready to close', 'Open', () => ctx.go('payroll', 'periods')],
-    [d.intake?.n ?? 0, 3, ['New', 'in'], `${d.intake?.n ?? 0} new ${plural(d.intake?.n ?? 0, 'booking')}`, (d.intake?.list ?? []).map((x) => x.who).filter(Boolean).join(', ') || 'Booking intake', 'Open', () => ctx.go('booking')],
-    [n.past, 3, ['Old', 'wn'], `${n.past} past ${plural(n.past, 'job')} still open`, 'Command', 'Open', () => ctx.go('dash', 'past')],
-  ];
-  // Setup waiting on Zuhayr (F24): calm, with the one-line fix. Real sync failures stay red in the header.
-  const setup: NeedRow[] = setupNeeds(d.sync?.state ?? []).map((x) => ({ rank: 2.5, chip: ['Setup', 'in'] as [string, string],
-    title: `Needs setup: ${x.what}`, detail: x.fix, actions: [go('Details', () => ctx.go('dash', 'sync'))] }));
-  return [...rows.filter((r) => r[0] > 0).map(([, rank, chip, title, detail, label, fn]) => ({ rank, chip, title, detail, actions: [go(label, fn)] })), ...setup, ...ownerBriefNeeds(d.briefs, ctx, d.today), ...teamTaskNeeds(d, ctx)];
-}
+// F72: Zuhayr's Needs you is his focus list only (focusBlock, screens/focus.ts). The counts that
+// used to sit here (late edits, gaps, claims, hours, requests, decisions, payroll, intake, setup,
+// agent asks, onboarding steps, "not tickets yet") live on their own pages and Remote → Sales.
 
 /** Zuhayr / Huzaifa: crew tasks that are late, and ones done in the last day (0036). */
 function teamTaskNeeds(d: HomeData, ctx: Ctx): NeedRow[] {
@@ -332,43 +314,6 @@ function partnerNeeds(d: HomeData, ctx: Ctx, act: Act): NeedRow[] {
   if (d.intake?.n) out.push({ rank: 3, chip: ['New', 'in'], title: `${d.intake.n} new ${plural(d.intake.n, 'booking')}`, detail: 'Booking intake', actions: [go('Open', () => ctx.go('booking'))] });
   out.push(...teamTaskNeeds(d, ctx));
   return out;
-}
-
-/**
- * F64: every agent ask (tasks agents sent, "New agent: X") as one card, "Agents need you (N)". Open
- * shows the rows under it, each with its own buttons. The server only sends open, not-snoozed asks
- * from the last 7 days (0076: older ones expire), so N is what's really waiting.
- */
-function agentsCard(rows: NeedRow[]): NeedRow | null {
-  if (!rows.length) return null;
-  const sub = h('div', { class: 'nlist nsub', hidden: true }, ...rows.sort((a, b) => a.rank - b.rank).map((r) => h('div', { class: 'nrow' },
-    h('span', { class: `chip ${r.chip[1]} nrow-chip` }, r.chip[0]),
-    h('div', { class: 'nrow-t' }, h('b', {}, r.title), h('span', { class: 'faint' }, r.detail)),
-    h('div', { class: 'nrow-a' }, ...r.actions))));
-  const open = h('button', { type: 'button', class: 'btn small primary', 'aria-expanded': 'false' }, 'Open') as HTMLButtonElement;
-  open.onclick = () => {
-    sub.hidden = !sub.hidden;
-    open.textContent = sub.hidden ? 'Open' : 'Hide';
-    open.setAttribute('aria-expanded', String(!sub.hidden));
-  };
-  return { rank: 1.1, wide: true, chip: ['Agents', 'in'], title: `Agents need you (${rows.length})`,
-    detail: [...new Set(rows.map((r) => r.title.replace(/^New agent: /, '')))].slice(0, 2).join(' · '), actions: [open], more: sub };
-}
-
-/** Zuhayr's Needs you lists: the main rows (agent asks as one card), onboarding steps, "not tickets yet". */
-function ownerLists(d: HomeData, ctx: Ctx): { rows: NeedRow[]; ob: NeedRow[]; bk: NeedRow[] } {
-  const feed = d.feed ?? [];
-  const agents = agentsCard(feedRows(feed.filter(isAgentAsk), ctx, later));
-  const rows = [...ownerNeeds(d, ctx), ...feedRows(feed.filter((n) => !isAgentAsk(n)), ctx, later), ...(agents ? [agents] : [])];
-  // Every onboarding step that needs him, as one group (0049).
-  const ob: NeedRow[] = askRows(d.asks ?? [], ctx, later).map((r, i) => ({ ...r, rank: i, wide: true }));
-  // Grey tickets live on Schedule since 0065 (Zuhayr 12/13): Home keeps a count with a way there.
-  // F62: they open in the Tickets screen's To-ticket inbox, which lists every one whatever its date.
-  const nb = (d.proposals ?? []).length;
-  const bk: NeedRow[] = nb ? [{ rank: 0, wide: true, chip: ['From texts', 'wn'], title: `${nb} not tickets yet`,
-    detail: 'Make a ticket, a retainer or a meeting, or dismiss.',
-    actions: [h('button', { type: 'button', class: 'btn small primary', onclick: (() => ctx.go('tickets', 'toticket')) as EventListener }, 'Open')] }] : [];
-  return { rows, ob, bk };
 }
 
 function needsBlock(rows: NeedRow[], onboarding: NeedRow[] = [], book: NeedRow[] = []): HTMLElement {
@@ -473,11 +418,8 @@ export function smartCrew(d: HomeData, ctx: Ctx, act: Act, now = Date.now(), fir
   return { label: 'Grab a job', icon: 'up', run: () => (document.getElementById('sec-jobs') ? scrollTo('sec-jobs') : ctx.go('jobs')) };
 }
 
-function smartOwner(d: HomeData, ctx: Ctx): Smart {
-  const n = d.needs;
-  const approvals = (n?.claims ?? 0) + (n?.hours ?? 0);
-  if (approvals) return { label: `Review ${approvals} ${plural(approvals, 'approval')}`, icon: 'check', run: () => (n!.claims ? ctx.go('crewhub', 'approvals') : ctx.go('pay')) };
-  if (n?.unstaffed) return { label: 'Assign gap', icon: 'go', run: () => ctx.go('shoots') };
+// F72: no approvals or gaps here (those were asks): the button just opens the schedule.
+function smartOwner(ctx: Ctx): Smart {
   return { label: 'Open schedule', icon: 'film', run: () => ctx.go('schedule') };
 }
 
@@ -511,25 +453,26 @@ function firstFor(rows: NeedRow[]): NeedRow | undefined {
   return [...rows].sort((a, b) => r(a) - r(b))[0];
 }
 
-/** Glance, hero, shortcuts, Needs you, context block and the smart button, for this role. */
-export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean): HTMLElement {
+/**
+ * Glance, hero, shortcuts, Needs you, context block and the smart button, for this role.
+ * Zuhayr (F72): Needs you is his focus list (fd from home_focus(), undefined while it loads), then
+ * the "Decided by agents" feed, info only. onFocus gets the count left after a Done tick.
+ */
+export function frame(d: HomeData, ctx: Ctx, act: Act, offline: boolean, fd?: FocusData | null, onFocus?: (n: number) => void): HTMLElement {
   const role = d.role;
   const hero = role === 'owner' ? ownerHero(d, ctx) : role === 'partner' ? partnerHero(d, ctx) : crewHero(d, ctx, act);
-  const own = role === 'owner' ? ownerLists(d, ctx) : null;
-  const rows = own ? own.rows : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
-  const ob = own?.ob ?? [], bk = own?.bk ?? [];
-  const needs = needsBlock(rows, ob, bk);
+  const rows = role === 'owner' ? [] : role === 'partner' ? partnerNeeds(d, ctx, act) : crewNeeds(d, ctx, act);
+  const needs = role === 'owner'
+    ? [focusBlock(fd, onFocus), decidedFeed(fd === undefined ? undefined : fd === null ? null : fd.decided)]
+    : [needsBlock(rows)];
   const context = role === 'partner' ? editQueue(d, ctx) : weekStrip(d, ctx);
-  const smart = role === 'owner' ? smartOwner(d, ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));
-  return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, needs, context, smartButton(smart));
+  const smart = role === 'owner' ? smartOwner(ctx) : role === 'partner' ? smartPartner(d, ctx) : smartCrew(d, ctx, act, Date.now(), firstFor(rows));
+  return h('div', { class: 'frame' }, glance(d, ctx, offline), ...hero, ...needs, context, smartButton(smart));
 }
 
-/** Zuhayr's Needs you total for the Remote summary on Home: the same rows and cards Needs you draws
- *  (main list + onboarding steps + the one "not tickets yet" card). */
-/** F68: the same number as the Needs you header (its rows), so Remote's strip and the header
- *  agree. Onboarding and Add to schedule? keep their own counts. */
-export function ownerNeedsTotal(d: HomeData, ctx: Ctx): number {
-  return ownerLists(d, ctx).rows.length;
+/** F72: Zuhayr's Needs you total (Remote strip, header bell) = focus items still showing on this phone. */
+export function ownerNeedsTotal(fd: FocusData | null | undefined): number {
+  return openFocus(fd ?? null).length;
 }
 
 /** Loading: the same blocks as stripe-shimmer skeletons. */

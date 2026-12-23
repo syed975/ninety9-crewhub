@@ -8674,6 +8674,67 @@ begin
   if (select count(*) from public.sales_finalizations where business in ('Newname84 Person', 'Othername84 Person', 'Rls84 Lead One')) <> 1 then raise exception 'FAIL: booked twice (0085)'; end if;
 end $$;
 update public.settings set auto_book = false where id = 1;
+-- ================================================================ 86 Focus list on Home (F72)
+-- home_focus(): owner gets the focus list (from brain_snapshot) + the "Decided by agents" feed;
+-- partner the feed only, no $ without partner_money; crew and anon nothing. nav_badges focus = items.
+reset role;
+insert into public.sales_agents (id, name, kind, active, sort) values
+  ('00000000-0000-0000-0000-0000008600a1', 'Rls86 Agent', 'sales', true, 986)
+on conflict (id) do nothing;
+insert into public.brain_snapshot (id, data) values (1, '{}'::jsonb) on conflict (id) do nothing;
+update public.brain_snapshot set data = data || jsonb_build_object(
+  'focus', jsonb_build_object('updated', 'rls86', 'updated_at', null, 'items', jsonb_build_array(
+    jsonb_build_object('n', 1, 'title', 'Rls86 first', 'detail', 'Call ($1,200/mo)'),
+    jsonb_build_object('n', 2, 'title', 'Rls86 second', 'detail', null))),
+  'decided', jsonb_build_array(
+    jsonb_build_object('agent', 'Rls86 Agent', 'at', to_char(now() - interval '1 hour', 'YYYY-MM-DD"T"HH24:MI:SSOF'), 'text', 'Rls86 quoted $500 to a lead'),
+    jsonb_build_object('agent', 'Rls86 Agent', 'at', to_char(now() - interval '3 days', 'YYYY-MM-DD"T"HH24:MI:SSOF'), 'text', 'Rls86 too old')))
+ where id = 1;
+insert into public.agent_reports (agent_id, kind, title, src_key, state, at, decided_at) values
+  ('00000000-0000-0000-0000-0000008600a1', 'task', 'Rls86 closed by agent', 'progress:rls86-run', 'done', now() - interval '2 hours', now() - interval '2 hours'),
+  ('00000000-0000-0000-0000-0000008600a1', 'task', 'Rls86 ran out', 'rls86-expired', 'expired', now() - interval '8 days', now() - interval '30 minutes'),
+  ('00000000-0000-0000-0000-0000008600a1', 'task', 'Rls86 still open', 'rls86-open', 'open', now(), null);
+do $$ begin
+  if has_function_privilege('anon', 'public.home_focus()', 'execute') then raise exception 'FAIL: anon can call home_focus'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb; t text;
+begin
+  f := public.home_focus();
+  if f is null or jsonb_array_length(f -> 'focus' -> 'items') <> 2 or f -> 'focus' -> 'items' -> 0 ->> 'title' <> 'Rls86 first' then
+    raise exception 'FAIL: owner home_focus focus %', f -> 'focus'; end if;
+  t := (f -> 'decided')::text;
+  if t not like '%Rls86 quoted $500%' or t not like '%Sorted it out: Rls86 closed by agent%' or t not like '%Expired after 7 days: Rls86 ran out%' then
+    raise exception 'FAIL: owner decided feed %', t; end if;
+  if t like '%Rls86 too old%' or t like '%Rls86 still open%' then raise exception 'FAIL: decided feed has old or open rows'; end if;
+  if jsonb_array_length(f -> 'decided') > 20 then raise exception 'FAIL: decided feed over 20'; end if;
+  if (public.nav_badges() ->> 'focus')::int <> 2 then raise exception 'FAIL: nav_badges focus %', public.nav_badges(); end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb;
+begin
+  f := public.home_focus();
+  if f is null or f -> 'focus' <> 'null'::jsonb then raise exception 'FAIL: partner gets the focus list %', f -> 'focus'; end if;
+  if (f -> 'decided')::text not like '%Rls86 quoted%' then raise exception 'FAIL: partner has no decided feed'; end if;
+  if not public.partner_sees_money() and (f -> 'decided')::text like '%$500%' then raise exception 'FAIL: partner sees $ in decided'; end if;
+  if public.nav_badges() ? 'focus' then raise exception 'FAIL: partner gets the focus badge'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if public.home_focus() is not null then raise exception 'FAIL: crew gets home_focus'; end if;
+  if public.nav_badges() ? 'focus' then raise exception 'FAIL: crew gets the focus badge'; end if;
+  if exists (select 1 from public.brain_snapshot) then raise exception 'FAIL: crew reads brain_snapshot'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select public.home_focus()$q$, 'permission denied');
+end $$;
+reset role;
 
 select 'RLS OK' as result;
 rollback;

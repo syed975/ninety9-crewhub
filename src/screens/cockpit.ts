@@ -18,6 +18,7 @@
 // green done, red failed. A press only writes a remote_commands row; the server fires the Remote
 // runner and the agents. Live state comes from Realtime, plus a 10 s re-read only while a press is
 // open. One call loads the screen (cockpit_view, 0071: cockpit_panel with Booked and Today fixed).
+import { movedAsks } from './remoteasks';
 import '../styles/cockpit.css';
 import '../styles/remotefinish.css'; // F59
 import { h } from '../lib/dom';
@@ -605,6 +606,13 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
         h('span', { class: 'grow' }, h('b', {}, 'Click sound'), h('span', { class: 'meta block' }, 'A short click and buzz on every press')), snd));
   }
 
+  // F72: the asks that left Home (agent asks, onboarding steps), made once and kept across redraws.
+  let movedEl: HTMLElement | null = null;
+  function moved(): HTMLElement {
+    movedEl ??= movedAsks(ctx, new Set(st!.decisions.map((d) => d.key)));
+    return movedEl;
+  }
+
   // F68: the panels in folding groups, most used first (remotegroups.ts). Hot leads stay on top.
   function groups(): HTMLElement[] {
     const nApprove = st!.approve.length + st!.decisions.length;
@@ -612,7 +620,7 @@ export function mountCockpit(ctx: Ctx, host: HTMLElement): void {
     const owes = st!.money.owes.length;
     return [
       ckGroup('schedule', 'Schedule', null, '', [today(), drop()]),
-      ckGroup('sales', 'Sales', nApprove ? `${nApprove} waiting` : null, nApprove ? 'warn' : '', [approve(), decisions()]),
+      ckGroup('sales', 'Sales', nApprove ? `${nApprove} waiting` : null, nApprove ? 'warn' : '', [approve(), decisions(), moved()]),
       ckGroup('money', 'Money', owes ? `${owes} owe us` : null, '', [gauge()]),
       ckGroup('agents', 'Agents', agentLine, agentLine && /failed/.test(agentLine) ? 'danger' : agentLine && /need/.test(agentLine) ? 'warn' : '',
         [board.el, command(), actions(), master(), activity()], wantAgents),

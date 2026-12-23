@@ -1,6 +1,6 @@
 // deno test: Agents board words (F70). Totals line, columns, the "usual" hint, the header line.
-import { deepStrictEqual as assertEquals } from 'node:assert/strict';
-import { boardLine, columnOf, countsLine, usualHint, type BoardAgent } from '../../src/lib/agentwords.ts';
+import { deepStrictEqual as assertEquals, ok } from 'node:assert/strict';
+import { boardLine, columnOf, countsLine, scheduled, usualHint, type BoardAgent } from '../../src/lib/agentwords.ts';
 
 const A = (over: Partial<BoardAgent>): BoardAgent => ({
   id: 'a', key: 'email', label: 'Email', name: 'Email Manager', paused: false, state: null, run: null, step: null, done: null, total: null,
@@ -35,4 +35,14 @@ Deno.test('usualHint and boardLine', () => {
   assertEquals(boardLine(3, 1, 1), '3 running · 1 needs you · 1 failed');
   assertEquals(boardLine(0, 2, 0), '2 need you');
   assertEquals(boardLine(0, 0, 0), 'All quiet');
+});
+
+Deno.test('scheduled: a next run ahead or within 36 h counts; none, stale or paused is "Not scheduled" (F71)', () => {
+  const now = Date.parse('2026-12-20T18:00:00Z');
+  const iso = (h: number) => new Date(now + h * 3600e3).toISOString();
+  ok(scheduled({ paused: false, next_run: iso(2) }, now));
+  ok(scheduled({ paused: false, next_run: iso(-30) }, now));
+  ok(!scheduled({ paused: false, next_run: iso(-48) }, now));
+  ok(!scheduled({ paused: false, next_run: null }, now));
+  ok(!scheduled({ paused: true, next_run: iso(2) }, now));
 });

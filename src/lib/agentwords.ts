@@ -56,6 +56,14 @@ export function columnOf(a: BoardAgent, today: string): Col {
   return 'next';
 }
 
+/** F71: an agent we expect to run: not paused, with a next run on its schedule (one more than 36 h in
+ *  the past is a schedule that stopped). Others show grey "Not scheduled" in Up next, below the rest.
+ *  Same rule as expected() in supabase/functions/_shared/health_rules.ts (Health → Agents). */
+export function scheduled(a: Pick<BoardAgent, 'paused' | 'next_run'>, now = Date.now()): boolean {
+  const n = a.next_run ? Date.parse(a.next_run) : NaN;
+  return !a.paused && !isNaN(n) && n > now - 36 * 3600e3;
+}
+
 /** "Above usual" / "Below usual" / "About usual" from today's wins vs the 7-day daily average. null without history. */
 export function usualHint(today: number, avg7: number): string | null {
   if (!avg7) return null;

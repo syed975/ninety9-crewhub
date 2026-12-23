@@ -37,7 +37,9 @@ export async function sendEmailLink(email: string): Promise<string | null> {
 export async function signInWithGoogle(): Promise<string | null> {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
-    options: { redirectTo: redirectTo() },
+    // Always show Google's account picker, so a browser signed into the wrong
+    // Google account doesn't log in with it automatically.
+    options: { redirectTo: redirectTo(), queryParams: { prompt: 'select_account' } },
   });
   return error ? error.message : null;
 }

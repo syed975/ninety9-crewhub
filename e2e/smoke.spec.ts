@@ -52,15 +52,17 @@ for (const role of ['owner', 'partner', 'crew'] as Role[]) {
   });
 }
 
-test('a release while the app is open: "Update ready, tap to reload"', async ({ browser }, info) => {
+test('a release installs itself once, then falls back to "Update ready, tap to reload"', async ({ browser }, info) => {
   const ctx = await browser.newContext({ ...info.project.use, serviceWorkers: 'block' });
   await fakeSupabase(ctx, 'crew');
   await ctx.route('**/version.json', (r) => r.fulfill({ contentType: 'application/json', body: '{"build":"newer"}' }));
   const page = await ctx.newPage();
   const errors = await open(page);
   await settled(page, 'crew Home');
-  // Coming back to the app checks which release is live (src/lib/update.ts).
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  // A newer release reloads the app by itself once (src/lib/update.ts, 12/20)...
+  // The reload can land mid-read ("execution context destroyed"): treat that as not yet and read again.
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('slate-auto-reload')).catch(() => null), { timeout: 15_000 }).toBe('newer');
+  // ...and if the server still says newer after that (never loops), the bar is the fallback.
   const bar = page.getByRole('button', { name: 'Update ready, tap to reload' });
   await expect(bar).toBeVisible();
   await bar.click();

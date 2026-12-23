@@ -7,8 +7,8 @@
 //   dealDeskBody()   the 'finalize' command text to Deal Desk (has the price: brain only).
 //   dispatchRequest  repository_dispatch "brain-sync" so a command lands in the brain in ~1 min.
 import { projectRef } from './mega_dispatch.ts';
-import { SHOOT_PROPS, TZ } from './mapping.ts';
-import type { NotionProp } from './notion.ts';
+import { centralParts, SHOOT_PROPS, TZ } from './mapping.ts';
+import { dateRange, type NotionPage, type NotionProp, plain, relationIds } from './notion.ts';
 
 export type Schema = Record<string, { type: string; [k: string]: unknown }>;
 
@@ -80,6 +80,23 @@ export function typeOptions(schema: Schema): string[] {
   const p = schema[SHOOT_PROPS.type] as { type: string; select?: { options?: { name: string }[] }; multi_select?: { options?: { name: string }[] } } | undefined;
   const opts = p?.select?.options ?? p?.multi_select?.options ?? [];
   return opts.map((o) => o.name).filter(Boolean).slice(0, 40);
+}
+
+const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
+/** Notion filter for Shoots near a day (two days, since a Central evening is already the next day in UTC). */
+export const shootsNear = (day: string) => ({ and: [
+  { property: SHOOT_PROPS.date, date: { on_or_after: day } },
+  { property: SHOOT_PROPS.date, date: { on_or_before: new Date(Date.parse(day + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10) } }] });
+/**
+ * The Shoot that already is this booking (0085): that Central day, not cancelled, with the same Lead or
+ * the client's full name in its title. Deal Desk may have made it before our sync has seen it.
+ */
+export function sameShoot(f: Final, pages: NotionPage[]): NotionPage | null {
+  const P = SHOOT_PROPS, name = key(f.business), lead = key(f.lead_notion_id ?? '');
+  return pages.find((p) => centralParts(dateRange(p.properties[P.date]).start).day === f.day
+    && !/cancel/i.test(plain(p.properties[P.stage]))
+    && ((lead !== '' && relationIds(p.properties[P.lead]).some((id) => key(id) === lead))
+      || (name.length >= 4 && key(plain(p.properties[P.title])).includes(name)))) ?? null;
 }
 
 /** Notion Shoots properties for a finalized lead. Crew empty → no Crew value → open tickets. */

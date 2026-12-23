@@ -27,6 +27,7 @@ import { openLink } from '../lib/deeplink';
 import { saveAnswer } from '../lib/office';
 import { openShoot } from '../lib/shootlink';
 import { STEP_LABEL } from '../lib/team';
+import { pushNudge } from './pushnudge';
 import { ago, centralAt, clock, countdown } from '../lib/when';
 import { onboardingCard as onboardingChecklist } from './onboarding';
 import { openTicketsView } from './tickets';
@@ -39,6 +40,7 @@ import { undoable, whenSettled } from '../lib/undo';
 import { requestStatus } from '../lib/status';
 import { myShootsCard } from './mycrew'; // F68
 import { weekGlance } from './glance'; // F68
+import { loadFocus, savedFocus, type FocusData } from '../lib/focus'; // F72
 
 // ---------------------------------------------------------------- cards
 
@@ -90,7 +92,8 @@ const CARDS: Record<string, CardDef> = {
 // top is the same list) and no Numbers (This week above Remote; pay owed is on Team > Money). Crew: My shoots right under the day.
 const DEFAULTS: Record<'owner' | 'partner' | 'crew' | 'editor', string[]> = {
   // F70: no Today / Next 7 days for Zuhayr either: the top band already shows both.
-  owner: ['decisions', 'intake', 'crewnow', 'sync'], // F68: Numbers -> This week (glance.ts)
+  // F72: no Decisions or Booking intake on Zuhayr's Home (asks): Needs you is his focus list only.
+  owner: ['crewnow', 'sync'], // F68: Numbers -> This week (glance.ts)
   partner: ['creative', 'next', 'sched', 'load', 'intake', 'day', 'offers', 'week', 'posts'],
   crew: ['next', 'day', 'offers', 'mine', 'jobs', 'edits', 'week', 'posts', 'requests', 'onboarding'],
   editor: ['edits', 'review', 'deliv', 'next', 'day', 'offers', 'mine', 'jobs', 'week', 'posts', 'requests', 'onboarding'],
@@ -119,7 +122,10 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   const root = h('div', { class: 'home' });
   const head = h('div', { class: 'home-head' });
   const cards = h('div', { class: 'home-cards' });
-  root.append(head, cards);
+  // F71: crew with no notifications anywhere get one "Turn on notifications" card above the frame
+  // (pushnudge.ts): it's how call times reach them, so it sits where they look first. Gone once on.
+  const pn = me.role === 'crew' ? h('div', { class: 'pn-host' }) : null;
+  root.append(...[pn, head, cards].filter((x): x is HTMLElement => !!x));
   // Zuhayr: the Command sections sit right under the frame (src/screens/command). F49: loaded only
   // once Home's own call is back and the block is on screen, never alongside Home's call.
   // Crew and partner never load that code.
@@ -134,11 +140,17 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
 
   let data = await savedHome(me.id);
   let offline = false;
+  // F72: Zuhayr's focus list + Decided by agents (home_focus(), 0086). undefined = not loaded yet.
+  let fd: FocusData | null | undefined = owner ? savedFocus() ?? undefined : undefined;
+  const focusCount = (n: number) => {
+    window.dispatchEvent(new CustomEvent('crewhub:badges', { detail: { focus: n } }));
+    document.querySelector('#rs-needs b')?.replaceChildren(String(n));
+  };
 
   const draw = () => {
     if (!data) { head.replaceChildren(frameSkeleton(null, ctx)); cards.replaceChildren(); return; }
     // The "Now, Next, Needs you" frame on top (homeframe.ts), every other card under it.
-    head.replaceChildren(frame(data, ctx, act, offline), asOf(data.at, offline));
+    head.replaceChildren(frame(data, ctx, act, offline, fd, focusCount), asOf(data.at, offline));
     myColor(data.color);
     if (editing) { cards.replaceChildren(editor(data, ctx, () => { editing = false; draw(); })); return; }
     const { order, hidden } = arrange(data, layoutFor(me.id, data.layout));
@@ -147,21 +159,24 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
     const shown = order.filter((k) => !hidden.has(k) && !skip.includes(k) && !(cmd && k === 'decisions'));
     const els = shown.map((k) => card(k, data!, ctx, act));
     const quiet = shown.filter((_, i) => !els[i]).map((k) => CARDS[k].title);
-    if (rc) rc.replaceChildren(remoteSummary(data, ctx, ownerNeedsTotal(data, ctx)));
+    if (rc) rc.replaceChildren(remoteSummary(data, ctx, ownerNeedsTotal(fd)));
     cards.replaceChildren(...(cmd && rc && wk ? [wk, rc, cmd, h('h2', { class: 'home-more' }, 'Also on Home')] : []), ...els.filter((x): x is HTMLElement => !!x),
       h('div', { class: 'home-foot' },
         quiet.length ? h('p', { class: 'meta muted' }, `${quiet.join(', ')}: nothing right now.`) : null,
         h('div', { class: 'row-line' },
           h('button', { type: 'button', class: 'btn small', onclick: (() => { editing = true; draw(); }) as EventListener }, 'Edit home layout'),
           hidden.size ? h('span', { class: 'meta muted' }, `${hidden.size} hidden by you`) : null)));
-    window.dispatchEvent(new CustomEvent('crewhub:badges', { detail: homeBadges(data) }));
+    window.dispatchEvent(new CustomEvent('crewhub:badges', { detail: { ...homeBadges(data), ...(owner ? { focus: ownerNeedsTotal(fd) } : {}) } }));
     // Zuhayr's sync dot in the top bar uses Home's sync state (no sync_state / sync_log reads on Home).
     if (data.sync) window.dispatchEvent(new CustomEvent('crewhub:sync', { detail: data.sync.state }));
   };
 
   // Ask the server again and redraw in place. Used on open, on Realtime changes and after actions.
   const reload = async () => {
+    // Zuhayr: his focus list comes in alongside Home's own call (not after it).
+    const f = owner ? loadFocus(true).then((x) => { fd = x ?? fd ?? null; }) : null;
     const fresh = await fetchHome(me.id, me.role);
+    await f;
     if (fresh) { data = fresh; offline = false; } else offline = true;
     draw();
   };
@@ -174,8 +189,12 @@ export async function homeScreen(ctx: Ctx): Promise<HTMLElement> {
   };
 
   draw();
-  const loaded = homeIsFresh(me.id) ? Promise.resolve() : reload();
+  const fresh0 = homeIsFresh(me.id);
+  const loaded = fresh0 ? Promise.resolve() : reload();
+  // Home itself was fresh enough to skip the call: still get the focus list (cached 20 s in lib/focus.ts).
+  if (owner && fresh0) void loadFocus().then((x) => { fd = x ?? fd ?? null; if (root.isConnected && !editing) draw(); });
   if (wk) void loaded.then(() => { if (!wk.firstChild) wk.replaceChildren(weekGlance(ctx)); });
+  if (pn) void loaded.then(() => pushNudge(ctx)).then((el) => { if (el) pn.replaceChildren(el); });
   if (cmd) void loaded.then(() => whenNear(cmd, () => {
     cmd.classList.remove('cc-wait');
     void import('./command/index').then((m) => m.mountCommand(ctx, cmd));

@@ -107,5 +107,5 @@ onAuthChange(() => { void render(); });
 void render();
 // Offline support + push. Registered after the first render so it never slows sign-in.
 void registerServiceWorker();
-// F69: a release while the app is open shows "Update ready, tap to reload".
+// F69 + 12/20: releases install themselves (lib/update.ts): reload in the background or on return; the bar only while someone is typing.
 watchReleases();

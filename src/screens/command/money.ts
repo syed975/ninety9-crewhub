@@ -70,7 +70,8 @@ function team(d: CC, env: Env): HTMLElement {
         const [tone, word] = state(x);
         return h('div', { class: 'cc-chat', title: x.last_line ?? undefined }, h('b', {}, x.chat || x.role), h('span', { class: 'chip ' + tone }, word), h('small', {}, x.last_at ? ago(x.last_at) : 'silent today'));
       })))),
-    card('Open handoffs', list(env, ho?.list, 'No open handoffs.', (r: CcHandoff[]) => h('ul', { class: 'cc-ho' }, ...[...r].sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9')).map((x) =>
+    // F72: handoffs to Zuhayr are asks; they're on Remote → Sales, not on Home.
+    card('Open handoffs', list(env, ho?.list?.filter((x) => !/^(syed|zuhayr)$/i.test(x.to)), 'No open handoffs.', (r: CcHandoff[]) => h('ul', { class: 'cc-ho' }, ...[...r].sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9')).map((x) =>
       h('li', { class: x.overdue ? 'late' : '' }, h('span', {}, x.title), h('small', {}, `to ${x.to === 'Syed' ? 'Zuhayr' : x.to}${x.due ? ' · ' + dayShort(x.due) : ''}${x.overdue ? ' · overdue' : ''}`)))))));
 }
 

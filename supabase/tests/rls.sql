@@ -1899,7 +1899,8 @@ do $$
 begin
   if (select count(*) from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000c2' and step = 'w9' and done) <> 1 then
     raise exception 'FAIL: owner cannot see crew onboarding'; end if;
-  if exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000a1') then
+  -- 0083: the owner has only the push step.
+  if exists (select 1 from public.onboarding_progress() where person_id = '00000000-0000-0000-0000-0000000000a1' and step <> 'push') then
     raise exception 'FAIL: owner has an onboarding checklist'; end if;
 end $$;
 
@@ -5314,8 +5315,9 @@ begin
   insert into public.booking_proposals (source, source_id, client, day, start_time, confidence)
   values ('Agent', 'rls54-dup-direct', 'Rlsfiftyfourd Delta', public.central_today() + 54, '11 AM', 'CONFIRMED');
   perform public.auto_book_run();
-  if (select status from public.booking_proposals where source_id = 'rls54-dup-direct') <> 'open'
-     or (select auto_skip from public.booking_proposals where source_id = 'rls54-dup-direct') <> 'Already on the schedule that day' then
+  -- 0085: it is that Shoot, so the proposal is settled, not left grey.
+  if (select status || '|' || shoot_id from public.booking_proposals where source_id = 'rls54-dup-direct') is distinct from 'booked|00000000-0000-0000-0000-0000000054a1'
+     or exists (select 1 from public.sales_finalizations where business = 'Rlsfiftyfourd Delta') then
     raise exception 'FAIL: auto_book_run booked a client already on the schedule'; end if;
   if (select status from public.booking_proposals where client = 'Zzrlsunknown Person') <> 'open' then raise exception 'FAIL: an unknown client was auto-booked'; end if;
   if (select proposal_id from public.agent_reports where ref = 'rls54-b1') is null then raise exception 'FAIL: booking report not linked to its proposal'; end if;
@@ -6762,9 +6764,14 @@ begin
     jsonb_build_object('v', 1, 'agent', 'Slate Drop', 'kind', 'booking', 'title', 'Edit: Rlssixtyseven Edit', 'ref', 'rls67-edit',
       'data', jsonb_build_object('type', 'edit', 'client', 'Rlssixtyseven Edit', 'date', (public.central_today() + 5)::text))));
   if (select count(*) from public.booking_proposals where client like 'Rlssixtyseven %') <> 5 then raise exception 'FAIL: F55 bookings not all in: %', r; end if;
-  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Won' and source = 'Deal Desk' and status = 'open'
+  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Won' and source = 'Deal Desk' and status = 'added'
                    and kind_of = 'shoot' and price = 1500 and deposit = 750 and won_by = 'Deal Desk' and confidence = 'CONFIRMED') then
-    raise exception 'FAIL: Deal Desk win not a grey ticket (or auto-booked)'; end if;
+    raise exception 'FAIL: confirmed Deal Desk win not booked (0085)'; end if;
+  if not exists (select 1 from public.sales_finalizations where business = 'Rlssixtyseven Won' and auto and price = 1500 and deposit = 750) then
+    raise exception 'FAIL: Deal Desk price or deposit lost (0085)'; end if;
+  -- Undone (as auto_book_undo leaves it): grey again for the card checks below, and never booked again.
+  delete from public.sales_finalizations where business = 'Rlssixtyseven Won';
+  update public.booking_proposals set status = 'open', finalization_id = null, decided_at = null, auto_undone_at = now() where client = 'Rlssixtyseven Won';
   if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Texter' and status = 'added' and auto_booked_at is not null) then
     raise exception 'FAIL: auto-book from texts stopped working'; end if;
   if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Retainer' and source = 'Drop' and status = 'open' and day is null
@@ -6774,10 +6781,10 @@ begin
                    and minutes = 45 and link = 'https://meet.example.test/rls67' and status = 'open') then
     raise exception 'FAIL: drop meeting fields'; end if;
   if (select kind_of from public.booking_proposals where client = 'Rlssixtyseven Edit') <> 'edit' then raise exception 'FAIL: edit type'; end if;
-  -- A CONFIRMED drop or win stays waiting even when auto-book runs again.
+  -- An undone win and a CONFIRMED retainer stay waiting when auto-book runs again (0085: only shoots book themselves).
   perform public.auto_book_run();
   if exists (select 1 from public.booking_proposals where client in ('Rlssixtyseven Won', 'Rlssixtyseven Retainer') and status <> 'open') then
-    raise exception 'FAIL: a drop or Deal Desk win was auto-booked'; end if;
+    raise exception 'FAIL: an undone win or a retainer was auto-booked'; end if;
   -- recurring_dates: biweekly every other week, monthly once a month.
   if public.retainer_label('biweekly', 2) <> '2 weeks on Tuesday' or public.bp_cadence('Monthly') <> 'monthly' or public.bp_weekday('sunday') <> 7 then
     raise exception 'FAIL: F55 parsing helpers'; end if;
@@ -7782,11 +7789,12 @@ do $$
 declare n int; d int;
 begin
   if exists (select 1 from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f4') then raise exception 'FAIL: inactive crew on the Onboarding list'; end if;
-  if (select count(*) filter (where o.done) from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
-        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3')) <> 27
-     or exists (select 1 from public.onboarding_progress() o where o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+  -- 0083: working crew have every step but 'push' done (push needs a real subscription).
+  if (select count(*) filter (where o.done) from public.onboarding_progress() o where o.step <> 'push' and o.person_id in ('00000000-0000-0000-0000-0000007200f1',
+        '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3')) <> 24
+     or exists (select 1 from public.onboarding_progress() o where o.step <> 'push' and o.person_id in ('00000000-0000-0000-0000-0000007200f1',
         '00000000-0000-0000-0000-0000007200f2', '00000000-0000-0000-0000-0000007200f3') and not o.done) then raise exception 'FAIL: working crew not at 100%%'; end if;
-  if exists (select 1 from public.onboarding_progress() o join public.people p on p.id = o.person_id where p.role <> 'crew') then
+  if exists (select 1 from public.onboarding_progress() o join public.people p on p.id = o.person_id where p.role <> 'crew' and o.step <> 'push') then
     raise exception 'FAIL: owner or partner on the Onboarding list'; end if;
   select count(*), count(*) filter (where o.done) into n, d from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000007200f5';
   if n <> 9 or d <> 1 then raise exception 'FAIL: new crew member steps % done of %', d, n; end if;
@@ -8313,6 +8321,12 @@ begin
   if (public.crew_reminders((d2 - 1 + time '20:55') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call before 9 PM'; end if;
   if (public.crew_reminders((d2 - 1 + time '21:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: early call not sent at 9 PM'; end if;
   if (public.crew_reminders((d2 - 1 + time '22:00') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call sent twice'; end if;
+  -- Call moved after the 9 PM push went out: sent again on the day, without "tomorrow".
+  update public.shoots set call_time = '7 AM' where id = (f || '0000007905a2')::uuid;
+  if (public.crew_reminders((d2 + time '06:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: moved early call not sent the same morning'; end if;
+  select title into c from public.notifications where ref = 'crewcall:' || f || '0000007905a2' and title like '%7 AM%';
+  if c is distinct from 'RLS Test Client · call 7 AM' then raise exception 'FAIL: same-day call push says %', c; end if;
+
 
   -- A private client's name never reaches crew.
   if (public.crew_reminders((public.central_today() + 430 + time '12:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: private shoot call push not sent'; end if;
@@ -8339,6 +8353,14 @@ begin
   if (public.crew_reminders((de + time '10:05') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 1 then raise exception 'FAIL: edit nudge (due day) not sent'; end if;
   if not exists (select 1 from public.notifications where person_id = (f || '0000000000c2')::uuid and kind = 'nudge' and ref = 'editdue:' || f || '0000007908f5'
                    and link = '?tab=jobs&section=edit&ticket=' || f || '0000007908f5' and title like 'Edit due % RLS Test Client') then raise exception 'FAIL: edit nudge text or link'; end if;
+  -- A "(Thumbtack)" shoot with no private client: the editor's push has the job, not the person's name.
+  insert into public.shoots (id, title, kind, day, status) values ((f || '0000007905a5')::uuid, 'Private Person (Thumbtack) – Rls79 recap', 'Video', de - 5, 'done') on conflict (id) do nothing;
+  insert into public.tickets (id, shoot_id, part, title, due, status, person_id) values
+    ((f || '0000007908f7')::uuid, (f || '0000007905a5')::uuid, 'edit', 'Private Person (Thumbtack) – Rls79 recap', de + 5, 'grabbed', (f || '0000000000c2')::uuid) on conflict (id) do nothing;
+  perform public.crew_reminders((de + 5 + time '10:05') at time zone 'America/Chicago');
+  if not exists (select 1 from public.notifications where ref = 'editdue:' || f || '0000007908f7')
+     or exists (select 1 from public.notifications where ref = 'editdue:' || f || '0000007908f7' and (title || coalesce(body, '')) like '%Private Person%') then
+    raise exception 'FAIL: edit push shows a private client name: %', (select title || ' / ' || body from public.notifications where ref = 'editdue:' || f || '0000007908f7' limit 1); end if;
   delete from public.autopilot_marks where key like 'ed0:' || f || '0000007908f5:%';
   update public.tickets set delivered_at = now() where id = (f || '0000007908f5')::uuid;
   if (public.crew_reminders((de + time '10:15') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge after delivery'; end if;
@@ -8436,8 +8458,8 @@ begin
           'progress', jsonb_build_object('done', 3, 'total', 8), 'needs', '', 'next_run', null,
           'wins', jsonb_build_array(jsonb_build_object('kind', 'email_sent', 'count', 2, 'label', 'Sent quote $1,500 to Kim'),
                                     jsonb_build_object('kind', 'weird', 'label', 'Something else')));
-  r := public.agent_progress_import(jsonb_build_array(f1, jsonb_build_object('at', t1, 'agent', 'Nobody Rls82', 'run', 'x', 'state', 'running')));
-  if (r ->> 'runs')::int <> 1 or (r ->> 'wins')::int <> 2 or (r ->> 'skipped')::int <> 1 or not (r -> 'unknown') ? 'Nobody Rls82' then
+  r := public.agent_progress_import(jsonb_build_array(f1, jsonb_build_object('at', t1, 'agent', '!!!', 'run', 'x', 'state', 'running')));
+  if (r ->> 'runs')::int <> 1 or (r ->> 'wins')::int <> 2 or (r ->> 'skipped')::int <> 1 or not (r -> 'unknown') ? '!!!' then
     raise exception 'FAIL: agent_progress_import first: %', r; end if;
   -- Same file again: nothing changes.
   r := public.agent_progress_import(jsonb_build_array(f1));
@@ -8516,6 +8538,201 @@ do $$ begin
   perform pg_temp.rls_expect($q$select * from public.agent_runs$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select * from public.agent_wins$q$, 'permission denied');
   perform pg_temp.rls_expect($q$select public.agent_board()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- ================================================================ 83 Perfect Slate (F71)
+-- Health inputs carry next_run; board value: found / replied / meetings by their meaning (fixture);
+-- onboarding 'push' step for crew, partner and owner (never ticked by "already working"); sync errors
+-- count only the unresolved ones (Home and the Settings badge). Server-only helpers stay server only.
+reset role;
+do $$ begin
+  if has_function_privilege('authenticated', 'public.sync_open_errors()', 'execute')
+     or has_function_privilege('anon', 'public.sync_open_errors()', 'execute')
+     or has_function_privilege('authenticated', 'public.hub_counts_base()', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_value(timestamptz, timestamptz)', 'execute')
+     or has_function_privilege('anon', 'public.hub_counts()', 'execute') then
+    raise exception 'FAIL: F71 server-only function callable by the app'; end if;
+end $$;
+-- Fixture: an agent that owns leads by Owner chat, five leads with known answers.
+insert into public.sales_agents (id, name, kind, owner_chat_match, active, sort) values
+  ('00000000-0000-0000-0000-0000008300a1', 'Rls83 Closer', 'sales', '{Rls83Chat}', true, 983)
+on conflict (id) do nothing;
+insert into public.leads_mirror (notion_id, business, status, deal_stage, owner_chat, notes, notion_created_at) values
+  ('rls83-l1', 'Rls83 Quoted',   'Proposal sent',  'Quoted', 'Rls83Chat', null, now()),               -- replied, no meeting
+  ('rls83-l2', 'Rls83 Lost',     'Lost',           'Lost',   'Rls83Chat', '[LOST] No reply', now()),  -- found only (was "replied")
+  ('rls83-l3', 'Rls83 Meeting',  'Meeting booked', 'Warm',   'Rls83Chat', null, now()),               -- replied + meeting
+  ('rls83-l4', 'Rls83 Cold',     'Contacted',      null,     'Rls83Chat', null, now()),               -- found only
+  ('rls83-l5', 'Rls83 Ghosted',  'Lost',           'Lost',   'Rls83Chat', '[REPLIED] asked dates [LOST] went quiet', now()) -- replied, lost later
+on conflict (notion_id) do nothing;
+do $$
+declare v record; i jsonb;
+begin
+  select * into v from public.agent_value(now() - interval '1 day', now() - interval '1 day') where agent = 'rls83 closer' and win = 'all';
+  if v is null or v.found <> 5 or v.replied <> 3 or v.meetings <> 1 or v.won <> 0 then
+    raise exception 'FAIL: agent_value funnel (want 5 found · 3 replied · 1 meeting): %', to_jsonb(v); end if;
+  -- Health inputs: every agent row has next_run (null when not scheduled).
+  insert into public.agent_status (agent_id, state, last_run, next_run, at)
+  values ('00000000-0000-0000-0000-0000008300a1', 'idle', now() - interval '2 days', null, now())
+  on conflict (agent_id) do update set next_run = null;
+  select e into i from jsonb_array_elements(public.health_inputs() -> 'agents') e where e ->> 'name' = 'Rls83 Closer';
+  if i is null or not (i ? 'next_run') or i ->> 'next_run' is not null then raise exception 'FAIL: health_inputs next_run %', i; end if;
+end $$;
+-- Sync errors: an error fixed by a later good run doesn't count; one with no good run after does.
+do $$
+declare n0 int := public.sync_open_errors();
+begin
+  insert into public.sync_log (source, ok, message, at) values
+    ('rls83_src', false, 'Notion 502', now() - interval '3 hours'), ('rls83_src', true, 'ok', now() - interval '2 hours');
+  if public.sync_open_errors() <> n0 then raise exception 'FAIL: a fixed sync error still counts'; end if;
+  insert into public.sync_log (source, ok, message, at) values ('rls83_src2', false, 'Notion 502', now() - interval '1 hour');
+  if public.sync_open_errors() <> n0 + 1 then raise exception 'FAIL: an open sync error is not counted'; end if;
+end $$;
+-- Push step: Test Crew A has logged hours (already working), still no push until a subscription exists.
+delete from public.push_subscriptions where person_id in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000c1');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.onboarding_progress() o where o.person_id <> '00000000-0000-0000-0000-0000000000c1') then
+    raise exception 'FAIL: crew sees someone else''s onboarding'; end if;
+  if not exists (select 1 from public.onboarding_progress() o where o.step = 'push' and not o.done) then
+    raise exception 'FAIL: crew push step missing or done without a subscription'; end if;
+  if exists (select 1 from public.onboarding_progress() o where o.step = 'notifications') then raise exception 'FAIL: old notifications step still listed'; end if;
+  insert into public.push_subscriptions (person_id, endpoint, p256dh, auth) values ('00000000-0000-0000-0000-0000000000c1', 'https://push.example.test/rls83', 'k', 'a');
+  if not exists (select 1 from public.onboarding_progress() o where o.step = 'push' and o.done) then raise exception 'FAIL: push step not done with a subscription'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare c jsonb; hd jsonb;
+begin
+  if (select array_agg(o.step) from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000000000a1') <> array['push']
+     or (select array_agg(o.step) from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000000000b1') <> array['push'] then
+    raise exception 'FAIL: owner / partner should have only the push step'; end if;
+  if exists (select 1 from public.onboarding_progress() o where o.person_id = '00000000-0000-0000-0000-0000000000a1' and o.done) then
+    raise exception 'FAIL: owner push done without a subscription'; end if;
+  c := public.hub_counts();
+  if c is null or (c ->> 'sync_errors')::int is distinct from (select count(*)::int from public.sync_log l where not l.ok and l.at > now() - interval '24 hours'
+        and not public.sync_is_setup(l.message) and not exists (select 1 from public.sync_log k where k.ok and k.source = l.source and k.at > l.at)) then
+    raise exception 'FAIL: hub_counts sync_errors not the unresolved count: %', c ->> 'sync_errors'; end if;
+  hd := public.home_dashboard();
+  if (hd -> 'sync' ->> 'errors_24h')::int is distinct from (c ->> 'sync_errors')::int then
+    raise exception 'FAIL: Home errors_24h % <> %', hd -> 'sync' ->> 'errors_24h', c ->> 'sync_errors'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if public.hub_counts() ? 'sync_errors' then raise exception 'FAIL: crew gets sync_errors'; end if;
+  if public.home_dashboard() ? 'sync' then raise exception 'FAIL: crew gets Home sync'; end if;
+  perform pg_temp.rls_expect($q$select public.sync_open_errors()$q$, 'permission denied');
+end $$;
+reset role;
+
+-- 0084: agents board import. A bad row doesn't stop the others; an agent Slate doesn't know is added
+-- once, off Needs you; health gets next_run. Server only.
+reset role;
+do $$
+declare r jsonb; t timestamptz := now() - interval '5 minutes';
+begin
+  if has_function_privilege('authenticated', 'public.agent_progress_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_import_core(jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.agent_progress_import_core(jsonb)', 'execute') then
+    raise exception 'FAIL: the app can run the agent progress import'; end if;
+  r := public.agent_progress_import(jsonb_build_array(
+    jsonb_build_object('at', t, 'agent', 'Rls83 Scout', 'run', 'r1', 'state', 'done', 'next_run', '2026-02-30T10:00:00Z'),
+    jsonb_build_object('at', t, 'agent', 'Rls83 Scout', 'run', 'r2', 'state', 'done', 'next_run', now() + interval '1 day'),
+    jsonb_build_object('at', t, 'agent', 'rls83-scout', 'run', 'r3', 'state', 'idle')));
+  if (r ->> 'runs')::int <> 2 or (r ->> 'skipped')::int <> 1 then raise exception 'FAIL: bad progress row stopped the import: %', r; end if;
+  if (select count(*) from public.sales_agents where name ilike 'rls83%scout' and active and not is_new) <> 1 then raise exception 'FAIL: unknown progress agent not added once'; end if;
+  if not exists (select 1 from jsonb_array_elements(public.health_inputs() -> 'agents') e where e ->> 'name' = 'Rls83 Scout' and e ->> 'next_run' is not null) then
+    raise exception 'FAIL: health_inputs has no next_run'; end if;
+end $$;
+
+-- 0085: CONFIRMED books itself, once per deal; REQUEST waits.
+update public.settings set auto_book = true where id = 1;
+do $$
+declare
+  d date := public.central_today() + 70;
+  n1 text := repeat('84a1', 8); n2 text := repeat('84a2', 8);
+  b jsonb := jsonb_build_object('v', 1, 'agent', 'Deal Desk', 'kind', 'booking');
+begin
+  insert into public.leads_mirror (notion_id, business, job_value) values (n1, 'Rls84 Lead One', 400), (n2, 'Rls84 Lead Two', 900) on conflict (notion_id) do nothing;
+  -- Deal Desk already made lead Two's Shoot: the same day under another title, so only the lead matches.
+  insert into public.shoots (id, title, day, status) values ('00000000-0000-0000-0000-0000008500a1', 'Gala night', d + 1, 'scheduled') on conflict (id) do nothing;
+  insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000008500a1', n2) on conflict do nothing;
+  perform public.agent_feed_import(jsonb_build_array(
+    b || jsonb_build_object('title', 'one', 'ref', 'rls84-1', 'data', jsonb_build_object('client', 'Newname84 Person', 'notion_id', n1, 'date', d::text, 'time', '5 PM', 'confidence', 'CONFIRMED', 'said', 'yes $400 works')),
+    b || jsonb_build_object('title', 'two', 'ref', 'rls84-2', 'data', jsonb_build_object('client', 'Othername84 Person', 'notion_id', n2, 'date', (d + 1)::text, 'confidence', 'CONFIRMED')),
+    b || jsonb_build_object('title', 'three', 'ref', 'rls84-3', 'data', jsonb_build_object('client', 'Othername84 Person', 'notion_id', n2, 'date', (d + 5)::text, 'confidence', 'CONFIRMED')),
+    b || jsonb_build_object('title', 'four', 'ref', 'rls84-4', 'data', jsonb_build_object('client', 'Rls84 Lead One', 'date', (d + 9)::text, 'confidence', 'REQUEST'))));
+  if not exists (select 1 from public.sales_finalizations where business = 'Newname84 Person' and lead_notion_id = n1 and price = 400 and deposit = 200 and note not like '%$%') then
+    raise exception 'FAIL: confirmed booking with a known lead not booked (0085)'; end if;
+  if (select status || '|' || shoot_id from public.booking_proposals where client = 'Othername84 Person' and day = d + 1) is distinct from 'booked|00000000-0000-0000-0000-0000008500a1' then
+    raise exception 'FAIL: a deal that already has its Shoot not settled (0085)'; end if;
+  if (select status || '|' || auto_skip from public.booking_proposals where client = 'Othername84 Person' and day = d + 5) not like 'open|This deal is already on %' then
+    raise exception 'FAIL: second Shoot for one deal (0085)'; end if;
+  if (select status from public.booking_proposals where client = 'Rls84 Lead One') <> 'open' then raise exception 'FAIL: a REQUEST was booked (0085)'; end if;
+  perform public.auto_book_run();
+  if (select count(*) from public.sales_finalizations where business in ('Newname84 Person', 'Othername84 Person', 'Rls84 Lead One')) <> 1 then raise exception 'FAIL: booked twice (0085)'; end if;
+end $$;
+update public.settings set auto_book = false where id = 1;
+-- ================================================================ 86 Focus list on Home (F72)
+-- home_focus(): owner gets the focus list (from brain_snapshot) + the "Decided by agents" feed;
+-- partner the feed only, no $ without partner_money; crew and anon nothing. nav_badges focus = items.
+reset role;
+insert into public.sales_agents (id, name, kind, active, sort) values
+  ('00000000-0000-0000-0000-0000008600a1', 'Rls86 Agent', 'sales', true, 986)
+on conflict (id) do nothing;
+insert into public.brain_snapshot (id, data) values (1, '{}'::jsonb) on conflict (id) do nothing;
+update public.brain_snapshot set data = data || jsonb_build_object(
+  'focus', jsonb_build_object('updated', 'rls86', 'updated_at', null, 'items', jsonb_build_array(
+    jsonb_build_object('n', 1, 'title', 'Rls86 first', 'detail', 'Call ($1,200/mo)'),
+    jsonb_build_object('n', 2, 'title', 'Rls86 second', 'detail', null))),
+  'decided', jsonb_build_array(
+    jsonb_build_object('agent', 'Rls86 Agent', 'at', to_char(now() - interval '1 hour', 'YYYY-MM-DD"T"HH24:MI:SSOF'), 'text', 'Rls86 quoted $500 to a lead'),
+    jsonb_build_object('agent', 'Rls86 Agent', 'at', to_char(now() - interval '3 days', 'YYYY-MM-DD"T"HH24:MI:SSOF'), 'text', 'Rls86 too old')))
+ where id = 1;
+insert into public.agent_reports (agent_id, kind, title, src_key, state, at, decided_at) values
+  ('00000000-0000-0000-0000-0000008600a1', 'task', 'Rls86 closed by agent', 'progress:rls86-run', 'done', now() - interval '2 hours', now() - interval '2 hours'),
+  ('00000000-0000-0000-0000-0000008600a1', 'task', 'Rls86 ran out', 'rls86-expired', 'expired', now() - interval '8 days', now() - interval '30 minutes'),
+  ('00000000-0000-0000-0000-0000008600a1', 'task', 'Rls86 still open', 'rls86-open', 'open', now(), null);
+do $$ begin
+  if has_function_privilege('anon', 'public.home_focus()', 'execute') then raise exception 'FAIL: anon can call home_focus'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb; t text;
+begin
+  f := public.home_focus();
+  if f is null or jsonb_array_length(f -> 'focus' -> 'items') <> 2 or f -> 'focus' -> 'items' -> 0 ->> 'title' <> 'Rls86 first' then
+    raise exception 'FAIL: owner home_focus focus %', f -> 'focus'; end if;
+  t := (f -> 'decided')::text;
+  if t not like '%Rls86 quoted $500%' or t not like '%Sorted it out: Rls86 closed by agent%' or t not like '%Expired after 7 days: Rls86 ran out%' then
+    raise exception 'FAIL: owner decided feed %', t; end if;
+  if t like '%Rls86 too old%' or t like '%Rls86 still open%' then raise exception 'FAIL: decided feed has old or open rows'; end if;
+  if jsonb_array_length(f -> 'decided') > 20 then raise exception 'FAIL: decided feed over 20'; end if;
+  if (public.nav_badges() ->> 'focus')::int <> 2 then raise exception 'FAIL: nav_badges focus %', public.nav_badges(); end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$
+declare f jsonb;
+begin
+  f := public.home_focus();
+  if f is null or f -> 'focus' <> 'null'::jsonb then raise exception 'FAIL: partner gets the focus list %', f -> 'focus'; end if;
+  if (f -> 'decided')::text not like '%Rls86 quoted%' then raise exception 'FAIL: partner has no decided feed'; end if;
+  if not public.partner_sees_money() and (f -> 'decided')::text like '%$500%' then raise exception 'FAIL: partner sees $ in decided'; end if;
+  if public.nav_badges() ? 'focus' then raise exception 'FAIL: partner gets the focus badge'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if public.home_focus() is not null then raise exception 'FAIL: crew gets home_focus'; end if;
+  if public.nav_badges() ? 'focus' then raise exception 'FAIL: crew gets the focus badge'; end if;
+  if exists (select 1 from public.brain_snapshot) then raise exception 'FAIL: crew reads brain_snapshot'; end if;
+end $$;
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role":"anon"}', true);
+do $$ begin
+  perform pg_temp.rls_expect($q$select public.home_focus()$q$, 'permission denied');
 end $$;
 reset role;
 

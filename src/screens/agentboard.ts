@@ -8,6 +8,8 @@
 //                      7-day chart, next run, Run now / Pause / Resume (owner, the cockpit presses).
 // Agent asks are answered in Needs you (one place); the board counts them and links there.
 // Live: Realtime on agent_runs / agent_wins, plus a re-read every minute while open (ages, Stuck).
+import { decidedFeed } from './focus';
+import { loadFocus, savedFocus, type Decided } from '../lib/focus';
 import '../styles/cockpit.css'; // the ck-panel frame, for Huzaifa's tab (Zuhayr's Remote has it already)
 import '../styles/agentboard.css';
 import { h } from '../lib/dom';
@@ -18,7 +20,7 @@ import { onChanges } from '../lib/data';
 import { press } from '../lib/cockpit';
 import { askAgentFeed } from '../lib/agentslink';
 import {
-  boardLine, columnOf, countsLine, fetchBoard, fetchDetail, total, usualHint,
+  boardLine, columnOf, countsLine, fetchBoard, fetchDetail, scheduled, total, usualHint,
   type Board, type BoardAgent, type Col, type Detail, type Value,
 } from '../lib/agentboard';
 import type { Ctx } from '../modules/types';
@@ -99,7 +101,10 @@ export function mountBoard(ctx: Ctx, onLine?: (line: string) => void): BoardHand
   };
   const line = () => (b ? boardLine(counts().running, counts().needs, counts().failed) : null);
 
+  // F72: "Decided by agents" (home_focus(), 0086), info only, under the board's wins.
+  let decided: Decided[] | null | undefined = savedFocus()?.decided;
   async function load(): Promise<void> {
+    void loadFocus().then((f) => { decided = f ? f.decided : decided ?? null; if (loaded && el.isConnected) draw(); });
     const next = await fetchBoard();
     if (next || !b) b = next;
     loaded = true;
@@ -170,8 +175,10 @@ export function mountBoard(ctx: Ctx, onLine?: (line: string) => void): BoardHand
       parts.push(h('p', { class: 'ab-needs' }, a.needs ?? 'Needs you'));
       if (owner) parts.push(h('button', { type: 'button', class: 'btn small primary ab-answer', onclick: ((e: Event) => { e.stopPropagation(); ctx.go('home', 'needsyou'); }) as EventListener }, 'Answer'));
     }
+    const idle = col === 'next' && !a.paused && !scheduled(a);
     if (col === 'next') {
-      parts.push(h('p', { class: 'ab-step' }, a.paused ? 'Paused' : a.next_run ? `Next ${nextWhen(a.next_run)}` : a.updated_at ? `Last report ${ago(a.updated_at).toLowerCase()}` : 'No report yet'));
+      parts.push(h('p', { class: 'ab-step' }, a.paused ? 'Paused' : idle ? 'Not scheduled' : `Next ${nextWhen(a.next_run!)}`));
+      if (idle) parts.push(h('p', { class: 'ab-meta' }, a.updated_at ? `Last report ${ago(a.updated_at).toLowerCase()}` : 'Never reported'));
       if (a.queue) parts.push(h('p', { class: 'ab-meta' }, `${a.queue} in its queue`));
     }
     if (col === 'done') {
@@ -186,15 +193,18 @@ export function mountBoard(ctx: Ctx, onLine?: (line: string) => void): BoardHand
     if (todayLine) parts.push(h('p', { class: 'ab-wins' }, `Today: ${todayLine}`));
     if (hint) parts.push(h('p', { class: 'ab-meta' }, hint));
     if (a.asks && col !== 'waiting') parts.push(h('p', { class: 'ab-meta warn' }, `${a.asks} question${a.asks === 1 ? '' : 's'} in Needs you`));
-    return h('article', { class: 'ab-card c-' + col, id: 'ab-a-' + a.key, tabindex: '0', role: 'button', 'aria-label': `${a.label}. ${COLS.find((c) => c.key === col)!.label}. Open details.`,
+    return h('article', { class: 'ab-card c-' + col + (idle ? ' off' : ''), id: 'ab-a-' + a.key, tabindex: '0', role: 'button', 'aria-label': `${a.label}. ${COLS.find((c) => c.key === col)!.label}. Open details.`,
       onclick: (() => void sheet(a)) as EventListener,
       onkeydown: ((e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void sheet(a); } }) as EventListener },
-    h('div', { class: 'ab-ch' }, h('span', { class: 'ab-dot ' + col, 'aria-hidden': 'true' }), h('b', {}, a.label)), ...parts);
+    h('div', { class: 'ab-ch' }, h('span', { class: 'ab-dot ' + (idle ? 'off' : col), 'aria-hidden': 'true' }), h('b', {}, a.label)), ...parts);
   }
 
   function boardCols(): HTMLElement {
     const by = new Map<Col, BoardAgent[]>(COLS.map((c) => [c.key, []]));
     for (const a of b!.agents) by.get(columnOf(a, b!.today))!.push(a);
+    // Up next: scheduled agents first (soonest on top), then paused, then the grey "Not scheduled".
+    const rank = (a: BoardAgent) => (scheduled(a) ? 0 : a.paused ? 1 : 2);
+    by.get('next')!.sort((x, y) => rank(x) - rank(y) || (rank(x) === 0 ? Date.parse(x.next_run!) - Date.parse(y.next_run!) : 0));
     return h('div', { class: 'ab-board', role: 'list', 'aria-label': 'Agents by state' }, ...COLS.map((c) => {
       const list = by.get(c.key)!;
       return h('div', { class: 'ab-colm', role: 'listitem', id: 'ab-col-' + c.key },
@@ -275,10 +285,12 @@ export function mountBoard(ctx: Ctx, onLine?: (line: string) => void): BoardHand
       return;
     }
     const links = h('div', { class: 'ab-links' },
-      b.needs && owner ? h('button', { type: 'button', class: 'linkbtn', onclick: (() => ctx.go('home', 'needsyou')) as EventListener }, `${b.needs} question${b.needs === 1 ? '' : 's'} in Needs you`) : null,
+      // F72: agent questions are answered on Remote → Sales → Decisions now, not on Home.
+      b.needs && owner ? h('button', { type: 'button', class: 'linkbtn', onclick: (() => toDecisions(ctx)) as EventListener }, `${b.needs} question${b.needs === 1 ? '' : 's'} in Decisions`) : null,
       owner ? h('button', { type: 'button', class: 'linkbtn', onclick: (() => { askAgentFeed(); ctx.go('salesdesk'); }) as EventListener }, 'Feed') : null);
     const parts: (HTMLElement | null)[] = [head,
       ...(b.reported ? [valueList(), doneBlock()] : [h('p', { class: 'empty ab-none' }, 'No agent has reported yet. They report here as they run.')]),
+      h('div', { class: 'ab-decided' }, decidedFeed(decided, 5, 'ab-decided')),
       b.agents.length ? boardCols() : null,
       links.childNodes.length ? links : null];
     el.replaceChildren(...parts.filter((x): x is HTMLElement => !!x));
@@ -287,6 +299,21 @@ export function mountBoard(ctx: Ctx, onLine?: (line: string) => void): BoardHand
   draw();
   void load();
   return { el, line, reload: () => void load() };
+}
+
+/** Remote → Sales opened and scrolled to Decisions (on Remote already, or after opening it). */
+function toDecisions(ctx: Ctx): void {
+  const show = () => {
+    const g = document.getElementById('ck-g-sales') as HTMLDetailsElement | null;
+    if (!g) return false;
+    g.open = true;
+    (document.getElementById('ck-decisions') ?? g).scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return true;
+  };
+  if (show()) return;
+  ctx.go('remote');
+  let n = 0;
+  const t = setInterval(() => { if (show() || ++n > 60) clearInterval(t); }, 100);
 }
 
 /** Huzaifa's Agents tab (module 'agents'). Zuhayr's board is in Remote → Agents. */

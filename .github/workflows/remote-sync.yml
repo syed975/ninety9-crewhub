@@ -65,8 +65,8 @@ jobs:
           cd brain
           # Guard: only the queue file, helper files leaving Inbox/Slate/ and arriving in done|failed/<day>/.
           BAD=$(git status --porcelain -uall | grep -vE '^(\?\?| M) \.tools/state/remote-queue\.json$' \
-                                      | grep -vE '^ D "?Inbox/Slate/remote-[^/]+\.json"?$' \
-                                      | grep -vE '^\?\? "?Inbox/Slate/(done|failed)/[0-9]{4}-[0-9]{2}-[0-9]{2}/remote-[^/]+\.json"?$' || true)
+                                      | grep -vE '^ D "?Inbox/Slate/(remote|agent)-[^/]+\.json"?$' \
+                                      | grep -vE '^\?\? "?Inbox/Slate/(done|failed)/[0-9]{4}-[0-9]{2}-[0-9]{2}/(remote|agent)-[^/]+\.json"?$' || true)
           if [ -n "$BAD" ]; then echo "Unexpected brain changes, not committing:"; echo "$BAD"; exit 1; fi
           git config user.name "CrewHub Remote sync"
           git config user.email "noreply@anthropic.com"

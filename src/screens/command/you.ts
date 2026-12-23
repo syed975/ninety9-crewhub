@@ -16,7 +16,6 @@ export function you(d: CC, env: Env): HTMLElement {
   if (!env.ready) return section('you', 'You today', null, skel(3));
   const y = d.you;
   const w = y?.weather;
-  const mine = d.tasks?.mine.filter((t) => !isDone(t)) ?? null;
   const row = (k: string, v: Node | string) => h('p', { class: 'cc-you' }, h('span', {}, k), h('b', {}, v));
 
   const input = h('input', { type: 'text', maxlength: '140', enterkeyhint: 'done', autocapitalize: 'sentences', 'aria-label': 'Add a personal to-do', placeholder: 'Add a personal to-do' }) as HTMLInputElement;
@@ -39,7 +38,6 @@ export function you(d: CC, env: Env): HTMLElement {
         onclick: (() => { try { localStorage.setItem(SKEY, String((shift() + 1) % 3)); } catch { /* private mode */ } env.redraw(); }) as EventListener,
       }, `${moved(y.lift.today)} · tomorrow ${moved(y.lift.tomorrow)}`) : 'Waiting for sync'),
       row('Frisco', w ? `${w.high}° / ${w.low}° · ${w.cond.replace('_', ' ')}${w.rain ? ` · ${w.rain}% rain` : ''}` : 'Waiting for sync'),
-      row('On you', mine ? `${mine.length} to-dos · ${mine.filter((t) => t.pri === 1).length} now` : 'Waiting for sync'),
       list(env, y?.todos.filter((t) => !isDone(t)), 'No personal to-dos.', (r) => h('ul', { class: 'cc-tasks' }, ...r.slice(0, 8).map((t) => taskRow(env, { ...t, source: 'Personal' })))),
       h('form', { class: 'cc-other', onsubmit: add as EventListener }, input, h('button', { type: 'submit', class: 'btn small primary' }, 'Add'))));
 }

@@ -180,6 +180,9 @@ export async function extract() {
     const s = await readFile(file, 'utf8');
     const rel = relative(ROOT, file);
     for (const m of s.matchAll(/\.(from|rpc)\s*\(/g)) {
+      // Skip examples inside // line comments (e.g. supabase.ts documents a chain in a comment).
+      const lineStart = s.lastIndexOf('\n', m.index) + 1;
+      if (/^\s*\/\//.test(s.slice(lineStart, m.index))) continue;
       const open = m.index + m[0].length - 1;
       const call = readCall(s, open);
       const at = `${rel}:${lineOf(s, m.index)}`;

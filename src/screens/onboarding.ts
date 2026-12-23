@@ -49,7 +49,7 @@ export async function onboardingCard(ctx: Ctx): Promise<HTMLElement | null> {
     const btn = (label: string, fn: () => void) => h('button', { type: 'button', class: 'btn small', onclick: fn as EventListener }, label);
     switch (r.step) {
       case 'installed': return btn('How', ctx.openInstall);
-      case 'notifications': return btn('Turn on', ctx.openInstall);
+      case 'push': case 'notifications': return btn('Turn on', ctx.openInstall);
       case 'slack': return btn('Link', () => ctx.go('me'));
       case 'profile': return btn('Finish', ctx.editSetup);
       case 'mega': return mega ? null : btn('Set up', () => ctx.go('me', 'mega'));

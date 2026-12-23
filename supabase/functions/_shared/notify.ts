@@ -13,7 +13,7 @@ import { admin } from './db.ts';
 import { sendPush } from './push.ts';
 import { CHANNELS, dm, post } from './slack.ts';
 import { linkInvitedSlack, slackLookup } from './slack_invite.ts';
-import { megaOpsText, pushUrl, SLACK_HERE, slackText, type Kind } from './notify_text.ts';
+import { isTestEmail, megaOpsText, pushUrl, SLACK_HERE, slackText, type Kind } from './notify_text.ts';
 
 export { SLACK_HERE, type Kind };
 
@@ -43,7 +43,12 @@ export async function sendNotifications(): Promise<string> {
     if (error) throw error;
     const rows = (data ?? []) as Row[];
     total += rows.length;
+    // E2E test people (@example.test, staging): the in-app row stays, nothing is pushed or DMed.
+    const ids = [...new Set(rows.map((n) => n.person_id))];
+    const { data: ppl } = ids.length ? await admin().from('people').select('id, email').in('id', ids) : { data: [] };
+    const test = new Set((ppl ?? []).filter((p) => isTestEmail(p.email)).map((p) => p.id));
     for (const n of rows) {
+      if (test.has(n.person_id)) continue;
       if (n.push) {
         try { const r = await sendPush([n.person_id], { title: n.title, body: n.body ?? '', url: pushUrl(n.id, n.link) }); if (r?.sent) pushed++; }
         catch (e) { console.error(`push ${n.id}: ${(e as Error).message}`); }

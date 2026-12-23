@@ -67,7 +67,7 @@ export const MODULES: Record<string, ModuleDef> = {
   avail:    { label: 'Availability', roles: ALL, sort: 30, group: 'Crew', noLiveRedraw: true, load: async (c) => (await S.avail()).availabilityScreen(c.me, c.refresh) },
   edits:    { label: 'Edits', roles: ALL, sort: 40, group: 'Edits', primary: { partner: 3, editor: 2 }, load: async (c) => (await S.edits()).editsScreen(c) },
   deliv:    { label: 'Deliveries', roles: ALL, sort: 50, group: 'Shoots', primary: {}, load: async (c) => (await S.deliv()).deliveriesScreen(c) },
-  hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Crew', primary: {}, load: async (c) => (await S.hours()).hoursScreen(c.me, c.refresh) },
+  hours:    { label: 'Hours', roles: ALL, sort: 60, group: 'Crew', primary: {}, load: async (c) => (await S.hours()).hoursScreen(c.me, c.refresh, c.me.role !== 'partner' || c.partnerMoney) },
   // The crew directory. Zuhayr and Huzaifa have the people hub in their bar, so for them it's "Crew list" (F14).
   team:      { label: 'Team', labels: { owner: 'Crew list', partner: 'Crew list' }, roles: ALL, sort: 72, group: 'Crew', load: async (c) => (await S.team()).teamScreen(c) },
   resources: { label: 'Resources', roles: ALL, sort: 74, group: 'Crew', noLiveRedraw: true, load: async (c) => (await S.resources()).resourcesScreen(c) },

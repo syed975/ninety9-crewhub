@@ -8,3 +8,5 @@ playwright-report/
 !.env.example
 .netlify/
 .DS_Store
+e2e/.auth/
+e2e-results.json

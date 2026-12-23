@@ -24,3 +24,5 @@
 .fo-all { margin-top: 2px; }
 /* Remote → Agents: the feed sits in a panel, a little tighter. */
 .ab-decided { margin-top: 12px; }
+/* Remote → Sales: the asks that left Home (screens/remoteasks.ts). */
+.ra-host { display: grid; gap: 10px; }

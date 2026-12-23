@@ -6,6 +6,7 @@
 import '../styles/home.css';
 import '../styles/crewflow.css';
 import '../styles/agentasks.css';
+import '../styles/focus.css';
 import { h } from '../lib/dom';
 import { feedNeeds } from '../lib/feed';
 import { onboardingAsks } from '../lib/onboardasks';

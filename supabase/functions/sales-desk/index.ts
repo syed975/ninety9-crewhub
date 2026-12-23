@@ -5,7 +5,7 @@
 // Each call:
 //   1. Finalize queue (sales_finalize_claim): for each row, in steps that are safe to retry
 //      (each step's result is saved before the next, so a retry never makes a second Shoot):
-//        a. create the Notion Shoots page (Crew empty → open tickets; no price),
+//        a. find this booking's Notion Shoots page, or create it (Crew empty → open tickets; no price),
 //        b. Lead page: append "Finalized in Slate <date>" to Notes (never overwrite), Status Won,
 //        c. queue a 'finalize' command to Deal Desk (the desk agent) with the deal and the price.
 //      A failure marks the row 'error' with the reason; Zuhayr can retry it in the app.
@@ -18,10 +18,10 @@
 //      it nothing breaks: brain-sync picks them up at its next hourly run (:17).
 //      The state is saved in app_config sales_dispatch so the app can say which it will be.
 import { admin, isTrustedCaller, json, logSync, markOk } from '../_shared/db.ts';
-import { createPage, DS, getDataSource, getPage, updatePage } from '../_shared/notion.ts';
+import { createPage, DS, getDataSource, getPage, queryAll, updatePage } from '../_shared/notion.ts';
 import { centralParts } from '../_shared/mapping.ts';
 import { shootWrites } from '../_shared/shoot_writes.ts';
-import { brainDispatchRequest, cancelProps, dealDeskBody, type Final, leadProps, type Schema, shootProps, shouldDispatch, typeOptions } from '../_shared/sales_desk.ts';
+import { brainDispatchRequest, cancelProps, dealDeskBody, type Final, leadProps, sameShoot, type Schema, shootProps, shootsNear, shouldDispatch, typeOptions } from '../_shared/sales_desk.ts';
 
 const db = () => admin();
 const today = () => centralParts(new Date().toISOString()).day ?? new Date().toISOString().slice(0, 10);
@@ -41,7 +41,8 @@ async function finalizeOne(f: Final, shoots: Schema, leads: Schema): Promise<voi
   // a. the Shoot
   if (!f.shoot_notion_id) {
     const { props } = shootProps(f, shoots, today());
-    const page = await createPage(DS.shoots, props);
+    // Never two (0085): use the Shoot if someone already made it.
+    const page = sameShoot(f, await queryAll(DS.shoots, shootsNear(f.day))) ?? await createPage(DS.shoots, props);
     f.shoot_notion_id = page.id;
     f.shoot_url = page.url ?? `https://www.notion.so/${page.id.replace(/-/g, '')}`;
     await save({ shoot_notion_id: f.shoot_notion_id, shoot_url: f.shoot_url });

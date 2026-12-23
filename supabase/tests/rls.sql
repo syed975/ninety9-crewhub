@@ -5315,8 +5315,9 @@ begin
   insert into public.booking_proposals (source, source_id, client, day, start_time, confidence)
   values ('Agent', 'rls54-dup-direct', 'Rlsfiftyfourd Delta', public.central_today() + 54, '11 AM', 'CONFIRMED');
   perform public.auto_book_run();
-  if (select status from public.booking_proposals where source_id = 'rls54-dup-direct') <> 'open'
-     or (select auto_skip from public.booking_proposals where source_id = 'rls54-dup-direct') <> 'Already on the schedule that day' then
+  -- 0085: it is that Shoot, so the proposal is settled, not left grey.
+  if (select status || '|' || shoot_id from public.booking_proposals where source_id = 'rls54-dup-direct') is distinct from 'booked|00000000-0000-0000-0000-0000000054a1'
+     or exists (select 1 from public.sales_finalizations where business = 'Rlsfiftyfourd Delta') then
     raise exception 'FAIL: auto_book_run booked a client already on the schedule'; end if;
   if (select status from public.booking_proposals where client = 'Zzrlsunknown Person') <> 'open' then raise exception 'FAIL: an unknown client was auto-booked'; end if;
   if (select proposal_id from public.agent_reports where ref = 'rls54-b1') is null then raise exception 'FAIL: booking report not linked to its proposal'; end if;
@@ -6763,9 +6764,14 @@ begin
     jsonb_build_object('v', 1, 'agent', 'Slate Drop', 'kind', 'booking', 'title', 'Edit: Rlssixtyseven Edit', 'ref', 'rls67-edit',
       'data', jsonb_build_object('type', 'edit', 'client', 'Rlssixtyseven Edit', 'date', (public.central_today() + 5)::text))));
   if (select count(*) from public.booking_proposals where client like 'Rlssixtyseven %') <> 5 then raise exception 'FAIL: F55 bookings not all in: %', r; end if;
-  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Won' and source = 'Deal Desk' and status = 'open'
+  if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Won' and source = 'Deal Desk' and status = 'added'
                    and kind_of = 'shoot' and price = 1500 and deposit = 750 and won_by = 'Deal Desk' and confidence = 'CONFIRMED') then
-    raise exception 'FAIL: Deal Desk win not a grey ticket (or auto-booked)'; end if;
+    raise exception 'FAIL: confirmed Deal Desk win not booked (0085)'; end if;
+  if not exists (select 1 from public.sales_finalizations where business = 'Rlssixtyseven Won' and auto and price = 1500 and deposit = 750) then
+    raise exception 'FAIL: Deal Desk price or deposit lost (0085)'; end if;
+  -- Undone (as auto_book_undo leaves it): grey again for the card checks below, and never booked again.
+  delete from public.sales_finalizations where business = 'Rlssixtyseven Won';
+  update public.booking_proposals set status = 'open', finalization_id = null, decided_at = null, auto_undone_at = now() where client = 'Rlssixtyseven Won';
   if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Texter' and status = 'added' and auto_booked_at is not null) then
     raise exception 'FAIL: auto-book from texts stopped working'; end if;
   if not exists (select 1 from public.booking_proposals where client = 'Rlssixtyseven Retainer' and source = 'Drop' and status = 'open' and day is null
@@ -6775,10 +6781,10 @@ begin
                    and minutes = 45 and link = 'https://meet.example.test/rls67' and status = 'open') then
     raise exception 'FAIL: drop meeting fields'; end if;
   if (select kind_of from public.booking_proposals where client = 'Rlssixtyseven Edit') <> 'edit' then raise exception 'FAIL: edit type'; end if;
-  -- A CONFIRMED drop or win stays waiting even when auto-book runs again.
+  -- An undone win and a CONFIRMED retainer stay waiting when auto-book runs again (0085: only shoots book themselves).
   perform public.auto_book_run();
   if exists (select 1 from public.booking_proposals where client in ('Rlssixtyseven Won', 'Rlssixtyseven Retainer') and status <> 'open') then
-    raise exception 'FAIL: a drop or Deal Desk win was auto-booked'; end if;
+    raise exception 'FAIL: an undone win or a retainer was auto-booked'; end if;
   -- recurring_dates: biweekly every other week, monthly once a month.
   if public.retainer_label('biweekly', 2) <> '2 weeks on Tuesday' or public.bp_cadence('Monthly') <> 'monthly' or public.bp_weekday('sunday') <> 7 then
     raise exception 'FAIL: F55 parsing helpers'; end if;
@@ -8315,6 +8321,12 @@ begin
   if (public.crew_reminders((d2 - 1 + time '20:55') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call before 9 PM'; end if;
   if (public.crew_reminders((d2 - 1 + time '21:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: early call not sent at 9 PM'; end if;
   if (public.crew_reminders((d2 - 1 + time '22:00') at time zone 'America/Chicago') ->> 'crew_call')::int <> 0 then raise exception 'FAIL: early call sent twice'; end if;
+  -- Call moved after the 9 PM push went out: sent again on the day, without "tomorrow".
+  update public.shoots set call_time = '7 AM' where id = (f || '0000007905a2')::uuid;
+  if (public.crew_reminders((d2 + time '06:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: moved early call not sent the same morning'; end if;
+  select title into c from public.notifications where ref = 'crewcall:' || f || '0000007905a2' and title like '%7 AM%';
+  if c is distinct from 'RLS Test Client · call 7 AM' then raise exception 'FAIL: same-day call push says %', c; end if;
+
 
   -- A private client's name never reaches crew.
   if (public.crew_reminders((public.central_today() + 430 + time '12:05') at time zone 'America/Chicago') ->> 'crew_call')::int <> 1 then raise exception 'FAIL: private shoot call push not sent'; end if;
@@ -8341,6 +8353,14 @@ begin
   if (public.crew_reminders((de + time '10:05') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 1 then raise exception 'FAIL: edit nudge (due day) not sent'; end if;
   if not exists (select 1 from public.notifications where person_id = (f || '0000000000c2')::uuid and kind = 'nudge' and ref = 'editdue:' || f || '0000007908f5'
                    and link = '?tab=jobs&section=edit&ticket=' || f || '0000007908f5' and title like 'Edit due % RLS Test Client') then raise exception 'FAIL: edit nudge text or link'; end if;
+  -- A "(Thumbtack)" shoot with no private client: the editor's push has the job, not the person's name.
+  insert into public.shoots (id, title, kind, day, status) values ((f || '0000007905a5')::uuid, 'Private Person (Thumbtack) – Rls79 recap', 'Video', de - 5, 'done') on conflict (id) do nothing;
+  insert into public.tickets (id, shoot_id, part, title, due, status, person_id) values
+    ((f || '0000007908f7')::uuid, (f || '0000007905a5')::uuid, 'edit', 'Private Person (Thumbtack) – Rls79 recap', de + 5, 'grabbed', (f || '0000000000c2')::uuid) on conflict (id) do nothing;
+  perform public.crew_reminders((de + 5 + time '10:05') at time zone 'America/Chicago');
+  if not exists (select 1 from public.notifications where ref = 'editdue:' || f || '0000007908f7')
+     or exists (select 1 from public.notifications where ref = 'editdue:' || f || '0000007908f7' and (title || coalesce(body, '')) like '%Private Person%') then
+    raise exception 'FAIL: edit push shows a private client name: %', (select title || ' / ' || body from public.notifications where ref = 'editdue:' || f || '0000007908f7' limit 1); end if;
   delete from public.autopilot_marks where key like 'ed0:' || f || '0000007908f5:%';
   update public.tickets set delivered_at = now() where id = (f || '0000007908f5')::uuid;
   if (public.crew_reminders((de + time '10:15') at time zone 'America/Chicago') ->> 'edit_nudge')::int <> 0 then raise exception 'FAIL: edit nudge after delivery'; end if;
@@ -8438,8 +8458,8 @@ begin
           'progress', jsonb_build_object('done', 3, 'total', 8), 'needs', '', 'next_run', null,
           'wins', jsonb_build_array(jsonb_build_object('kind', 'email_sent', 'count', 2, 'label', 'Sent quote $1,500 to Kim'),
                                     jsonb_build_object('kind', 'weird', 'label', 'Something else')));
-  r := public.agent_progress_import(jsonb_build_array(f1, jsonb_build_object('at', t1, 'agent', 'Nobody Rls82', 'run', 'x', 'state', 'running')));
-  if (r ->> 'runs')::int <> 1 or (r ->> 'wins')::int <> 2 or (r ->> 'skipped')::int <> 1 or not (r -> 'unknown') ? 'Nobody Rls82' then
+  r := public.agent_progress_import(jsonb_build_array(f1, jsonb_build_object('at', t1, 'agent', '!!!', 'run', 'x', 'state', 'running')));
+  if (r ->> 'runs')::int <> 1 or (r ->> 'wins')::int <> 2 or (r ->> 'skipped')::int <> 1 or not (r -> 'unknown') ? '!!!' then
     raise exception 'FAIL: agent_progress_import first: %', r; end if;
   -- Same file again: nothing changes.
   r := public.agent_progress_import(jsonb_build_array(f1));
@@ -8605,6 +8625,55 @@ do $$ begin
   perform pg_temp.rls_expect($q$select public.sync_open_errors()$q$, 'permission denied');
 end $$;
 reset role;
+
+-- 0084: agents board import. A bad row doesn't stop the others; an agent Slate doesn't know is added
+-- once, off Needs you; health gets next_run. Server only.
+reset role;
+do $$
+declare r jsonb; t timestamptz := now() - interval '5 minutes';
+begin
+  if has_function_privilege('authenticated', 'public.agent_progress_import(jsonb)', 'execute')
+     or has_function_privilege('authenticated', 'public.agent_progress_import_core(jsonb)', 'execute')
+     or has_function_privilege('anon', 'public.agent_progress_import_core(jsonb)', 'execute') then
+    raise exception 'FAIL: the app can run the agent progress import'; end if;
+  r := public.agent_progress_import(jsonb_build_array(
+    jsonb_build_object('at', t, 'agent', 'Rls83 Scout', 'run', 'r1', 'state', 'done', 'next_run', '2026-02-30T10:00:00Z'),
+    jsonb_build_object('at', t, 'agent', 'Rls83 Scout', 'run', 'r2', 'state', 'done', 'next_run', now() + interval '1 day'),
+    jsonb_build_object('at', t, 'agent', 'rls83-scout', 'run', 'r3', 'state', 'idle')));
+  if (r ->> 'runs')::int <> 2 or (r ->> 'skipped')::int <> 1 then raise exception 'FAIL: bad progress row stopped the import: %', r; end if;
+  if (select count(*) from public.sales_agents where name ilike 'rls83%scout' and active and not is_new) <> 1 then raise exception 'FAIL: unknown progress agent not added once'; end if;
+  if not exists (select 1 from jsonb_array_elements(public.health_inputs() -> 'agents') e where e ->> 'name' = 'Rls83 Scout' and e ->> 'next_run' is not null) then
+    raise exception 'FAIL: health_inputs has no next_run'; end if;
+end $$;
+
+-- 0085: CONFIRMED books itself, once per deal; REQUEST waits.
+update public.settings set auto_book = true where id = 1;
+do $$
+declare
+  d date := public.central_today() + 70;
+  n1 text := repeat('84a1', 8); n2 text := repeat('84a2', 8);
+  b jsonb := jsonb_build_object('v', 1, 'agent', 'Deal Desk', 'kind', 'booking');
+begin
+  insert into public.leads_mirror (notion_id, business, job_value) values (n1, 'Rls84 Lead One', 400), (n2, 'Rls84 Lead Two', 900) on conflict (notion_id) do nothing;
+  -- Deal Desk already made lead Two's Shoot: the same day under another title, so only the lead matches.
+  insert into public.shoots (id, title, day, status) values ('00000000-0000-0000-0000-0000008500a1', 'Gala night', d + 1, 'scheduled') on conflict (id) do nothing;
+  insert into public.shoot_leads (shoot_id, lead_notion_id) values ('00000000-0000-0000-0000-0000008500a1', n2) on conflict do nothing;
+  perform public.agent_feed_import(jsonb_build_array(
+    b || jsonb_build_object('title', 'one', 'ref', 'rls84-1', 'data', jsonb_build_object('client', 'Newname84 Person', 'notion_id', n1, 'date', d::text, 'time', '5 PM', 'confidence', 'CONFIRMED', 'said', 'yes $400 works')),
+    b || jsonb_build_object('title', 'two', 'ref', 'rls84-2', 'data', jsonb_build_object('client', 'Othername84 Person', 'notion_id', n2, 'date', (d + 1)::text, 'confidence', 'CONFIRMED')),
+    b || jsonb_build_object('title', 'three', 'ref', 'rls84-3', 'data', jsonb_build_object('client', 'Othername84 Person', 'notion_id', n2, 'date', (d + 5)::text, 'confidence', 'CONFIRMED')),
+    b || jsonb_build_object('title', 'four', 'ref', 'rls84-4', 'data', jsonb_build_object('client', 'Rls84 Lead One', 'date', (d + 9)::text, 'confidence', 'REQUEST'))));
+  if not exists (select 1 from public.sales_finalizations where business = 'Newname84 Person' and lead_notion_id = n1 and price = 400 and deposit = 200 and note not like '%$%') then
+    raise exception 'FAIL: confirmed booking with a known lead not booked (0085)'; end if;
+  if (select status || '|' || shoot_id from public.booking_proposals where client = 'Othername84 Person' and day = d + 1) is distinct from 'booked|00000000-0000-0000-0000-0000008500a1' then
+    raise exception 'FAIL: a deal that already has its Shoot not settled (0085)'; end if;
+  if (select status || '|' || auto_skip from public.booking_proposals where client = 'Othername84 Person' and day = d + 5) not like 'open|This deal is already on %' then
+    raise exception 'FAIL: second Shoot for one deal (0085)'; end if;
+  if (select status from public.booking_proposals where client = 'Rls84 Lead One') <> 'open' then raise exception 'FAIL: a REQUEST was booked (0085)'; end if;
+  perform public.auto_book_run();
+  if (select count(*) from public.sales_finalizations where business in ('Newname84 Person', 'Othername84 Person', 'Rls84 Lead One')) <> 1 then raise exception 'FAIL: booked twice (0085)'; end if;
+end $$;
+update public.settings set auto_book = false where id = 1;
 
 select 'RLS OK' as result;
 rollback;

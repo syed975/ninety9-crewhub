@@ -1,6 +1,6 @@
 // Sales desk (0039): Shoots properties, Lead notes append, Deal Desk text, dispatch timing.
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
-import { brainDispatchRequest, cancelProps, centralIso, clock12, dealDeskBody, type Final, leadProps, plusHours, type Schema, shootProps, shouldDispatch, typeOptions } from './sales_desk.ts';
+import { brainDispatchRequest, cancelProps, centralIso, clock12, dealDeskBody, type Final, leadProps, plusHours, sameShoot, type Schema, shootProps, shouldDispatch, typeOptions } from './sales_desk.ts';
 
 const F: Final = {
   id: 'f1', lead_notion_id: 'lead-1', business: 'Justin Lawson', service: 'Photo', day: '2026-12-12', start_time: '16:15',
@@ -90,4 +90,19 @@ Deno.test('auto-booked: no price in the Deal Desk note, time TBD, Slate in the S
   assertEquals(b.startsWith('Auto-booked in Slate'), true);
   assertEquals(cancelProps({ Stage: { type: 'status' } }), { Stage: { status: { name: 'Cancelled' } } });
   assertEquals(cancelProps({}), null);
+});
+
+Deno.test('sameShoot: same day and lead or full name, never cancelled', () => {
+  // deno-lint-ignore no-explicit-any
+  const pg = (title: string, start: string, o: { lead?: string; stage?: string } = {}): any => ({ id: title, properties: {
+    Shoot: { type: 'title', title: [{ plain_text: title }] }, Date: { type: 'date', date: { start, end: null } },
+    Stage: { type: 'status', status: { name: o.stage ?? 'Scheduled' } }, Lead: { type: 'relation', relation: o.lead ? [{ id: o.lead }] : [] } } });
+  const f = { ...F, lead_notion_id: 'ab12-cd' };
+  const hit = (...p: unknown[]) => sameShoot(f, p as never)?.id ?? null;
+  assertEquals(hit(pg('Justin Lawson – portraits', '2026-12-12')), 'Justin Lawson – portraits');
+  assertEquals(hit(pg('Evening', '2026-12-13T01:00:00Z', { lead: 'ab12cd' })), 'Evening'); // 7 PM Central on 12/12
+  assertEquals(hit(pg('Justin Lawson', '2026-12-13')), null); // another day
+  assertEquals(hit(pg('Justin Other', '2026-12-12')), null); // only the first name
+  assertEquals(hit(pg('Justin Lawson', '2026-12-12', { stage: 'Cancelled' })), null);
+  assertEquals(sameShoot({ ...f, lead_notion_id: null }, [pg('x', '2026-12-12')] as never), null);
 });

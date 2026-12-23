@@ -53,10 +53,23 @@ function rpcs(role: Role): Record<string, unknown> {
     requests: { open: 0, list: [] }, posts: { unseen: 0, list: [] }, jobs: { n: 0, groups: 0, list: [] }, onboarding: null,
     review: [], deliv: [], tasks: [], uploads: [], folders: {}, frame: null, flow: null, asks: [], briefs: null,
   };
+  // F72 (0086): Zuhayr's focus list + the "Decided by agents" feed. Partner: the feed only. Crew: null.
+  const decided = [
+    { agent: 'Deal Desk', at: ago(40), by: 'brain', text: 'Afridi and Ludlow marked Lost 1/4 unless they write.' },
+    { agent: 'Marketplace Closer', at: ago(200), by: 'brain', text: 'Quoted Nidhi R. for a 2-hour Lohri party in Frisco and asked if it starts at 7 PM.' },
+    { agent: 'Email Manager', at: ago(400), by: 'expired', text: 'Expired after 7 days: Send the dental audit batch?' },
+  ];
+  const focus = { updated: '2026-12-22 8:00 PM (BRAIN)', updated_at: ago(90), items: [
+    { n: 1, title: 'Justin Pickering: Calendly call Tue 12/29, 4:00-4:20 PM ($1,200/mo)', detail: 'Prep Desk sends you the brief 12/28. On the call, ask for a start date.' },
+    { n: 2, title: 'Sign-ins (one-time, about 20 min)', detail: 'Instagram in the Claude app browser, plus the cloud sign-in card.' },
+    { n: 3, title: 'Dallas ISD bid (due 1/7)', detail: 'Register in iSupplier this week, then sign. Business Admin has the draft.' },
+    { n: 4, title: 'Create the "Outreach Inbox Sender" scheduled task', detail: '(prompt in Systems/Prompts) and restart the iMessage Texter.' },
+  ] };
   return {
+    home_focus: role === 'owner' ? { focus, decided, synced_at: ago(30) } : role === 'partner' ? { focus: null, decided, synced_at: ago(30) } : null,
     current_person: [me],
     home_dashboard: home,
-    nav_badges: { inbox: 0 },
+    nav_badges: role === 'owner' ? { inbox: 0, focus: 4 } : { inbox: 0 },
     team_list: Object.values(PEOPLE).map((p) => ({ id: p.id, name: p.name, role: p.role, skills: ['Video'], color: null })),
   };
 }

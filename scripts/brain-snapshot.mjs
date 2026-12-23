@@ -13,12 +13,15 @@
 //   chats         Roles.md table + newest "## <Role>, <time>" section in Logs/YYYY-MM-DD.md + dash_inputs team
 //   needs         Systems/CrewHub App/Needs Zuhayr.md, lines "- [ ] ..."
 //   links         .tools/crewhub-links.json (counts and names only)
+//   focus         Sales/Zuhayr focus list.md (F72, 0086): the only asks on Zuhayr's Home, max 5
+//   decided       Logs/<today>.md + yesterday's: lines where an agent decided something, last 48 h (F72)
 //   cc            Command in Slate parts (0034): retainers, channels, savings, Claude's board,
 //                 weather, brain map. See scripts/brain-command.mjs.
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { commandParts, validateCommand } from './brain-command.mjs';
+import { decidedFrom, focusFrom, FOCUS_FILE, validateFocus } from './brain-focus.mjs';
 
 export const TZ = 'America/Chicago';
 const ZUHAYR = /^(syed|zuhayr)$/i;
@@ -332,6 +335,10 @@ export async function buildSnapshot(brain, now = new Date()) {
       missing_from_crew_json: Array.isArray(links?.missing_from_crew_json) ? links.missing_from_crew_json.map((m) => String(m.name ?? '')).filter(Boolean) : [],
     },
     cc: await commandParts(brain, inputs, now, today),
+    // F72 (0086): Home's Needs you (focus list only) and the "Decided by agents" feed.
+    focus: focusFrom(await readText(join(brain, ...FOCUS_FILE))),
+    decided: decidedFrom(await Promise.all([centralDay(new Date(now.getTime() - 864e5)), today]
+      .map(async (day) => ({ day, text: await readText(join(brain, 'Logs', `${day}.md`)) }))), now),
   };
 }
 
@@ -376,6 +383,7 @@ export function validateSnapshot(s) {
   if (new Set(keys).size !== keys.length) bad.push('decision keys are not unique');
   if (!s.links || typeof s.links !== 'object') bad.push('links');
   bad.push(...validateCommand(s.cc));
+  bad.push(...validateFocus(s));
   if (JSON.stringify(s).length > 900_000) bad.push('snapshot is over 900 KB');
   return bad;
 }

@@ -22,8 +22,8 @@ import { takePart } from '../../lib/deeplink';
 import type { Ctx } from '../../modules/types';
 import { open, type Env } from './parts';
 import { overview } from './overview';
-import { decisions, openDecisions, settleDecisions } from './decisions';
-import { settleTasks, tasks } from './tasks';
+import { settleDecisions } from './decisions';
+import { settleTasks } from './tasks';
 import { schedule } from './schedule';
 import { crew } from './crew';
 import { sales, settleDeals } from './sales';
@@ -34,8 +34,8 @@ import { you } from './you';
 const SECTIONS: { id: string; label: string; focus: boolean }[] = [
   { id: 'now', label: 'Now', focus: true },
   { id: 'overview', label: 'Overview', focus: true },
-  { id: 'decisions', label: 'Decisions', focus: true },
-  { id: 'tasks', label: 'Tasks', focus: true },
+  // F72: no Decisions or Tasks (Your move) here: Command sits on Zuhayr's Home, and Home asks only
+  // his focus list. Decisions are answered on Remote → Sales; Office keeps the brain tasks.
   { id: 'schedule', label: 'Schedule', focus: true },
   { id: 'crew', label: 'Crew', focus: true },
   { id: 'sales', label: 'Sales', focus: false },
@@ -59,9 +59,8 @@ export async function mountCommand(ctx: Ctx, host: HTMLElement): Promise<void> {
 
   const chips = () => {
     const lay = ccLayout();
-    const nDec = data ? openDecisions(data).length : 0;
     const navb = (s: { id: string; label: string }) =>
-      h('button', { type: 'button', class: 'cc-navb', onclick: (() => jump(s.id)) as EventListener }, s.label, s.id === 'decisions' && nDec ? h('b', {}, String(nDec)) : null);
+      h('button', { type: 'button', class: 'cc-navb', onclick: (() => jump(s.id)) as EventListener }, s.label);
     // Sales desk (0039) is its own screen; its chip sits right after Sales.
     // Agents (F70) opens the Agents board in Remote → Agents.
     const desk = h('button', { type: 'button', class: 'cc-navb', onclick: (() => ctx.go('salesdesk')) as EventListener }, 'Sales desk');
@@ -84,7 +83,7 @@ export async function mountCommand(ctx: Ctx, host: HTMLElement): Promise<void> {
     env.today = todayCentral();
     const lay = ccLayout();
     const parts: [string, () => HTMLElement][] = [
-      ['overview', () => overview(d, env, jump)], ['decisions', () => decisions(d, env)], ['tasks', () => tasks(d, env)],
+      ['overview', () => overview(d, env, jump)],
       ['schedule', () => schedule(d, env)], ['crew', () => crew(d, env)], ['sales', () => sales(d, env)],
       ['money', () => money(d, env)], ['brainmap', () => brainmap(d, env)], ['you', () => you(d, env)],
     ];

@@ -1,5 +1,5 @@
 // Connect MEGA (0043, onboarding rows 0049): crew enter their MEGA email on Me; Zuhayr's Home
-// shows "Share Ninety9 Crew with <name> (<email>)" under Needs you → Onboarding; he taps Shared;
+// shows "Share Ninety9 Crew with <name> (<email>)" under Remote → Sales → Onboarding (F72: not on Home); he taps Shared;
 // crew see the accept steps and tap Done → accepted. Crew one never sees crew two's MEGA email.
 // Uses E2E Crew Two and puts their mega_access row back afterwards.
 import { test, expect, title, toast, ready, goTab, rowWith } from './app';
@@ -46,14 +46,14 @@ test('crew MEGA step: email → owner Shared → accept steps → Done; crew one
     expect(peek.mine).not.toContain(email);
     await expect(other.locator('#main')).not.toContainText(email);
 
-    // Owner: Home → Needs you → Onboarding → Shared.
+    // Owner: Remote → Sales → Onboarding → Shared (F72: Home asks only the focus list).
     const owner = await as('owner');
     await expect(title(owner)).toHaveText('Home');
     await ready(owner);
-    const group = owner.locator('#sec-onboarding-asks');
+    await expect(owner.locator('#sec-onboarding-asks')).toHaveCount(0);
+    await goTab(owner, 'Remote', phone);
+    const group = owner.locator('#ck-onboarding');
     await expect(group).toBeVisible();
-    const all = group.getByRole('button', { name: /^See all/ });
-    if (await all.count()) await all.click();
     const row = rowWith(group, `Share Ninety9 Crew with E2E Crew Two (${email})`, 'Shared');
     await row.getByRole('button', { name: 'Shared', exact: true }).click();
     await expect(toast(owner)).toContainText('Shared. E2E gets a message to accept it.');

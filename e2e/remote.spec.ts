@@ -165,7 +165,8 @@ test('Remote cockpit: the panels show, and Refresh is answered at once from Slat
   await expect(page.locator('#sec-remote details.ck-grp > summary > h2')).toHaveText(groups);
   for (const g of ['schedule', 'sales', 'money', 'agents']) await expect(page.locator(`#ck-g-${g}`), `${g} starts open`).toHaveAttribute('open', '');
   const panels = ['NEXT SHOOT', 'DROP', 'APPROVE', 'DECISIONS', 'MONEY', 'AGENTS', 'COMMAND', 'ACTIONS', 'MASTER', 'LOG', 'HEALTH'];
-  await expect(page.locator('#sec-remote .ck-panel > .ck-ph > h2')).toHaveText(panels);
+  // F72: AGENT ASKS / ONBOARDING (the asks that left Home) show under DECISIONS only when something waits.
+  await expect(page.locator('#sec-remote .ck-panel:not(.ra):not(.skel) > .ck-ph > h2')).toHaveText(panels);
   for (const name of ['NEXT SHOOT', 'AGENTS', 'APPROVE']) await expect(page.getByRole('heading', { name, exact: true }), `panel ${name}`).toBeVisible();
   // Crew and Office are links to the pages that overlapped with Remote.
   await page.locator('#ck-g-office > summary').click();

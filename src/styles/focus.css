@@ -1,0 +1,26 @@
+/* F72: Zuhayr's Needs you (focus list) and the "Decided by agents" feed (screens/focus.ts). */
+.fo-upd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fo-list { list-style: none; margin: 0; padding: 0; }
+.fo-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 44px; align-items: start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.fo-row[hidden] { display: none; }
+.fo-n { font-size: 22px; line-height: 1.1; font-weight: 700; color: var(--accent-text, var(--accent)); text-align: right; }
+.fo-t { display: grid; min-width: 0; gap: 2px; }
+.fo-t b { font-weight: 600; font-size: 15px; overflow-wrap: break-word; }
+.fo-t .faint { font-size: 13px; line-height: 1.4; overflow-wrap: break-word; }
+/* The Done tick: an empty circle, 44px target. */
+.fo-tick { width: 44px; height: 44px; margin: -6px 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; border-radius: 10px; }
+.fo-tick::before { content: ''; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--text3, var(--border)); }
+.fo-tick:hover::before, .fo-tick:focus-visible::before { border-color: var(--accent); }
+.fo-tick:disabled { cursor: default; }
+
+.fo-feed { margin-top: 4px; }
+.fo-flist { display: grid; }
+.fo-item { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 10px 0; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fo-meta { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; color: var(--text2); }
+.fo-meta b { font-weight: 600; color: var(--text); }
+.fo-by { margin-left: 4px; font-size: 11px; padding: 0 6px; }
+.fo-line { font-size: 14px; line-height: 1.4; color: var(--text2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fo-item.open .fo-line { white-space: normal; overflow: visible; color: var(--text); overflow-wrap: break-word; }
+.fo-all { margin-top: 2px; }
+/* Remote → Agents: the feed sits in a panel, a little tighter. */
+.ab-decided { margin-top: 12px; }

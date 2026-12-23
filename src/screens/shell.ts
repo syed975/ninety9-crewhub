@@ -155,11 +155,19 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   const syncDot = h('span', { class: 'sync', role: 'img', 'aria-label': 'Checking' });
   const initial = (me.name.trim()[0] || '?').toUpperCase();
   // Bell: unread notifications, opens Inbox (0021). Hidden if Zuhayr switches Inbox off.
-  const bell = h('button', { type: 'button', class: 'bell', 'aria-label': 'Inbox', onclick: (() => ctx.go('inbox')) as EventListener }, icon('bell'));
+  // F72: Zuhayr's bell counts his focus list (Needs you, max 5) and opens it on Home; Inbox is on Me.
+  const focusBell = me.role === 'owner';
+  const toNeeds = () => {
+    if (current === 'home' && !viewing) { document.getElementById('sec-needsyou')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+    ctx.go('home');
+    let n = 0;
+    const t = setInterval(() => { const el = document.getElementById('sec-needsyou'); if (el || ++n > 40) { clearInterval(t); el?.scrollIntoView({ block: 'start' }); } }, 50);
+  };
+  const bell = h('button', { type: 'button', class: 'bell', 'aria-label': focusBell ? 'Needs you' : 'Inbox', onclick: (() => (focusBell ? toNeeds() : ctx.go('inbox'))) as EventListener }, icon('bell'));
   const drawBell = () => {
-    const n = badges.inbox ?? 0;
-    bell.hidden = !tabs.some((t) => t.key === 'inbox');
-    bell.setAttribute('aria-label', n ? `Inbox, ${n} unread` : 'Inbox');
+    const n = (focusBell ? badges.focus : badges.inbox) ?? 0;
+    bell.hidden = !focusBell && !tabs.some((t) => t.key === 'inbox');
+    bell.setAttribute('aria-label', focusBell ? (n ? `Needs you, ${n}` : 'Needs you') : n ? `Inbox, ${n} unread` : 'Inbox');
     bell.replaceChildren(icon('bell'), ...(n ? [badge(n)!] : []));
   };
   const syncText = h('span', { class: 'sync-t', 'aria-hidden': 'true' });

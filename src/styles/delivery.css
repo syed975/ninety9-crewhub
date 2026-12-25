@@ -19,3 +19,5 @@ ol.up-steps { padding-left: 20px; }
 .dv-changes[open] { flex-basis: 100%; }
 .dv-changes textarea { font-size: 16px; width: 100%; }
 @media (min-width: 900px) { .dv-review .actions > .btn, .dv-changes { flex: 0 0 200px; } .dv-changes[open] { flex: 1 1 100%; max-width: 520px; } }
+/* Delivery messages (0088), owner only. */
+.dv-msg-text { width: 100%; font-size: 15px; margin-top: 8px; resize: vertical; }

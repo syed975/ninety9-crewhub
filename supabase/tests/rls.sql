@@ -8774,5 +8774,49 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 88 Delivery message (0088)
+-- A shoot going to done makes one owner-only delivery message (review link, testimonial ask, plan
+-- for business clients). Partner and crew read none; only the owner marks it sent.
+reset role;
+-- (inside the test's transaction, rolled back) a known plan so the pitch line can be checked
+insert into public.price_book (id, book) values (1, '{}') on conflict (id) do nothing;
+update public.price_book set book = book || '{"packages":{"lawyer_monthly":{"price":1300,"label":"Rls88 law plan","includes":"x"}}}' where id = 1;
+insert into public.clients (id, name) values ('00000000-0000-0000-0000-0000008800c1', 'Rls88 Law Office')
+on conflict (id) do nothing;
+insert into public.shoots (id, client_id, title, status) values
+  ('00000000-0000-0000-0000-0000008800d1', '00000000-0000-0000-0000-0000008800c1', 'Rls88 shoot', 'scheduled')
+on conflict (id) do nothing;
+update public.shoots set status = 'done' where id = '00000000-0000-0000-0000-0000008800d1';
+do $$ declare b text; begin
+  select body into b from public.delivery_messages where shoot_id = '00000000-0000-0000-0000-0000008800d1';
+  if b is null then raise exception 'FAIL: no delivery message for a delivered shoot'; end if;
+  if b not like '%g.page/r/CeYRF6Weyu9UEBI/review%' then raise exception 'FAIL: delivery message has no review link'; end if;
+  if b not like '%Rls88 law plan is $1300/mo%' then raise exception 'FAIL: law client gets no law plan line'; end if;
+  if has_function_privilege('authenticated', 'public.make_delivery_message(uuid)', 'execute') then raise exception 'FAIL: users can call make_delivery_message'; end if;
+  if has_table_privilege('anon', 'public.delivery_messages', 'select') then raise exception 'FAIL: anon can read delivery messages'; end if;
+  -- made once: a second done -> done change does not add or rewrite it
+  update public.shoots set status = 'scheduled' where id = '00000000-0000-0000-0000-0000008800d1';
+  update public.shoots set status = 'done' where id = '00000000-0000-0000-0000-0000008800d1';
+  if (select count(*) from public.delivery_messages where shoot_id = '00000000-0000-0000-0000-0000008800d1') <> 1 then raise exception 'FAIL: delivery message made twice'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.delivery_messages) then raise exception 'FAIL: partner reads delivery messages'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_delivery_message('00000000-0000-0000-0000-0000008800d1', 'sent')$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.delivery_messages) then raise exception 'FAIL: crew reads delivery messages'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_delivery_message('00000000-0000-0000-0000-0000008800d1', 'sent')$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.delivery_messages where shoot_id = '00000000-0000-0000-0000-0000008800d1') then raise exception 'FAIL: owner cannot read delivery messages'; end if;
+  if not public.mark_delivery_message('00000000-0000-0000-0000-0000008800d1', 'sent') then raise exception 'FAIL: owner cannot mark a delivery message sent'; end if;
+  perform pg_temp.rls_expect($q$update public.delivery_messages set body = 'x'$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

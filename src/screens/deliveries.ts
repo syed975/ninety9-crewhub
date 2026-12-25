@@ -6,7 +6,8 @@
 //   Delivered this week
 // Owner sees everyone's; partner crew edits (and can review them, edit_review() decides);
 // crew their own, with "Waiting on Zuhayr" and a way back to To edit. Approve only closes the
-// edit and the ticket: nothing client-facing is sent or queued. No money on this screen.
+// edit and the ticket: nothing client-facing is sent or queued. No money on this screen, except
+// the owner-only Delivery messages (0088), whose plan line can carry a monthly price.
 import '../styles/edits.css';
 import '../styles/delivery.css';
 import { h } from '../lib/dom';
@@ -23,6 +24,7 @@ import { emptyState } from './ui';
 import { folderMaking, openLink } from './upload';
 import { withMegaNote } from './megastep';
 import { jobsAt } from './jobs';
+import { deliveryMessages } from './deliverymsgs';
 
 export async function deliveriesScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me } = ctx;
@@ -132,6 +134,7 @@ export async function deliveriesScreen(ctx: Ctx): Promise<HTMLElement> {
   return h('div', { class: 'dv' },
     h('h2', {}, 'Deliveries'),
     run,
+    owner ? deliveryMessages() : null,
     // F35: how to keep MEGA tidy next to the sorter. Open by default for crew, folded for Zuhayr.
     h('details', { class: 'up-how dv-rules', open: crew }, h('summary', {}, 'How to use the MEGA folders'),
       h('ul', { class: 'meta muted' }, ...FOLDER_RULES.map((r) => h('li', {}, r)))),

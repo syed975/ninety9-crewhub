@@ -187,7 +187,9 @@ export async function syncShootPage(page: NotionPage, people: Person[], quiet = 
     }
   }
   if (plan.cancel.length) {
-    const { error } = await db.from('tickets').update({ status: 'cancelled' }).in('id', plan.cancel);
+    // Shoot cancelled in Notion: its tickets come off the board for good (archived, 0087).
+    const off = f.cancelled ? { status: 'cancelled', archived_at: new Date().toISOString() } : { status: 'cancelled' };
+    const { error } = await db.from('tickets').update(off).in('id', plan.cancel);
     if (error) throw error;
     for (const id of plan.cancel) {
       const t = existing!.find((x) => x.id === id);

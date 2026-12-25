@@ -8739,5 +8739,40 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 87 Ticket restart (0087)
+-- Archived tickets are off every board (is_current false, not in tm_list). The restart backup is
+-- owner-only. restart_tickets / undo / archive_finished_tickets are server-only.
+reset role;
+insert into public.tickets (id, group_id, part, title, day, status, archived_at) values
+  ('00000000-0000-0000-0000-0000008700f1', '00000000-0000-0000-0000-0000008700a1', 'shoot', 'Rls87 archived', public.central_today() + 2, 'open', now())
+on conflict (id) do nothing;
+insert into public.tickets_archive_20261224 (id, group_id, part, title, status) values
+  ('00000000-0000-0000-0000-0000008700f2', '00000000-0000-0000-0000-0000008700a2', 'shoot', 'Rls87 backup row', 'open')
+on conflict (id) do nothing;
+do $$ begin
+  if public.is_current((select t from public.tickets t where t.id = '00000000-0000-0000-0000-0000008700f1')) then raise exception 'FAIL: archived ticket is current'; end if;
+  if has_function_privilege('authenticated', 'public.restart_tickets(text)', 'execute') then raise exception 'FAIL: users can call restart_tickets'; end if;
+  if has_function_privilege('authenticated', 'public.restart_tickets_undo(text)', 'execute') then raise exception 'FAIL: users can call restart_tickets_undo'; end if;
+  if has_function_privilege('authenticated', 'public.archive_finished_tickets()', 'execute') then raise exception 'FAIL: users can call archive_finished_tickets'; end if;
+  if has_table_privilege('anon', 'public.tickets_archive_20261224', 'select') then raise exception 'FAIL: anon can read the ticket backup'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if public.tm_list()::text like '%Rls87 archived%' then raise exception 'FAIL: tm_list shows an archived ticket'; end if;
+  if not exists (select 1 from public.tickets_archive_20261224 where title = 'Rls87 backup row') then raise exception 'FAIL: owner cannot read the ticket backup'; end if;
+  perform pg_temp.rls_expect($q$insert into public.tickets_archive_20261224 (id, group_id, part, title, status) values (gen_random_uuid(), gen_random_uuid(), 'shoot', 'x', 'open')$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.tickets_archive_20261224) then raise exception 'FAIL: partner reads the ticket backup'; end if;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.tickets_archive_20261224) then raise exception 'FAIL: crew reads the ticket backup'; end if;
+  perform pg_temp.rls_expect($q$select public.restart_tickets('restart-2026-12-24')$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

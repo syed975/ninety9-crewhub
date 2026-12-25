@@ -3,7 +3,8 @@
 //   To ticket   what isn't a ticket yet: grey bookings from the texts / WhatsApp / Gmail / Thumbtack / IG /
 //               Slack scan, drops, agent bookings, Deal Desk wins, and Finalize wins that never made a shoot.
 //               Make ticket (the Edit sheet, filled in), Make retainer / meeting (the 0067 sheets), Dismiss.
-//   The list    Open / Taken / Needs crew / Edits / Past 7 days / Cancelled, search, date range.
+//   The list    Open / Taken / Needs crew / Edits / Past 7 days / Cancelled, search, date range,
+//               shown as two rows: Recording (shoot parts) and Editing (edit / design parts).
 //               Each row: Edit, Assign or Unassign, Remove (Undo 24 h), Repost to Slack. Bulk: remove, unassign.
 // Every change is written back to the Notion Shoot by the server (shoot_writes), so the sync keeps it.
 import '../styles/ticketmgr.css';
@@ -138,7 +139,17 @@ function drawList(ctx: Ctx, host: HTMLElement, rows: TmRow[], today: string, rel
     const shown = rows.filter((r) => inFilter(r, filter, today) && matches(r, query, fromDay, toDay))
       .sort((a, b) => (whenOf(a) ?? '9999').localeCompare(whenOf(b) ?? '9999') || (a.job).localeCompare(b.job));
     if (filter === 'past' || filter === 'cancelled') shown.reverse(); // newest first
-    body.replaceChildren(...(shown.length ? shown.map((r) => row(r)) : [emptyState(query || fromDay || toDay ? 'Nothing matches.' : 'Nothing here.')]));
+    // Two separate rows (ticket restart, 12/24): Recording = shoot parts, Editing = edit / design.
+    // Needs crew is shoots only and Edits is edits only, so those show the one row.
+    const nothing = query || fromDay || toDay ? 'Nothing matches.' : 'Nothing here.';
+    const rowsFor = (rec: boolean) => shown.filter((r) => (r.part === 'shoot') === rec);
+    const section = (rec: boolean) => {
+      const list = rowsFor(rec);
+      return h('section', { class: 'tm-sec', id: rec ? 'tm-recording' : 'tm-editing' },
+        h('div', { class: 'tm-ih' }, h('h3', { class: 'klbl' }, rec ? 'Recording' : 'Editing'), list.length ? h('span', { class: 'chip' }, String(list.length)) : null),
+        ...(list.length ? list.map((r) => row(r)) : [h('p', { class: 'meta muted' }, nothing)]));
+    };
+    body.replaceChildren(...(filter === 'needs' ? [section(true)] : filter === 'edits' ? [section(false)] : [section(true), section(false)]));
     drawBulk();
   };
   const drawBulk = () => {

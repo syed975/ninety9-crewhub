@@ -153,16 +153,15 @@ export function matchCrew(crewNames: string[], people: PersonLite[]): PersonLite
  *  - Notion wins for facts (date, time, place, title); the app wins for grabs and status:
  *    we never take a ticket away from someone who grabbed it in the app.
  *  - cancelled in Notion → cancel every ticket that isn't done.
- *  - Tentative in Notion (quoted, not confirmed) with NO crew named → open tickets like a
- *    booked shoot (Essentials, 12/11), so Zuhayr sees every quote as a job in All tickets.
- *    Crew never see them: RLS hides tickets on Tentative shoots (0009), grabs are blocked,
- *    and #tickets only posts Scheduled shoots (shouldPost).
- *  - Tentative with crew named in Notion → no crew tickets (crew_ids holds the pencil). Open
- *    tickets left from before are cancelled; tickets someone already holds are kept.
- *  - Editor named in Notion → the edit part is crewed: no open edit part.
+ *  - Tentative in Notion (quoted, not confirmed) → no tickets (ticket restart, 12/24; before
+ *    that quotes made open tickets). Open tickets left from before are cancelled; tickets
+ *    someone already holds are kept. crew_ids holds any pencilled crew.
+ *  - Editor named in Notion and a Slate person → the edit part is theirs (12/24). Named but not
+ *    a Slate person yet → crewed: no open edit part.
  *  - Type "Edit only" → an edit part, no shoot part.
- *  - With today (YYYY-MM-DD Central): no NEW open tickets for a shoot dated before today, so a
- *    full re-sync doesn't open old work. Tickets that exist are kept in step as always.
+ *  - With today (YYYY-MM-DD Central): no NEW tickets at all for a shoot dated before today or
+ *    with no date (12/24), so a full re-sync doesn't bring old work back. Tickets that exist are
+ *    kept in step as always.
  *  - spots (F62, 0074: shoots.spots, set on the Tickets screen): the shoot needs exactly this many
  *    shoot parts. Crew named in Notion fill spots in order (names past the last spot are not given
  *    one); a Notion name that isn't a CrewHub person still takes a spot; the spots left are OPEN;
@@ -176,7 +175,7 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
     plan.cancel = live.filter((t) => t.status !== 'done').map((t) => t.id);
     return plan;
   }
-  if (f.tentative && f.crewNames.length) {
+  if (f.tentative) {
     plan.cancel = live.filter((t) => t.status === 'open' && !t.person_id).map((t) => t.id);
     return plan;
   }
@@ -215,7 +214,21 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
 
   // Edit part
   const editParts = live.filter((t) => t.part === 'edit' || t.part === 'design');
-  if (f.editorNames.length) {
+  const editors = matchCrew(f.editorNames, people);
+  if (editors.length) {
+    // Editor named in Notion and a Slate person (12/24): the edit part is theirs.
+    const editor = editors[0];
+    const openEdit = editParts.filter((t) => t.status === 'open' && !t.person_id);
+    if (!editParts.some((t) => t.person_id === editor.id)) {
+      const now = new Date().toISOString();
+      const reuse = openEdit.shift();
+      if (reuse) plan.update.push({ id: reuse.id, fields: { status: 'grabbed', person_id: editor.id, grabbed_at: now, grab_announced_at: now } });
+      else if (!editParts.some((t) => t.person_id)) {
+        plan.create.push({ part: 'edit', ...facts, title: editTitle, kind: f.kind ? `${f.kind} editing` : 'Editing', due: null, est_hours: 0, status: 'grabbed', person_id: editor.id });
+      }
+    }
+    plan.cancel.push(...openEdit.map((t) => t.id));
+  } else if (f.editorNames.length) {
     plan.cancel.push(...editParts.filter((t) => t.status === 'open' && !t.person_id).map((t) => t.id));
   } else if ((f.editing || f.editOnly) && !editParts.length) {
     plan.create.push({ part: 'edit', ...facts, title: editTitle, kind: f.kind ? `${f.kind} editing` : 'Editing', due: null, est_hours: 0, status: 'open', person_id: null });
@@ -240,7 +253,8 @@ export function planTickets(f: ShootFacts, existing: ExistingTicket[], people: P
       else plan.update.push({ id: t.id, fields });
     }
   }
-  if (today && f.day && f.day < today) plan.create = plan.create.filter((d) => d.status !== 'open');
+  // 12/24 restart: tickets only for shoots dated today or later. Past or undated: none made.
+  if (today && (!f.day || f.day < today)) plan.create = [];
   return plan;
 }
 

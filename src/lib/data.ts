@@ -53,6 +53,7 @@ export async function listTickets(): Promise<Ticket[]> {
     .from('tickets')
     .select('*, clients(name, private), is_current')
     .neq('status', 'cancelled')
+    .is('archived_at', null) // off the board (ticket restart, 0087)
     .order('day', { ascending: true, nullsFirst: false });
   return remember('tickets', error ? null : (data as Ticket[]) ?? [], []);
 }

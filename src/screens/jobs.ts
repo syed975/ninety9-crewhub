@@ -185,8 +185,8 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
         : f?.folder_url ? uploadSteps('raw') : folderMaking(),
       f?.folder_url ? h('div', { class: 'up-row' }, megaLinks(f.raw_url ?? f.folder_url, null), doneUploadingBtn(ctx, f.uploaded_at ?? t.uploaded_at, t.id)) : null);
   });
-  const open = tickets.filter((t) => isOpenGroup(tickets, t, true));
-  let grab = openTicketsView(open, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead, mine, assignFor(ctx));
+  // Recording row: open shoot parts only; their edit parts are on To edit (ticket restart, 12/24).
+  let grab = openTicketsView(tickets, (m) => ctx.refresh(m), (id) => openShoot(ctx, id, 'jobs'), lead, mine, assignFor(ctx), 'shoot');
   const none = !!grab.querySelector('.empty');
   if (none) grab = emptyState('No shoots to grab right now. Keep next week\'s availability set so you get offers.', ['Set availability', () => ctx.go('avail')]);
   return h('div', {},
@@ -197,13 +197,6 @@ async function toShootSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
 
 /** Zuhayr's Assign ▾ under each open card (0052); nothing for anyone else. */
 const assignFor = (ctx: Ctx) => (ctx.me.role === 'owner' ? (j: Job) => assignControl(ctx, { ticket: j.lead.id, title: j.title }) : undefined);
-
-/** True for an open ticket whose job (group) is a shoot job (wantShoot) or an edit-only job. */
-function isOpenGroup(all: Ticket[], t: Ticket, wantShoot: boolean): boolean {
-  if (t.status !== 'open') return false;
-  const hasShoot = all.some((x) => x.group_id === t.group_id && x.part === 'shoot' && x.status !== 'cancelled');
-  return wantShoot ? hasShoot : !hasShoot;
-}
 
 /** My edit tickets: Raw and Delivery links, steps, Delivered (fills the review link). */
 async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
@@ -220,9 +213,8 @@ async function toEditSeg(ctx: Ctx, tickets: Ticket[]): Promise<HTMLElement> {
   const history = await reviewsFor(rows.flatMap(({ e }) => (e ? [e.id] : [])));
   const today = todayCentral();
   const cards = rows.map(({ t, e }) => editCard(ctx, t, e, folders, versionsOf(history.filter((r) => r.edit_id === e?.id)).current, today, briefs.get(t.id)));
-  // Edit-only jobs open to grab; a shoot's edit part is grabbed from To shoot ("Grab shoot + edit").
-  const open = tickets.filter((t) => isOpenGroup(tickets, t, false));
-  let grab = openTicketsView(open, (m) => ctx.refresh(m), undefined, lead, [], assignFor(ctx));
+  // Editing row: every open edit / design part, a shoot's own edit part too (ticket restart, 12/24).
+  let grab = openTicketsView(tickets, (m) => ctx.refresh(m), undefined, lead, [], assignFor(ctx), 'edit');
   if (grab.querySelector('.empty')) grab = h('p', { class: 'empty' }, 'No edits to grab right now.');
   return h('div', {},
     h('h3', { class: 'jobs-h' }, 'Your edits'),

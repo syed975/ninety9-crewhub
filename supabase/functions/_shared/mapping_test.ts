@@ -212,18 +212,15 @@ Deno.test('seriesKey: same series, same week → same key', () => {
 
 // ---------------------------------------------------------------- F18 (12/11): Essentials
 
-Deno.test('uncrewed Tentative shoot: open shoot part + edit part (crew never see it, 0009)', () => {
+Deno.test('Tentative (quoted) shoot with no crew: no tickets (ticket restart 12/24)', () => {
   const f = shootFacts(page({ Stage: status('Tentative') }));
-  const plan = planTickets(f, [], people);
-  assertEquals(plan.create.map((t) => [t.part, t.status, t.person_id]), [['shoot', 'open', null], ['edit', 'open', null]]);
-  assert(!shouldPost({ status: 'tentative', notion_crew: [] }, plan.create.map((t) => ({ part: t.part, day: t.day, due: t.due })), '2026-12-01'),
-    'a quote never goes to #tickets');
+  assertEquals(planTickets(f, [], people).create, []);
 });
 
-Deno.test('uncrewed Tentative keeps its open tickets and makes none twice', () => {
+Deno.test('Tentative cancels open tickets left from before, keeps held ones', () => {
   const f = shootFacts(page({ Stage: status('Tentative') }));
-  const plan = planTickets(f, [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit', kind: 'Video editing', est_hours: 0 })], people);
-  assertEquals([plan.create, plan.cancel], [[], []]);
+  const plan = planTickets(f, [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit', kind: 'Video editing', est_hours: 0, status: 'grabbed', person_id: 'p-maya' })], people);
+  assertEquals([plan.create, plan.cancel], [[], ['t-shoot']]);
 });
 
 Deno.test('photo-only shoot: shoot part, no edit part; Headshots and Live stream too', () => {
@@ -239,12 +236,23 @@ Deno.test('Edit only: one open edit part, no shoot part', () => {
   assertEquals(plan.create.map((x) => [x.part, x.status]), [['edit', 'open']]);
 });
 
-Deno.test('Editor named in Notion: the edit part is crewed', () => {
+Deno.test('Editor named in Notion who is not a Slate person: the edit part is crewed', () => {
   const f = shootFacts(page({ Editor: text('Huzaifa') }));
   assertEquals(f.editorNames, ['Huzaifa']);
   assertEquals(planTickets(f, [], people).create.map((x) => x.part), ['shoot']);
   const plan = planTickets(f, [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit', kind: 'Video editing', est_hours: 0 })], people);
   assertEquals(plan.cancel, ['t-edit']);
+});
+
+Deno.test('Editor named in Notion who is a Slate person: the edit part is theirs (12/24)', () => {
+  const f = shootFacts(page({ Editor: text('Maya') }));
+  const plan = planTickets(f, [], people);
+  assertEquals(plan.create.map((x) => [x.part, x.status, x.person_id]), [['shoot', 'open', null], ['edit', 'grabbed', 'p-maya']]);
+  // An open edit part from before is given to them, not doubled.
+  const again = planTickets(f, [existing({}), existing({ id: 't-edit', part: 'edit', title: 'Acme promo – edit', kind: 'Video editing', est_hours: 0 })], people);
+  assertEquals(again.create, []);
+  assertEquals(again.update.find((u) => u.id === 't-edit')?.fields.person_id, 'p-maya');
+  assertEquals(again.cancel, []);
 });
 
 Deno.test('Notion Crew names count as crewed even with no CrewHub person (Elevation)', () => {
@@ -272,10 +280,12 @@ Deno.test('clientFromTitle: client from the page title when the relation is empt
   assert(clientFromTitle('Elevation event (Thu)')!.key.startsWith('title:'));
 });
 
-Deno.test('a past shoot gets no new open tickets (full re-sync stays quiet)', () => {
-  const f = shootFacts(page({ Stage: status('Tentative') }));
-  assertEquals(planTickets(f, [], people, '2026-12-13').create, []);
-  assertEquals(planTickets(f, [], people, '2026-12-12').create.length, 2);
+Deno.test('a past or undated shoot gets no new tickets, even with crew named (12/24)', () => {
+  assertEquals(planTickets(shootFacts(page({})), [], people, '2026-12-13').create, []);
+  assertEquals(planTickets(shootFacts(page({})), [], people, '2026-12-12').create.length, 2);
+  const crewed = shootFacts(page({ Crew: { type: 'multi_select', multi_select: [{ name: 'Maya' }] } }));
+  assertEquals(planTickets(crewed, [], people, '2026-12-13').create, []);
+  assertEquals(planTickets(shootFacts(page({ Date: { type: 'date', date: null } })), [], people, '2026-12-01').create, []);
 });
 
 // F20: Elevation shoots have Crew = Ebrahim + Abdullah. Both must get a shoot part.

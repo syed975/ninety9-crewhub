@@ -1,5 +1,6 @@
-// Open tickets, grouped into jobs (shoot + edit parts share a group) and then by client,
-// the same way v1 showed them. Grab buttons: "Grab shoot + edit", "Shoot only", "Edit only".
+// Open tickets in two separate rows (ticket restart, Zuhayr 12/24): Recording (shoot parts) and
+// Editing (edit / design parts), each with its own count and empty line. Each card is one part
+// with one Grab button; the old mixed "Grab shoot + edit" card is gone from the boards.
 // Clients A to Z ("No client" last), jobs by date inside each. Crew see private clients
 // (Thumbtack etc.) as "Private clients" with the job type only, like Slack and the Hub board.
 import { h } from '../lib/dom';
@@ -67,12 +68,28 @@ export function jobs(list: Ticket[], lead = true): Job[] {
 // Past and undated jobs are left out (is_current, 0016); Zuhayr sees those on Command.
 // mine: my held tickets, for the clash check. openShoot (optional): tapping a job opens its shoot page.
 // extra (optional): one more control under each card (Zuhayr's Assign ▾, 0052).
+// only (optional): just that row, with no row heading (Jobs → To shoot / To edit are already split).
+export type Row = 'shoot' | 'edit';
 export function openTicketsView(all: Ticket[], onDone: (msg: string) => void, openShoot?: (shootId: string) => void, lead = false, mine: Ticket[] = [],
-  extra?: (j: Job) => HTMLElement | null): HTMLElement {
+  extra?: (j: Job) => HTMLElement | null, only?: Row): HTMLElement {
   const open = all.filter(isOpenNow);
+  const inRow = (r: Row) => open.filter((t) => (r === 'shoot' ? t.part === 'shoot' : t.part !== 'shoot'));
+  if (only) return rowList(inRow(only), only, onDone, openShoot, lead, mine, extra);
+  if (!open.length) return h('div', { class: 'list' }, h('p', { class: 'empty' }, 'No open tickets right now.'));
+  return h('div', {}, ...(['shoot', 'edit'] as Row[]).map((r) => {
+    const list = inRow(r);
+    return h('section', { class: 'ticket-row', id: 'row-' + (r === 'shoot' ? 'recording' : 'editing') },
+      h('h3', { class: 'jobs-h' }, r === 'shoot' ? 'Recording' : 'Editing', list.length ? h('span', { class: 'chip' }, String(list.length)) : null),
+      rowList(list, r, onDone, openShoot, lead, mine, extra));
+  }));
+}
+
+/** One row's cards by date, soonest first, with a day heading. */
+function rowList(open: Ticket[], row: Row, onDone: (msg: string) => void, openShoot: ((shootId: string) => void) | undefined, lead: boolean,
+  mine: Ticket[], extra?: (j: Job) => HTMLElement | null): HTMLElement {
   const wrap = h('div', { class: 'list' });
   if (!open.length) {
-    wrap.append(h('p', { class: 'empty' }, 'No open tickets right now.'));
+    wrap.append(h('p', { class: 'empty' }, row === 'shoot' ? 'No recording tickets open right now.' : 'No editing tickets open right now.'));
     return wrap;
   }
   let last = '';
@@ -130,16 +147,11 @@ function jobCard(j: Job, onDone: (msg: string) => void, openShoot?: (shootId: st
       }) as EventListener,
     }, label);
 
+  // Cards hold one kind of part now (rows above), so one Grab button. A clash drops the shoot's.
   const buttons: HTMLElement[] = [];
-  if (shoot && edit) {
-    buttons.push(grab(shoot, true, 'Grab shoot + edit'), grab(shoot, false, 'Shoot only'), grab(edit, false, 'Edit only'));
-  } else if (shoot) {
-    buttons.push(grab(shoot, false, 'Grab shoot'));
-  } else if (edit) {
-    buttons.push(grab(edit, false, edit.part === 'design' ? 'Grab design' : 'Grab edit'));
-  }
-  // A clash keeps the edit-only button (no time) and drops the ones that take the shoot.
-  const shown = clash ? (shoot && edit ? [buttons[2]] : []) : buttons;
+  if (shoot) buttons.push(grab(shoot, false, 'Grab shoot'));
+  else if (edit) buttons.push(grab(edit, false, edit.part === 'design' ? 'Grab design' : 'Grab edit'));
+  const shown = clash && shoot ? [] : buttons;
 
   const lead0 = j.lead;
   const time = lead0.start_time ? `${lead0.start_time}${lead0.end_time ? '–' + lead0.end_time : ''}` : null;

@@ -25,6 +25,7 @@ import { folderMaking, openLink } from './upload';
 import { withMegaNote } from './megastep';
 import { jobsAt } from './jobs';
 import { deliveryMessages } from './deliverymsgs';
+import { clientReports } from './clientreports';
 
 export async function deliveriesScreen(ctx: Ctx): Promise<HTMLElement> {
   const { me } = ctx;
@@ -135,6 +136,7 @@ export async function deliveriesScreen(ctx: Ctx): Promise<HTMLElement> {
     h('h2', {}, 'Deliveries'),
     run,
     owner ? deliveryMessages() : null,
+    owner ? clientReports() : null,
     // F35: how to keep MEGA tidy next to the sorter. Open by default for crew, folded for Zuhayr.
     h('details', { class: 'up-how dv-rules', open: crew }, h('summary', {}, 'How to use the MEGA folders'),
       h('ul', { class: 'meta muted' }, ...FOLDER_RULES.map((r) => h('li', {}, r)))),

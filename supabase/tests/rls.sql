@@ -8818,5 +8818,55 @@ do $$ begin
 end $$;
 reset role;
 
+-- ================================================================ 89 Client report (0089)
+-- make_client_reports writes one owner-only monthly draft per retainer client with work that
+-- month (shoots held, edits delivered); none for other clients; made once. Partner and crew read
+-- none; only the owner marks it sent. Fixed November 2026 dates, so the check doesn't move.
+reset role;
+insert into public.clients (id, name, kind) values
+  ('00000000-0000-0000-0000-0000008900c1', 'Rls89 Monthly Co', 'retainer'),
+  ('00000000-0000-0000-0000-0000008900c2', 'Rls89 One-off', 'marketplace')
+on conflict (id) do nothing;
+insert into public.shoots (id, client_id, title, day, status) values
+  ('00000000-0000-0000-0000-0000008900d1', '00000000-0000-0000-0000-0000008900c1', 'Rls89 Nov shoot', '2026-11-12', 'scheduled'),
+  ('00000000-0000-0000-0000-0000008900d2', '00000000-0000-0000-0000-0000008900c1', 'Rls89 cancelled shoot', '2026-11-13', 'cancelled'),
+  ('00000000-0000-0000-0000-0000008900d3', '00000000-0000-0000-0000-0000008900c2', 'Rls89 one-off shoot', '2026-11-14', 'scheduled')
+on conflict (id) do nothing;
+insert into public.tickets (id, group_id, shoot_id, part, title, status, delivered_at) values
+  ('00000000-0000-0000-0000-0000008900e1', '00000000-0000-0000-0000-0000008900f1', '00000000-0000-0000-0000-0000008900d1', 'edit', 'Rls89 Nov reel', 'done', '2026-11-20 18:00+00'),
+  ('00000000-0000-0000-0000-0000008900e2', '00000000-0000-0000-0000-0000008900f1', '00000000-0000-0000-0000-0000008900d1', 'edit', 'Rls89 Dec reel', 'done', '2026-12-01 07:00+00')
+on conflict (id) do nothing;
+do $$ declare b text; n int; begin
+  n := public.make_client_reports('2026-11-15');
+  if n < 1 then raise exception 'FAIL: make_client_reports made nothing'; end if;
+  select body into b from public.client_reports where client_id = '00000000-0000-0000-0000-0000008900c1' and month = '2026-11-01';
+  if b is null then raise exception 'FAIL: no client report for a retainer client with work'; end if;
+  if b not like '%November 2026%' or b not like '%Rls89 Nov shoot%' or b not like '%Rls89 Nov reel%' then raise exception 'FAIL: client report is missing the month''s work'; end if;
+  -- cancelled shoots and work from another month stay out (Dec 1 07:00 UTC = Dec 1 1 AM Central)
+  if b like '%Rls89 cancelled shoot%' or b like '%Rls89 Dec reel%' then raise exception 'FAIL: client report lists the wrong work'; end if;
+  if exists (select 1 from public.client_reports where client_id = '00000000-0000-0000-0000-0000008900c2') then raise exception 'FAIL: non-retainer client got a report'; end if;
+  if public.make_client_reports('2026-11-15') <> 0 then raise exception 'FAIL: client report made twice'; end if;
+  if has_function_privilege('authenticated', 'public.make_client_reports(date)', 'execute') then raise exception 'FAIL: users can call make_client_reports'; end if;
+  if has_table_privilege('anon', 'public.client_reports', 'select') then raise exception 'FAIL: anon can read client reports'; end if;
+end $$;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000bbbb","email":"rls-partner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.client_reports) then raise exception 'FAIL: partner reads client reports'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_client_report('00000000-0000-0000-0000-0000008900c1', '2026-11-01', 'sent')$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000cccc","email":"rls-crew-a@example.test","role":"authenticated"}', true);
+do $$ begin
+  if exists (select 1 from public.client_reports) then raise exception 'FAIL: crew reads client reports'; end if;
+  perform pg_temp.rls_expect($q$select public.mark_client_report('00000000-0000-0000-0000-0000008900c1', '2026-11-01', 'sent')$q$, 'permission denied');
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000aaaa","email":"rls-owner@example.test","role":"authenticated"}', true);
+do $$ begin
+  if not exists (select 1 from public.client_reports where client_id = '00000000-0000-0000-0000-0000008900c1') then raise exception 'FAIL: owner cannot read client reports'; end if;
+  if not public.mark_client_report('00000000-0000-0000-0000-0000008900c1', '2026-11-01', 'sent') then raise exception 'FAIL: owner cannot mark a client report sent'; end if;
+  perform pg_temp.rls_expect($q$update public.client_reports set body = 'x'$q$, 'permission denied');
+end $$;
+reset role;
+
 select 'RLS OK' as result;
 rollback;

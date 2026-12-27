@@ -8868,5 +8868,38 @@ do $$ begin
 end $$;
 reset role;
 
+-- ===== Global guards (CLAUDE.md "RLS on every table") =====
+-- Catches tables made by hand in the SQL editor (e.g. "create table x as select ...", which
+-- starts with RLS off) and objects a migration forgot. Extension-owned objects are skipped.
+do $$
+declare bad text;
+begin
+  -- 1. every table in public has RLS on
+  select string_agg(c.relname, ', ' order by c.relname) into bad
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relrowsecurity
+    and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e');
+  if bad is not null then raise exception 'FAIL: RLS is off on public tables: %', bad; end if;
+
+  -- 2. no view in public that signed-in users or anon can read while it skips RLS
+  --    (a view runs as its owner unless security_invoker is on)
+  select string_agg(c.relname, ', ' order by c.relname) into bad
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'public' and c.relkind in ('v', 'm')
+    and (has_table_privilege('authenticated', c.oid, 'select') or has_table_privilege('anon', c.oid, 'select'))
+    and not coalesce((select bool_or(o in ('security_invoker=true', 'security_invoker=on', 'security_invoker=1'))
+                      from unnest(c.reloptions) o), false)
+    and not exists (select 1 from pg_depend d where d.objid = c.oid and d.deptype = 'e');
+  if bad is not null then raise exception 'FAIL: public views skip RLS: %', bad; end if;
+
+  -- 3. every security definer function in public pins search_path
+  select string_agg(p.proname, ', ' order by p.proname) into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.prosecdef
+    and not coalesce((select bool_or(cfg like 'search_path=%') from unnest(p.proconfig) cfg), false)
+    and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e');
+  if bad is not null then raise exception 'FAIL: security definer functions without search_path: %', bad; end if;
+end $$;
+
 select 'RLS OK' as result;
 rollback;

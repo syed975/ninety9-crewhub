@@ -1,6 +1,6 @@
 // deno test: notification links and text (0021).
 import { deepStrictEqual as assertEquals } from 'node:assert/strict';
-import { pushUrl, SLACK_HERE, slackText } from './notify_text.ts';
+import { isTestEmail, pushUrl, SLACK_HERE, slackText } from './notify_text.ts';
 
 Deno.test('push url keeps the in-app link and adds the notification id', () => {
   assertEquals(pushUrl('abc', '?tab=hub&section=board'), '/?tab=hub&section=board&n=abc');
@@ -39,4 +39,12 @@ Deno.test('exact links (0051) keep their shoot / item in push and Slack', () => 
   assertEquals(pushUrl('n1', l), '/' + l + '&n=n1');
   assertEquals(slackText('Brief updated', 'ICF dinner: open it to see what changed.', l),
     'Brief updated: ICF dinner: open it to see what changed.. https://crewhub.ninety9studios.com/' + l);
+});
+
+Deno.test('E2E test accounts (@example.test) are recognised, real ones are not', () => {
+  assertEquals(isTestEmail('e2e-crew1@example.test'), true);
+  assertEquals(isTestEmail('E2E-Claim-ab12@Example.Test'), true);
+  assertEquals(isTestEmail('syed@ninety9studios.com'), false);
+  assertEquals(isTestEmail('someone@example.test.com'), false);
+  assertEquals(isTestEmail(null), false);
 });

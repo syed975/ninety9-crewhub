@@ -10,6 +10,9 @@ export type Kind = 'claim' | 'grab' | 'shoot' | 'reply' | 'hours' | 'edit' | 'bo
  */
 export const SLACK_HERE: Kind[] = ['reply', 'edit', 'offer', 'task', 'mega', 'nudge']; // offer: 0020 shoot offers; task: 0036 crew tasks; mega: 0043 MEGA folder steps; nudge: 0079 call time / raws / edit due (scorecard stays off Slack)
 
+/** E2E test accounts on staging (scripts/seed-staging.mjs, e2e/) use @example.test: no push, no Slack for them. */
+export const isTestEmail = (email: string | null | undefined): boolean => /@example\.test$/i.test((email ?? '').trim());
+
 /** The app address a notification opens: "/?tab=hub&section=board&n=<id>" (n marks it read). */
 export function pushUrl(id: string, link: string | null): string {
   return link ? `/${link}&n=${id}` : `/?n=${id}`;

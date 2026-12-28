@@ -32,3 +32,28 @@ on conflict (notion_id) do update set
   deal_stage = excluded.deal_stage, owner_chat = excluded.owner_chat, deal_date = excluded.deal_date, crew = excluded.crew,
   next_move = excluded.next_move, move_due = excluded.move_due, pay_status = excluded.pay_status, deposit = excluded.deposit,
   pay_due = excluded.pay_due, collected = excluded.collected, paid_on = excluded.paid_on, synced_at = now();
+
+-- Two fixed tasks for Zuhayr, so Tasks on staging never depends on what the brain sync wrote:
+--   * 'fixture-task-01': a brain snapshot task (merged into brain_snapshot.tasks.zuhayr; the
+--     row is made if staging has none). Keeps every other snapshot key as it is.
+--   * 'todo:00000000-0000-4000-8000-00000000f034': a personal to-do (office_todos).
+-- Both start not done on every seed. Remove with:
+--   delete from public.office_task_done where task_key in ('fixture-task-01', 'todo:00000000-0000-4000-8000-00000000f034');
+--   delete from public.office_todos where id = '00000000-0000-4000-8000-00000000f034';
+--   update public.brain_snapshot set data = jsonb_set(data, '{tasks,zuhayr}', coalesce((select jsonb_agg(x)
+--     from jsonb_array_elements(public.cc_list(data -> 'tasks' -> 'zuhayr')) x where x ->> 'key' <> 'fixture-task-01'), '[]')) where id = 1;
+with t as (select jsonb_build_object('key', 'fixture-task-01', 'title', 'Fixture task: send the call sheet',
+                                     'detail', 'Staging fixture', 'due', public.central_today()::text, 'pri', 1, 'source', 'Tasks') as task)
+insert into public.brain_snapshot as b (id, data)
+select 1, jsonb_build_object('tasks', jsonb_build_object('zuhayr', jsonb_build_array(t.task))) from t
+on conflict (id) do update set data = jsonb_set(
+  case when jsonb_typeof(b.data -> 'tasks') = 'object' then b.data
+       else b.data || '{"tasks": {}}'::jsonb end,
+  '{tasks,zuhayr}',
+  coalesce((select jsonb_agg(x) from jsonb_array_elements(public.cc_list(b.data -> 'tasks' -> 'zuhayr')) x
+             where x ->> 'key' <> 'fixture-task-01'), '[]'::jsonb) || jsonb_build_array((select task from t)));
+
+insert into public.office_todos (id, title) values ('00000000-0000-4000-8000-00000000f034', 'Fixture to-do: charge the batteries')
+on conflict (id) do update set title = excluded.title;
+
+delete from public.office_task_done where task_key in ('fixture-task-01', 'todo:00000000-0000-4000-8000-00000000f034');

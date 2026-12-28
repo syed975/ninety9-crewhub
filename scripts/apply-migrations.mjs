@@ -8,6 +8,8 @@
 // Run locally:  SUPABASE_ACCESS_TOKEN=... node scripts/apply-migrations.mjs
 // Options:      --only staging | --only prod   (default: staging then prod)
 //               --dry-run                     (list what would run, change nothing)
+// Lock:         CREWHUB_ONLY=staging refuses every other target, whatever the arguments say.
+//               .github/workflows/staging.yml sets it so that workflow can never reach prod.
 
 import { readdir, readFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -24,6 +26,11 @@ const targets = onlyIdx >= 0 ? [args[onlyIdx + 1]] : ['staging', 'prod'];
 
 if (!TOKEN) { console.error('SUPABASE_ACCESS_TOKEN is not set.'); process.exit(1); }
 for (const t of targets) if (!PROJECTS[t]) { console.error(`Unknown target: ${t}`); process.exit(1); }
+const lock = process.env.CREWHUB_ONLY;
+if (lock && targets.some((t) => t !== lock)) {
+  console.error(`CREWHUB_ONLY=${lock}: refusing to touch ${targets.filter((t) => t !== lock).join(', ')}.`);
+  process.exit(1);
+}
 
 // Run SQL on a project. Returns the rows of the last statement.
 async function query(ref, sql) {

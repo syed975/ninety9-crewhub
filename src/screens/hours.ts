@@ -2,6 +2,8 @@
 // hours by hand, this month's totals and your pay statements.
 // Every pay number here is your own: my_week(), my_pay_summary() and my_pay_statements()
 // only ever return the caller's rows (0005, 0022).
+// showPay = false (partner without settings.partner_money): hours only, no dollars and no
+// statements, same as every other partner screen.
 import { h } from '../lib/dom';
 import { ask } from '../lib/ask';
 import { field } from './ui';
@@ -19,11 +21,12 @@ const hrs = (n: number) => `${Math.round(n * 100) / 100}h`;
 // The week on screen. Kept while the app is open so "Previous week" survives a redraw.
 let week: string | null = null;
 
-export async function hoursScreen(me: Person, refresh: (msg?: string) => void): Promise<HTMLElement> {
+export async function hoursScreen(me: Person, refresh: (msg?: string) => void, showPay = true): Promise<HTMLElement> {
   const t0 = centralToday();
   week ??= mondayOf(t0);
   const [rows, pay, tickets, clock, statements] = await Promise.all([
-    myWeek(week), myPay(t0.slice(0, 8) + '01'), listTickets(), myClock(me.id), myStatements(),
+    myWeek(week), showPay ? myPay(t0.slice(0, 8) + '01') : Promise.resolve(null), listTickets(), myClock(me.id),
+    showPay ? myStatements() : Promise.resolve([] as Statement[]),
   ]);
   const mine = tickets.filter((t) => t.person_id === me.id);
   const go = (w: string) => { week = w; refresh(); };
@@ -37,16 +40,16 @@ export async function hoursScreen(me: Person, refresh: (msg?: string) => void): 
   return h('div', {},
     h('h2', {}, 'Hours'),
     clockCard(me.id, clock, mine, t0, refresh),
-    timesheet(week, rows, t0, go, refresh),
+    timesheet(week, rows, t0, go, refresh, showPay),
     logForm(me, mine, t0, refresh),
-    h('section', { class: 'section', id: 'sec-month' }, h('h3', {}, 'This month'), stats ?? h('p', { class: 'empty' }, "Couldn't load this month's totals.")),
-    statementsView(statements),
-    h('p', { class: 'meta muted' }, "Pay is an estimate from the hours you log. Zuhayr's records are final. Only you and Zuhayr see your pay."),
+    showPay ? h('section', { class: 'section', id: 'sec-month' }, h('h3', {}, 'This month'), stats ?? h('p', { class: 'empty' }, "Couldn't load this month's totals.")) : null,
+    showPay ? statementsView(statements) : null,
+    showPay ? h('p', { class: 'meta muted' }, "Pay is an estimate from the hours you log. Zuhayr's records are final. Only you and Zuhayr see your pay.") : null,
   );
 }
 
 // Mon–Sun rows with each day's entries, then the week's totals.
-function timesheet(start: string, rows: WeekRow[] | null, t0: string, go: (w: string) => void, refresh: (msg?: string) => void): HTMLElement {
+function timesheet(start: string, rows: WeekRow[] | null, t0: string, go: (w: string) => void, refresh: (msg?: string) => void, showPay: boolean): HTMLElement {
   const nav = h('div', { class: 'week-nav' },
     h('button', { type: 'button', class: 'btn small', 'aria-label': 'Previous week', onclick: (() => go(addDays(start, -7))) as EventListener }, 'Prev'),
     h('b', {}, range(start, addDays(start, 6))),
@@ -75,7 +78,7 @@ function timesheet(start: string, rows: WeekRow[] | null, t0: string, go: (w: st
   const est = rows.reduce((s, r) => s + r.est_pay, 0);
   sec.append(days, h('div', { class: 'stats mt10' },
     h('div', { class: 'stat' }, h('b', {}, hrs(sum(() => true))), h('span', {}, 'this week')),
-    h('div', { class: 'stat' }, h('b', {}, money(est)), h('span', {}, 'estimated pay')),
+    showPay ? h('div', { class: 'stat' }, h('b', {}, money(est)), h('span', {}, 'estimated pay')) : null,
     h('div', { class: 'stat' }, h('b', {}, hrs(sum((r) => r.status === 'pending' || r.status === 'footage'))), h('span', {}, 'waiting for approval'))));
   return sec;
 }

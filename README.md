@@ -82,7 +82,7 @@ Run it by hand (emergencies only): `SUPABASE_ACCESS_TOKEN=... node scripts/apply
 
 | Workflow | When | What | Secrets |
 |---|---|---|---|
-| `ci` | every push / PR | typecheck + build, check scripts parse, API smoke scanner (`--list`) | none |
+| `ci` | every push / PR | typecheck + build, check scripts parse, API smoke scanner (`--list`); on PRs also the fake-Supabase smoke (`npm run e2e:smoke`, Chromium) | none |
 | `migrate` | push to `main` touching migrations | staging → RLS test → API smoke → prod → RLS test | `SUPABASE_ACCESS_TOKEN` |
 | `functions` | push to `main` touching `supabase/functions` | deploy Edge Functions to staging, then prod (`supabase/config.toml` sets which skip JWT) | `SUPABASE_ACCESS_TOKEN` |
 | `backup` | nightly 3:17 AM Central | dump prod (schema + data) to `syed975/ninety9-crewhub-backups`, keep 30 | `SUPABASE_ACCESS_TOKEN`, `SUPABASE_DB_PASSWORD`, `BRAIN_TOKEN` |
@@ -336,5 +336,5 @@ Undo (`owner_unassign`). Huzaifa keeps Offer.
 
 Checks:
 
-- `npm run e2e:smoke` (F69): builds the app against a fake Supabase answered in the browser (`e2e/fake.ts`), then opens every role's Home and every tab on phone and laptop sizes. Fails on a console error, a blank screen or "Couldn't load". Also checks the "Update ready" bar and the Retry state. No keys. Without Playwright's browser download: `E2E_CHROME=/path/to/chrome npm run e2e:smoke`.
+- `npm run e2e:smoke` (F69): builds the app against a fake Supabase answered in the browser (`e2e/fake.ts`), then opens every role's Home and every tab on phone and laptop sizes. Fails on a console error, a blank screen or "Couldn't load". Also checks the "Update ready" bar and the Retry state. No keys. Runs in CI on every PR (`smoke` job). Without Playwright's browser download: `E2E_CHROME=/path/to/chrome npm run e2e:smoke`.
 - `SCALE=3 LIMIT_MS=300 scripts/perf-home.sh`: times every read RPC a screen calls on 3x heavy local data (`supabase/tests/local/perf_home.sql`). F69 keeps them all under 300 ms; a call that errors fails the run too.

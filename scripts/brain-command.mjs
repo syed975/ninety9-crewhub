@@ -96,12 +96,23 @@ function group(p, fm) {
   if (p.startsWith('Clients/') || b === 'Clients') return 'client';
   if (p.startsWith('Crew/') || b === 'Crew') return 'crew';
   if (p.startsWith('Channels/') || b === 'Channels') return 'channel';
-  if (p.startsWith('Handoffs/')) return fm.status === 'done' ? 'done' : 'handoff';
+  if (p.startsWith('Handoffs/')) return isClosed(fm.status) ? 'done' : 'handoff';
   if (p.startsWith('Logs/')) return 'log';
   if (['Today', 'Scoreboard', 'Decisions'].includes(b)) return 'ops';
   if (['Rules', 'Prices', 'Notion map'].includes(b) || p.startsWith('Admin/')) return 'ref';
   return 'other';
 }
+
+/** Handoff status that counts as finished: done (also "done (sent 12/24)"), closed, superseded.
+ *  Same as CLOSED in .tools/build_3d_map.py. Used for the map groups and the Office handoff list. */
+export const isClosed = (status) => /^(done|closed|superseded)\b/i.test(String(status ?? '').trim());
+
+// The map is the biggest part of the snapshot and the brain grows every day (12/29: 1,400 notes,
+// 790 KB, which pushed the snapshot past its 900 KB guard and failed brain-sync every run).
+// Over this budget, trimBrainMap() first blanks the preview text of done handoffs and logs,
+// then drops done handoffs, oldest first. Open handoffs, roles, clients etc. always stay.
+export const BRAINMAP_BUDGET = 450_000;
+const MAX_FILES = 2500;
 
 async function mdFiles(root, dir = root, out = []) {
   let entries = [];
@@ -117,7 +128,13 @@ async function mdFiles(root, dir = root, out = []) {
 
 /** Nodes (one per note), [source, target] wiki links, open-handoff age and the 48 h "stuck" flag. */
 export async function brainMapFrom(brain, now, today) {
-  const files = (await mdFiles(brain)).sort().slice(0, 1500);
+  // Cap the file count, but cut done handoffs and old logs (sorted oldest first) before anything else.
+  let files = (await mdFiles(brain)).sort();
+  if (files.length > MAX_FILES) {
+    const extra = (p) => p.startsWith('Logs/') || p.startsWith('Handoffs/');
+    const keep = files.filter((p) => !extra(p));
+    files = [...keep, ...files.filter(extra).slice(-(MAX_FILES - keep.length))].sort().slice(0, MAX_FILES);
+  }
   if (!files.length) return null;
   const notes = new Map();
   for (const p of files) { try { notes.set(p, await readFile(join(brain, p), 'utf8')); } catch { /* skip */ } }
@@ -156,7 +173,7 @@ export async function brainMapFrom(brain, now, today) {
       to: fm.to || null, from: fm.from || null, status: fm.status || null, due: day(fm.due),
     });
   }
-  return {
+  return trimBrainMap({
     built: now.toISOString(),
     notes: nodes.length, links: edges.length,
     stuck: nodes.filter((n) => n.stuck).length, open: nodes.filter((n) => n.g === 'handoff').length,
@@ -164,7 +181,31 @@ export async function brainMapFrom(brain, now, today) {
     nodes, edges,
     github: 'https://github.com/syed975/ninety9-brain/blob/main/',
     vault: 'Ninety9 Brain',
-  };
+  });
+}
+
+/**
+ * Shrinks a map that is over `budget` bytes of JSON (see BRAINMAP_BUDGET). Returns the same object.
+ * @template T
+ * @param {T} bm
+ * @returns {T}
+ */
+export function trimBrainMap(bm, budget = BRAINMAP_BUDGET) {
+  const size = () => JSON.stringify(bm).length;
+  if (size() <= budget) return bm;
+  for (const n of bm.nodes) if (n.g === 'done' || n.g === 'log') n.text = '';
+  if (size() <= budget) return bm;
+  // Done handoffs by file name = by date, oldest first. Drop in steps of 25, then fix edges and counts.
+  const done = bm.nodes.filter((n) => n.g === 'done').map((n) => n.id).sort();
+  const gone = new Set();
+  while (done.length && size() > budget) {
+    for (const id of done.splice(0, 25)) gone.add(id);
+    bm.nodes = bm.nodes.filter((n) => !gone.has(n.id));
+    bm.edges = bm.edges.filter(([a, b]) => !gone.has(a) && !gone.has(b));
+  }
+  bm.notes = bm.nodes.length;
+  bm.links = bm.edges.length;
+  return bm;
 }
 
 /** Everything above, as snapshot.cc. */

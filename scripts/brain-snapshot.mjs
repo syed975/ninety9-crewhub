@@ -9,7 +9,7 @@
 //   tasks         .tools/dash_inputs.json → tasks, if Chief of Staff adds them (owner "Syed"/"Zuhayr" or "Claude").
 //                 Always also: open Handoffs/ to Syed/Zuhayr and unticked "Needs Zuhayr" items (Zuhayr's);
 //                 open handoffs to chats due today or earlier (Claude's, read-only).
-//   handoffs      Handoffs/*.md front matter (to, from, status, due); status "done" is left out
+//   handoffs      Handoffs/*.md front matter (to, from, status, due); done, closed and superseded are left out
 //   chats         Roles.md table + newest "## <Role>, <time>" section in Logs/YYYY-MM-DD.md + dash_inputs team
 //   needs         Systems/CrewHub App/Needs Zuhayr.md, lines "- [ ] ..."
 //   links         .tools/crewhub-links.json (counts and names only)
@@ -20,7 +20,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { commandParts, validateCommand } from './brain-command.mjs';
+import { commandParts, isClosed, validateCommand } from './brain-command.mjs';
 import { decidedFrom, focusFrom, FOCUS_FILE, validateFocus } from './brain-focus.mjs';
 
 export const TZ = 'America/Chicago';
@@ -68,7 +68,8 @@ export async function readHandoffs(brain, today) {
     if (text == null) continue;
     const { fm, body } = frontMatter(text);
     const status = (fm.status || 'open').toLowerCase();
-    if (status === 'done') continue;
+    if (isClosed(status)) continue; // done, closed (handoff_sweep), superseded: not open work
+
     const file = name.slice(0, -3);
     const h1 = /^# (.+)$/m.exec(body);
     const opened = /^\d{4}-\d{2}-\d{2}/.test(file) ? file.slice(0, 10) : null;

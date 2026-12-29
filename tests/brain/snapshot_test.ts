@@ -1,7 +1,7 @@
 // deno test: the Office snapshot built from a tiny fake brain (tests/brain/fixture).
 import { deepStrictEqual as assertEquals, ok as assert } from 'node:assert/strict';
 import { buildSnapshot, splitOptions, validateSnapshot } from '../../scripts/brain-snapshot.mjs';
-import { boardFrom, validateCommand } from '../../scripts/brain-command.mjs';
+import { boardFrom, isClosed, trimBrainMap, validateCommand } from '../../scripts/brain-command.mjs';
 
 const dir = new URL('./fixture', import.meta.url).pathname;
 const now = new Date('2026-12-10T22:00:00Z'); // 4 PM Central
@@ -15,7 +15,7 @@ Deno.test('snapshot: shape is valid and parts come from the right files', async 
   assert(s.decisions[0].key.startsWith('d-'));
   assertEquals(s.decisions[0].answer_in_chat, true);
   assertEquals(s.decisions[1].options[2], { label: 'Test on 3 leads', hint: '≈$170 profit' });
-  // Handoffs: done ones left out; overdue flagged.
+  // Handoffs: done and closed (handoff_sweep) ones left out; overdue flagged.
   assertEquals(s.handoffs.length, 2);
   assert(s.handoffs.find((h: { to: string; overdue: boolean }) => h.to === 'Email Manager')!.overdue);
   // Zuhayr: handoff to Syed + unticked Needs item. Claude: handoffs to chats due today or earlier.
@@ -57,6 +57,35 @@ Deno.test('snapshot: Command parts (0034) from dash_inputs, weather.json and the
   assert(bm.nodes.every((n) => n.id.endsWith('.md') && typeof n.g === 'string'));
   assert(bm.nodes.some((n) => n.g === 'handoff') && bm.nodes.some((n) => n.g === 'done'));
   assertEquals(bm.groups.role.label, 'Chats');
+  // A closed handoff sits with the done ones on the map, not with the open ones.
+  assertEquals(bm.nodes.find((n) => n.id === 'Handoffs/2026-12-08 Swept.md')!.g, 'done');
+});
+
+Deno.test('snapshot: closed, superseded and "done (...)" handoffs count as finished', () => {
+  for (const s of ['done', 'Closed', 'superseded', 'done (warm closer sent 12/24)']) assert(isClosed(s), s);
+  for (const s of ['open', 'in progress', 'waiting on Zuhayr', 'partly done', '', null]) assert(!isClosed(s), String(s));
+});
+
+type TNode = { id: string; g: string; text: string };
+type TMap = { nodes: TNode[]; edges: string[][]; notes: number; links: number };
+
+Deno.test('snapshot: brain map over budget drops done handoff text, then the oldest done handoffs', () => {
+  const node = (id: string, g: string) => ({ id, name: id, head: id, g, text: 'x'.repeat(150), stuck: false, age_h: null, to: null, from: null, status: null, due: null });
+  const nodes = [node('Roles/A.md', 'role'), node('Handoffs/2026-12-20 Open.md', 'handoff'), node('Logs/2026-12-01.md', 'log')];
+  for (let i = 10; i < 70; i++) nodes.push(node(`Handoffs/2026-11-${i} Done.md`, 'done'));
+  const edges = nodes.map((n) => ['Roles/A.md', n.id]);
+  const bm = { built: '', notes: nodes.length, links: edges.length, stuck: 0, open: 1, groups: {}, nodes, edges, github: '', vault: '' };
+  // Under budget: untouched.
+  assertEquals((trimBrainMap(structuredClone(bm), 1e9) as TMap).nodes[2].text.length, 150);
+  // Small budget: everything but done handoffs stays; the newest done ones are the last to go.
+  const t = trimBrainMap(structuredClone(bm), 6000) as TMap;
+  assert(JSON.stringify(t).length <= 6000);
+  for (const id of ['Roles/A.md', 'Handoffs/2026-12-20 Open.md', 'Logs/2026-12-01.md']) assert(t.nodes.some((n) => n.id === id), id);
+  assertEquals(t.nodes.find((n) => n.g === 'handoff')!.text.length, 150);
+  assertEquals(t.nodes.find((n) => n.g === 'log')!.text, '');
+  assert(!t.nodes.some((n) => n.id === 'Handoffs/2026-11-10 Done.md'));
+  assertEquals([t.notes, t.links], [t.nodes.length, t.edges.length]);
+  assert(t.edges.every(([a, b]) => t.nodes.some((n) => n.id === a) && t.nodes.some((n) => n.id === b)));
 });
 
 Deno.test('snapshot: Claude board keeps status, done ones last', () => {

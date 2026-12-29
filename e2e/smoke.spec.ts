@@ -19,12 +19,15 @@ async function open(page: Page): Promise<string[]> {
 /** The open screen finished loading: no skeleton, no saved snapshot, something on it, no error state. */
 async function settled(page: Page, label: string): Promise<void> {
   const pane = page.locator('.pane');
+  const loading = page.locator('.pane > .skel, .pane > .snap, .topbar.loading');
   await expect(pane, `${label}: loads`).toBeVisible();
-  await expect(page.locator('.pane > .skel, .pane > .snap, .topbar.loading'), `${label}: done loading`).toHaveCount(0, { timeout: 20_000 });
+  // Right after a tab click the title can switch before the screen puts in its skeleton, so a
+  // one-shot read saw an empty pane on slower machines (CI, 12/28). Wait until the screen is
+  // done loading AND has text; a screen that stays blank still fails after 20 s.
+  await expect.poll(async () => (await loading.count()) === 0 && (await pane.innerText()).trim().length > 0,
+    { message: `${label}: done loading, not blank`, timeout: 20_000 }).toBe(true);
   // Soft: one run lists every screen that failed, not just the first.
   await expect.soft(page.locator('.pane .load-error'), `${label}: no Couldn't load`).toHaveCount(0);
-  const text = (await pane.innerText()).trim();
-  expect.soft(text.length, `${label}: not blank`).toBeGreaterThan(0);
 }
 
 for (const role of ['owner', 'partner', 'crew'] as Role[]) {

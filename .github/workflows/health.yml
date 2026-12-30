@@ -1,6 +1,12 @@
 # Daily health check of the prod server side, 8:23 AM Central (14:23 UTC).
 # Calls the public `health` Edge Function; the job fails (and GitHub emails the repo owner)
 # if it doesn't return ok. TODO (M4): post failures to Slack #ops via the CrewHub bot.
+#
+# Also calls staging's `health` once a day so the free staging project doesn't pause after a
+# week with no pushes to `next` (it would block previews and the E2E release gate until someone
+# restores it in the dashboard). Staging may lack some prod secrets, so its health can be
+# ok:false: only the database check counts, and a miss is a warning, never a
+# failed prod check. Same job, so no extra billed minute.
 name: health
 on:
   schedule:
@@ -15,3 +21,11 @@ jobs:
           set -euo pipefail
           curl -fsS https://oghbznqrrsslqutkgsaz.supabase.co/functions/v1/health | tee health.json
           grep -q '"ok":true' health.json
+      - name: Keep staging awake
+        # Not -f: staging answers 500 if a prod-only secret is missing. Database ok is enough.
+        if: always()   # still keep staging awake on a day prod fails
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          curl -sS -m 30 https://jvwzybnmdsnmrefdjaaj.supabase.co/functions/v1/health | tee staging.json || true
+          grep -q '"database":"ok"' staging.json || echo "::warning::staging database didn't answer (paused?). Restore crewhub-staging in the Supabase dashboard."

@@ -42,6 +42,10 @@ function tables(role: Role): Record<string, unknown[]> {
     settings: [{ show_test_tickets: false, partner_money: false, slack_invite_url: null }],
     modules: [], pay_rates: [], pay_periods: [], pay_lines: [], quotes: [], quote_bookings: [], price_book: [], booking_intake: [], crew_tasks: [],
     remote_commands: [], leads_mirror: [], job_templates: [], team_look: [], push_subscriptions: [],
+    // Owner-only lists (0088 / 0089). Served to every role here on purpose: the fake has no RLS,
+    // so deliveries.spec.ts proves the app itself never asks for them or shows them to others.
+    delivery_messages: [{ shoot_id: S1, body: 'Hi ICF, your fundraiser video is ready: [gallery link]', has_gallery: false, created_at: ago(30), state: 'ready', shoots: { title: 'Fundraiser dinner' }, clients: { name: 'ICF' } }],
+    client_reports: [{ client_id: 'c1', month: '2026-11-01', body: 'What we made for you in November: 1 shoot, 1 delivered.', shoots: 1, delivered: 1, state: 'ready', clients: { name: 'ICF' } }],
   };
 }
 

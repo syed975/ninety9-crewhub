@@ -24,6 +24,33 @@ jobs:
       # The live check against staging runs in migrate.yml.
       - name: API smoke scanner
         run: node scripts/api-smoke.mjs --list > /dev/null
+  # Fake-Supabase smoke (e2e/smoke.config.ts): every role's Home and tabs on phone + laptop,
+  # in a real browser, no keys (e2e/fake.ts answers Supabase in the page). PRs only, so a
+  # plain push to a branch doesn't run it twice. Public repo: Actions minutes are free.
+  smoke:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Smoke test (fake Supabase)
+        env:
+          CI: '1'
+        run: npm run e2e:smoke
+      - name: Keep traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-traces
+          path: test-results/
+          retention-days: 7
   functions:
     runs-on: ubuntu-latest
     steps:

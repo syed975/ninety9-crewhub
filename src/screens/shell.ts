@@ -138,6 +138,9 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   // Saved copies first (instant), fresh ones right after.
   const fresh = Promise.all([frameProfile(me.id), me.role === 'partner' ? settings() : Promise.resolve(null), frameModules()]); // once per app load (frame.ts)
   const [savedProfile, savedRows] = await Promise.all([peek<Profile>(`profile:${me.id}`), peek<ModuleRow[]>('modules')]);
+  // The tab asked for (link or last tab). The saved copy has no partner_money, so for Huzaifa
+  // Pay, Payroll and Quotes are missing until the fresh settings come in: see fresh.then below.
+  const wanted = current;
   if (savedRows) applyBase(savedProfile, savedRows, null);
   else { const [p, s, r] = await fresh; applyBase(p, r, s); }
   if (stale()) return;
@@ -392,6 +395,7 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
   await draw(undefined, link?.section ?? hashSection);
   // Every other screen's code loads in the background once this one is up (and is kept by the
   // service worker), so tab switches are instant and still work offline.
+  const landed = current; // where the first draw goes
   const idle = (fn: () => void) => (typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 1500));
   idle(() => preloadAll(nav.bar.map((t) => t.key)));
   // Offline taps (clock, check-in, Got it) saved on this phone go now and on reconnect (0031).
@@ -402,6 +406,8 @@ export async function shell(me: Person, mount: HTMLElement): Promise<void> {
     if (stale()) return;
     const before = navSig(), was = current;
     applyBase(p, r, s);
+    // The tab asked for exists now (partner_money on) and nobody has moved since: open it.
+    if (was === landed && wanted !== landed && has(wanted)) current = wanted;
     if (navSig() !== before) drawNav();
     if (current !== was) void draw();
   });

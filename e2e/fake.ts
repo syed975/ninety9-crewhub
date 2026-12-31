@@ -6,6 +6,9 @@ import type { BrowserContext } from '@playwright/test';
 
 export type Role = 'owner' | 'partner' | 'crew';
 
+/** partnerMoney: settings.partner_money on (Zuhayr lets Huzaifa see pay). Off by default. */
+export interface FakeOpts { partnerMoney?: boolean }
+
 const day = (n: number) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); };
 const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
@@ -23,7 +26,7 @@ const G1 = '00000000-0000-0000-0000-0000000000d1';
 const E1 = '00000000-0000-0000-0000-0000000000e1';
 const E2 = '00000000-0000-0000-0000-0000000000e2';
 
-function tables(role: Role): Record<string, unknown[]> {
+function tables(role: Role, opts: FakeOpts): Record<string, unknown[]> {
   const me = PEOPLE[role];
   const people = Object.values(PEOPLE).map((p, i) => ({ ...p, phone: null, setup_done: true, last_seen_at: ago(5 + i * 60), auth_user_id: 'u-' + p.id, slack_id: null, brain_key: null, notion_aliases: [], color: '#4FC3F7', skills: ['Video'], level: null, role_note: null, created_at: ago(9000) }));
   return {
@@ -40,7 +43,7 @@ function tables(role: Role): Record<string, unknown[]> {
     edits: [{ id: E1, person_id: PEOPLE.crew.id, project: 'Fundraiser recap', client_name: 'ICF', due: day(2), status: 'In progress', priority: 1, revisions: 0, note: null, ticket_id: T2, created_at: ago(2000), updated_at: ago(60), people: { name: 'Adam Reyes' } }],
     needs: [], hours: [], board: [], hub_blocks: [], name_claims: [], notifications: [], resources: [], rsvps: [], shot_list: [], shot_checks: [],
     gear: [], gear_checkouts: [], availability: [], audit_log: [], deliverables: [], sync_state: [], sync_log: [], clients: [{ id: 'c1', name: 'ICF', private: false, kind: null }],
-    settings: [{ show_test_tickets: false, partner_money: false, slack_invite_url: null }],
+    settings: [{ show_test_tickets: false, partner_money: !!opts.partnerMoney, slack_invite_url: null }],
     modules: [], pay_rates: [], pay_periods: [], pay_lines: [], quotes: [], quote_bookings: [], price_book: [], booking_intake: [], crew_tasks: [],
     remote_commands: [], leads_mirror: [], job_templates: [], team_look: [], push_subscriptions: [],
     // Owner-only lists (0088 / 0089). Served to every role here on purpose: the fake has no RLS,
@@ -92,7 +95,7 @@ const SESSION = (id: string) => JSON.stringify({
 });
 
 /** Sign this browser context in as role, against the fake. Call before the first page opens. */
-export async function fakeSupabase(ctx: BrowserContext, role: Role): Promise<void> {
+export async function fakeSupabase(ctx: BrowserContext, role: Role, opts: FakeOpts = {}): Promise<void> {
   const me = PEOPLE[role];
   // Any project's saved sign-in key (sb-<ref>-auth-token) reads as this person's session, and the
   // one-time install guide counts as seen.
@@ -104,7 +107,7 @@ export async function fakeSupabase(ctx: BrowserContext, role: Role): Promise<voi
     };
     try { localStorage.setItem('crewhub-install-seen', '1'); } catch { /* ignore */ }
   }, [SESSION(me.id)]);
-  const T = tables(role), R = rpcs(role);
+  const T = tables(role, opts), R = rpcs(role);
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': 'content-range' };
   await ctx.route(/\/(rest|auth|storage|functions)\/v1\//, (route) => {
     const req = route.request(), u = new URL(req.url());

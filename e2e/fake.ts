@@ -21,6 +21,7 @@ const T1 = '00000000-0000-0000-0000-0000000000c1';
 const T2 = '00000000-0000-0000-0000-0000000000c2';
 const G1 = '00000000-0000-0000-0000-0000000000d1';
 const E1 = '00000000-0000-0000-0000-0000000000e1';
+const E2 = '00000000-0000-0000-0000-0000000000e2';
 
 function tables(role: Role): Record<string, unknown[]> {
   const me = PEOPLE[role];
@@ -74,6 +75,13 @@ function rpcs(role: Role): Record<string, unknown> {
     current_person: [me],
     home_dashboard: home,
     nav_badges: role === 'owner' ? { inbox: 0, focus: 4 } : { inbox: 0 },
+    // Edit board (0028): what edit_board() returns. E1 is Adam's, waiting for review; E2 is Adam's,
+    // not started. The real function filters by role (RLS); the fake gives everyone the same rows,
+    // so edits.spec.ts checks the app's own button rules.
+    edit_board: [
+      { id: E1, person_id: PEOPLE.crew.id, editor: 'Adam', title: 'Fundraiser recap', client: 'ICF', due: day(2), status: 'In review', revisions: 0, changes_requested: false, review_link: 'https://f.io/abc123', delivery_link: null, note: null, last_note: null, est_hours: 6, ticket_id: T2, updated_at: ago(60) },
+      { id: E2, person_id: PEOPLE.crew.id, editor: 'Adam', title: 'Headshot selects', client: 'Smile Dental', due: day(4), status: 'Not started', revisions: 0, changes_requested: false, review_link: null, delivery_link: null, note: null, last_note: null, est_hours: 2, ticket_id: null, updated_at: ago(90) },
+    ],
     team_list: Object.values(PEOPLE).map((p) => ({ id: p.id, name: p.name, role: p.role, skills: ['Video'], color: null })),
   };
 }

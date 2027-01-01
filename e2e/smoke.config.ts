@@ -6,7 +6,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: ['smoke.spec.ts', 'focus.spec.ts', 'deliveries.spec.ts', 'money.spec.ts', 'edits.spec.ts', 'partnermoney.spec.ts'], // focus (F72), deliveries (0088/0089) and the money rule use the same fake
+  testMatch: ['smoke.spec.ts', 'focus.spec.ts', 'deliveries.spec.ts', 'money.spec.ts', 'edits.spec.ts', 'partnermoney.spec.ts', 'availability.spec.ts'], // focus (F72), deliveries (0088/0089) and the money rule use the same fake
   timeout: 120_000,
   expect: { timeout: 15_000 },
   retries: 0,

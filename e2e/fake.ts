@@ -25,6 +25,8 @@ const T2 = '00000000-0000-0000-0000-0000000000c2';
 const G1 = '00000000-0000-0000-0000-0000000000d1';
 const E1 = '00000000-0000-0000-0000-0000000000e1';
 const E2 = '00000000-0000-0000-0000-0000000000e2';
+const H1 = '00000000-0000-0000-0000-0000000000f1'; // hours: pending (can be removed)
+const H2 = '00000000-0000-0000-0000-0000000000f2'; // hours: approved (can't)
 
 function tables(role: Role, opts: FakeOpts): Record<string, unknown[]> {
   const me = PEOPLE[role];
@@ -85,6 +87,14 @@ function rpcs(role: Role): Record<string, unknown> {
       { id: E1, person_id: PEOPLE.crew.id, editor: 'Adam', title: 'Fundraiser recap', client: 'ICF', due: day(2), status: 'In review', revisions: 0, changes_requested: false, review_link: 'https://f.io/abc123', delivery_link: null, note: null, last_note: null, est_hours: 6, ticket_id: T2, updated_at: ago(60) },
       { id: E2, person_id: PEOPLE.crew.id, editor: 'Adam', title: 'Headshot selects', client: 'Smile Dental', due: day(4), status: 'Not started', revisions: 0, changes_requested: false, review_link: null, delivery_link: null, note: null, last_note: null, est_hours: 2, ticket_id: null, updated_at: ago(90) },
     ],
+    // Own timesheet and pay (0005, 0022): my_week / my_pay_summary / my_pay_statements only ever
+    // return the caller's rows. Both entries are today, so they land in this week whatever the day.
+    my_week: [
+      { id: H1, date: day(0), hours: 3, note: 'Set up and shoot', ticket_id: T1, status: 'pending', rate: 25, est_pay: 75 },
+      { id: H2, date: day(0), hours: 2, note: 'Travel', ticket_id: null, status: 'approved', rate: 25, est_pay: 50 },
+    ],
+    my_pay_summary: { hours_total: 5, rate: 25, est_pay: 125, paid: 0 },
+    my_pay_statements: [],
     team_list: Object.values(PEOPLE).map((p) => ({ id: p.id, name: p.name, role: p.role, skills: ['Video'], color: null })),
   };
 }

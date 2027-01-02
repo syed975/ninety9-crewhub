@@ -6,8 +6,19 @@ import type { BrowserContext } from '@playwright/test';
 
 export type Role = 'owner' | 'partner' | 'crew';
 
-/** partnerMoney: settings.partner_money on (Zuhayr lets Huzaifa see pay). Off by default. */
-export interface FakeOpts { partnerMoney?: boolean }
+/** partnerMoney: settings.partner_money on (Zuhayr lets Huzaifa see pay). Off by default.
+ *  claim: signed in but not linked to anyone yet (0012). current_person returns nobody and
+ *  my_claim returns this; claim_name / cancel_my_claim change it like the real functions. */
+export interface FakeOpts { partnerMoney?: boolean; claim?: FakeClaim }
+export interface FakeClaim { status: 'none' | 'pending' | 'rejected' | 'cancelled' | 'off'; name: string | null; tries_left: number }
+
+// Names a new login can pick (unclaimed_names(): id + name, nothing else). TAKEN is claimed by
+// someone else between the list loading and the tap, so claim_name raises NAME_TAKEN.
+export const UNCLAIMED = [
+  { id: '00000000-0000-0000-0000-0000000000a4', name: 'Bea Cruz' },
+  { id: '00000000-0000-0000-0000-0000000000a5', name: 'Omar Haddad' },
+];
+export const TAKEN = UNCLAIMED[1].id;
 
 const day = (n: number) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); };
 const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -118,6 +129,7 @@ export async function fakeSupabase(ctx: BrowserContext, role: Role, opts: FakeOp
     try { localStorage.setItem('crewhub-install-seen', '1'); } catch { /* ignore */ }
   }, [SESSION(me.id)]);
   const T = tables(role, opts), R = rpcs(role);
+  const claim = opts.claim ? { ...opts.claim } : null;
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': 'content-range' };
   await ctx.route(/\/(rest|auth|storage|functions)\/v1\//, (route) => {
     const req = route.request(), u = new URL(req.url());
@@ -127,6 +139,19 @@ export async function fakeSupabase(ctx: BrowserContext, role: Role, opts: FakeOp
     if (u.pathname.startsWith('/storage/') || u.pathname.startsWith('/functions/')) return json({});
     if (u.pathname.startsWith('/rest/v1/rpc/')) {
       const fn = u.pathname.split('/').pop()!;
+      if (claim) {
+        // Not linked yet: nobody comes back as "me", and the claim functions keep state.
+        if (fn === 'current_person') return json([]);
+        if (fn === 'my_claim') return json([claim]);
+        if (fn === 'unclaimed_names') return json(UNCLAIMED);
+        if (fn === 'claim_name') {
+          const pick = UNCLAIMED.find((p) => p.id === (req.postDataJSON() as { person?: string })?.person);
+          if (!pick || pick.id === TAKEN) return route.fulfill({ status: 400, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ code: 'P0001', message: 'NAME_TAKEN', details: null, hint: null }) });
+          Object.assign(claim, { status: 'pending', name: pick.name, tries_left: claim.tries_left - 1 });
+          return json(null);
+        }
+        if (fn === 'cancel_my_claim') { Object.assign(claim, { status: 'cancelled' }); return json(null); }
+      }
       return json(fn in R ? R[fn] : null);
     }
     const rows = T[u.pathname.split('/').pop()!] ?? [];
